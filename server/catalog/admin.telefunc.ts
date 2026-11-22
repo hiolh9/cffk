@@ -272,7 +272,7 @@ async function internalOnSaveProduct(input: {
   deliveryType: DeliveryType;
   taxLinks?: Array<{ taxTypeId: number; ratePercentOverride?: number | null }>;
 }) {
-  const { db } = getAdminDb();
+  const { db, database } = requireAdmin();
   if (!input || typeof input !== "object") appError("PRODUCT_INPUT_INVALID");
   if (!Array.isArray(input.skus) || input.skus.length < 1) appError("PRODUCT_SKU_REQUIRED");
   if (input.skus.length > 100) appError("PRODUCT_SKU_LIMIT_EXCEEDED");
@@ -305,21 +305,7 @@ async function internalOnSaveProduct(input: {
     return { id: sku.id, name, price: cents, status: sku.status, fulfillmentSource: "LOCAL" as const, deliveryType: sku.deliveryType, fixedDeliveryContent: sku.deliveryType === "FIXED_CARD" ? fixedDeliveryContent : null, physicalStock, minBuy, maxBuy, sort: nonNegativeInteger(sku.sort, "PRODUCT_SORT_INVALID"), regionalPricesJson: normalizeRegionalPricesInput(sku.regionalPrices) };
   });
   if (new Set(normalizedSkus.map((sku) => sku.name)).size !== normalizedSkus.length) appError("PRODUCT_SKU_NAME_CONFLICT");
-  if (input.taxLinks) {
-    await database.prepare(`DELETE FROM product_tax WHERE productId = ?`).bind(record.id).run();
-    for (const link of input.taxLinks) {
-      await database
-        .prepare(
-          `INSERT INTO product_tax (productId, taxTypeId, ratePercentOverride, isRequired) VALUES (?, ?, ?, 1)`,
-        )
-        .bind(
-          record.id,
-          link.taxTypeId,
-          link.ratePercentOverride ?? null,
-        )
-        .run();
-    }
-  }
+  
 
   if (input.categoryId !== null && (!Number.isInteger(input.categoryId) || input.categoryId <= 0)) appError("PRODUCT_CATEGORY_INVALID");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
@@ -371,6 +357,22 @@ async function internalOnSaveProduct(input: {
         if (!updated[0]) appError("PRODUCT_SKU_NOT_FOUND");
       } else {
         await db.insert(productSku).values({ ...skuRecord, createdAt: now });
+      }
+    }
+    if (Array.isArray(input.taxLinks)) {
+      await database
+        .prepare(`DELETE FROM product_tax WHERE productId = ?`)
+        .bind(record.id)
+        .run();
+      for (const link of input.taxLinks) {
+        const taxTypeId = Number(link.taxTypeId);
+        if (!Number.isInteger(taxTypeId) || taxTypeId < 1) continue;
+        await database
+          .prepare(
+            `INSERT INTO product_tax (productId, taxTypeId, ratePercentOverride, isRequired) VALUES (?, ?, ?, 1)`,
+          )
+          .bind(record.id, taxTypeId, link.ratePercentOverride ?? null)
+          .run();
       }
     }
     return record;
