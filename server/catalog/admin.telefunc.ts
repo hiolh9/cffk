@@ -263,7 +263,9 @@ async function internalOnSaveProduct(input: {
   seoDescriptionEn?: string | null;
   seoKeywords?: string | null;
   customSchemaJson?: string | null;
-  
+  ratingValue?: string | null;
+  reviewCount?: number | null;
+  taxCategory?: "Digital_Goods" | "Digital_Service";
   status: ProductStatus;
   sort: number;
   skus: ProductSkuInput[];
