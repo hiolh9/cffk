@@ -57,8 +57,14 @@ export function registerMediaRoutes(app: Hono<{ Bindings: Bindings }>) {
     const [record] = await createDrizzleDb(context.env.DB).select().from(media).where(eq(media.fileKey, fileKey)).limit(1);
     if (!record) return context.text("Not Found", 404);
     const cache = (caches as unknown as { default: Cache }).default;
-    const cached = await readMediaCache(cache, canonicalProxyRequest(fileKey, request.url));
-    if (cached) return cached;
+   const cached = await readMediaCache(cache, canonicalProxyRequest(fileKey, request.url));
+if (cached) {
+  return new Response(cached.body, {
+    status: cached.status,
+    statusText: cached.statusText,
+    headers: new Headers(cached.headers),
+  });
+}
     const { config, client } = await (await import("./service")).storage(context.env.DB, context.env);
     const response = await storageFetchWithRetry(client, objectRequestUrl(config, record.fileKey), { method: "GET" });
     if (response.status === 404) return context.text("Not Found", 404);
