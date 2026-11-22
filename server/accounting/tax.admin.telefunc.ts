@@ -114,11 +114,41 @@ export const onUpsertTaxType = telefuncAction(
   },
 );
 
-export const onGetProductTaxLinks = telefuncAction(async (input: { productId: number }) => {
+export const onGetProductTaxLinks = telefuncAction(async (input?: { productId?: number }) => {
   const { db } = requireAdmin();
-  if (!input?.productId) appError("VALIDATION_FAILED");
-  const items = await db.select().from(productTax).where(eq(productTax.productId, input.productId));
-  return { items };
+  const productId =
+    input?.productId != null && Number.isInteger(input.productId) && input.productId > 0
+      ? input.productId
+      : null;
+
+  const types = await db
+    .select({
+      id: taxType.id,
+      code: taxType.code,
+      name: taxType.name,
+      defaultRatePercent: taxType.defaultRatePercent,
+      isActive: taxType.isActive,
+    })
+    .from(taxType)
+    .where(eq(taxType.isActive, true))
+    .orderBy(taxType.sort, taxType.id);
+
+  let linkedIds: number[] = [];
+  if (productId) {
+    const links = await db
+      .select({ taxTypeId: productTax.taxTypeId })
+      .from(productTax)
+      .where(eq(productTax.productId, productId));
+    linkedIds = links.map((r) => r.taxTypeId);
+  }
+
+  return {
+    types,
+    taxTypes: types,
+    linkedIds,
+    productTaxTypeIds: linkedIds,
+    items: linkedIds.map((taxTypeId) => ({ taxTypeId })),
+  };
 });
 
 export const onSetProductTaxLinks = telefuncAction(
