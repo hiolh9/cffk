@@ -656,14 +656,114 @@ const submit = handleSubmit(async (form) => {
         })),
         deliveryType.value,
       );
-      await runTelefunc(
-        () =>
-          onSaveProduct({
-            ...base,
-            taxLinks: selectedTaxTypeIds.value.map((taxTypeId) => ({ taxTypeId })),
-          }),
-        { successMessage: props.productId ? "商品已保存。" : "商品已创建。" },
-      );
+      const skusPayload = skuDrafts.value.map((sku) => {
+  const row: {
+    id?: number;
+    name: string;
+    price: string;
+    status: "ACTIVE" | "INACTIVE";
+    deliveryType: typeof deliveryType.value;
+    fixedDeliveryContent?: string;
+    physicalStock: number | null;
+    minBuy: number;
+    maxBuy: number;
+    sort: number;
+    regionalPrices?: { USD?: string; SGD?: string; AUD?: string; JPY?: string };
+  } = {
+    name: String(sku.name ?? "").trim(),
+    price: String(sku.price ?? "").trim(),
+    status: sku.status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
+    deliveryType: deliveryType.value,
+    physicalStock:
+      sku.physicalStock === null || sku.physicalStock === undefined || sku.physicalStock === ""
+        ? null
+        : Number(sku.physicalStock),
+    minBuy: Number(sku.minBuy) || 1,
+    maxBuy: Number(sku.maxBuy) || 1,
+    sort: Number(sku.sort) || 0,
+  };
+
+  if (editing.value && sku.id != null && Number(sku.id) > 0) {
+    row.id = Number(sku.id);
+  }
+
+  const fixed = String(sku.fixedDeliveryContent ?? "").trim();
+  if (fixed) row.fixedDeliveryContent = fixed;
+
+  const rp = sku.regionalPrices || emptyRegionalPrices();
+  row.regionalPrices = {
+    USD: String(rp.USD ?? "").trim(),
+    SGD: String(rp.SGD ?? "").trim(),
+    AUD: String(rp.AUD ?? "").trim(),
+    JPY: String(rp.JPY ?? "").trim(),
+  };
+
+  return row;
+});
+
+const payload = {
+  id: props.productId ?? (base.id != null && base.id > 0 ? base.id : undefined),
+  categoryId:
+    base.categoryId != null && Number(base.categoryId) > 0 ? Number(base.categoryId) : null,
+  name: String(base.name ?? ""),
+  slug: base.slug ? String(base.slug) : undefined,
+  subtitle: String(base.subtitle ?? ""),
+  coverImage: String(base.coverImage ?? ""),
+  description: String(base.description ?? ""),
+  nameEn: base.nameEn != null && String(base.nameEn).trim() ? String(base.nameEn) : null,
+  subtitleEn:
+    base.subtitleEn != null && String(base.subtitleEn).trim() ? String(base.subtitleEn) : null,
+  descriptionEn:
+    base.descriptionEn != null && String(base.descriptionEn).trim()
+      ? String(base.descriptionEn)
+      : null,
+  manualDeliveryHint: String(base.manualDeliveryHint ?? ""),
+  purchaseNote: String(base.purchaseNote ?? ""),
+  buyerFormJson:
+    base.buyerFormJson != null && String(base.buyerFormJson).trim()
+      ? String(base.buyerFormJson)
+      : null,
+  seoTitle: base.seoTitle != null && String(base.seoTitle).trim() ? String(base.seoTitle) : null,
+  seoTitleEn:
+    base.seoTitleEn != null && String(base.seoTitleEn).trim() ? String(base.seoTitleEn) : null,
+  seoDescription:
+    base.seoDescription != null && String(base.seoDescription).trim()
+      ? String(base.seoDescription)
+      : null,
+  seoDescriptionEn:
+    base.seoDescriptionEn != null && String(base.seoDescriptionEn).trim()
+      ? String(base.seoDescriptionEn)
+      : null,
+  seoKeywords:
+    base.seoKeywords != null && String(base.seoKeywords).trim() ? String(base.seoKeywords) : null,
+  customSchemaJson:
+    base.customSchemaJson != null && String(base.customSchemaJson).trim()
+      ? String(base.customSchemaJson)
+      : null,
+  ratingValue:
+    base.ratingValue != null && String(base.ratingValue).trim()
+      ? String(base.ratingValue)
+      : null,
+  reviewCount:
+    base.reviewCount != null && Number.isFinite(Number(base.reviewCount))
+      ? Math.max(0, Math.floor(Number(base.reviewCount)))
+      : null,
+  taxCategory: base.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods",
+  status: base.status,
+  sort: Number(base.sort) || 0,
+  deliveryType: deliveryType.value,
+  skus: skusPayload,
+  taxLinks: selectedTaxTypeIds.value.map((taxTypeId) => ({
+    taxTypeId: Number(taxTypeId),
+  })),
+};
+
+// 去掉 undefined，避免个别 Telefunc 版本对「键存在但值为 undefined」过敏
+const clean = JSON.parse(JSON.stringify(payload));
+
+await runTelefunc(() => onSaveProduct(clean), {
+  successMessage: props.productId ? "商品已保存。" : "商品已创建。",
+});
     }
     goBack();
   } catch {
