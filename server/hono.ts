@@ -33,7 +33,13 @@ function getApp() {
       return corsRejectResponse();
     }
     await next();
-    applySecurityHeaders(context.res.headers);
+const headers = new Headers(context.res.headers);
+applySecurityHeaders(headers);
+context.res = new Response(context.res.body, {
+  status: context.res.status,
+  statusText: context.res.statusText,
+  headers,
+});
   });
   app.onError(async (error, context) => {
     await reportUnexpectedRequestError("hono", error, context.req.raw);
