@@ -203,7 +203,7 @@ import { onPreviewDiscount } from "@/server/discount/preview.telefunc";
 import { onCreatePayment } from "@/server/payment/checkout.telefunc";
 import type { PaymentChannel, PaymentProviderKind } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
-
+import { CURRENCY_META, DEFAULT_STORE_CURRENCY, isStoreCurrency, type StoreCurrency } from "@/lib/currency";
 const { messages, t, currency } = useStorefrontPreferences();
 const data = useData<Data>();
 const coverLoaded = ref(false);
@@ -237,11 +237,10 @@ const quantity = ref(1);
 const priceCurrency = computed<StoreCurrency>(() => {
   const skuCur = selectedSku.value && (selectedSku.value as { currency?: string }).currency;
   if (skuCur && isStoreCurrency(skuCur)) return skuCur;
-  const dataCur = (data as { currency?: string }).currency;
-  if (dataCur && isStoreCurrency(dataCur)) return dataCur;
   if (isStoreCurrency(currency.value)) return currency.value;
-  return "MYR";
+  return DEFAULT_STORE_CURRENCY;
 });
+
 const priceSymbol = computed(() => CURRENCY_META[priceCurrency.value]?.symbol ?? "RM");
 
 function skuPriceSymbol(sku: Data["skus"][number]): string {
