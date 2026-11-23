@@ -270,7 +270,7 @@ const user = pageContext.user ?? null;
 const loginHref = computed(() => `/login?redirect=${encodeURIComponent(pageContext.urlOriginal || `/product/${data.slug}`)}`);
 const selectedSkuId = ref(String(data.skus[0]?.id ?? ""));
 const selectedSku = computed(() => data.skus.find((s) => String(s.id) === selectedSkuId.value) ?? data.skus[0]);
-const quantity = ref(selectedSku.value?.minBuy ?? 1);
+
 const contactValue = ref(user?.email ?? "");
 const buyerNote = ref("");
 const formValues = ref<Record<string, string>>({});
