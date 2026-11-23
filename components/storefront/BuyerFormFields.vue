@@ -1,65 +1,58 @@
 <template>
-  <div v-if="fields.length" class="space-y-3">
-    <div v-for="field in fields" :key="field.key" class="space-y-1.5">
-      <label class="text-sm font-medium" :for="`bf-${field.key}`">
-        {{ field.label }}
+  <div v-if="fields.length" class="grid gap-3">
+    <div v-for="field in fields" :key="field.key" class="grid gap-1.5">
+      <label class="text-sm font-medium" :for="`buyer-${field.key}`">
         <span v-if="field.required" class="text-destructive">*</span>
+        {{ field.label }}
       </label>
-      <p v-if="field.description" class="text-xs text-muted-foreground">{{ field.description }}</p>
       <textarea
         v-if="field.type === 'textarea'"
-        :id="`bf-${field.key}`"
-        v-model="model[field.key]"
-        rows="3"
-        class="flex min-h-[72px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-        :placeholder="field.placeholder || field.label"
-        :required="field.required"
+        :id="`buyer-${field.key}`"
+        class="min-h-[80px] w-full rounded-md border bg-background px-3 py-2 text-sm shadow-none"
+        :placeholder="field.placeholder || ''"
+        :value="model[field.key] ?? ''"
+        @input="set(field.key, ($event.target as HTMLTextAreaElement).value)"
       />
+      <select
+        v-else-if="field.type === 'select' && field.options?.length"
+        :id="`buyer-${field.key}`"
+        class="h-11 w-full rounded-md border bg-background px-3 text-sm shadow-none"
+        :value="model[field.key] ?? ''"
+        @change="set(field.key, ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">请选择</option>
+        <option v-for="opt in field.options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+      </select>
       <input
         v-else
-        :id="`bf-${field.key}`"
-        v-model="model[field.key]"
-        :type="field.type === 'password' ? 'password' : field.type === 'number' ? 'text' : field.type"
-        inputmode="field.type === 'number' ? 'decimal' : undefined"
-        class="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-        :placeholder="field.placeholder || field.label"
-        :required="field.required"
-        autocomplete="off"
+        :id="`buyer-${field.key}`"
+        class="h-11 w-full rounded-md border bg-background px-3 text-sm shadow-none"
+        :type="field.type === 'number' ? 'number' : field.type === 'email' ? 'email' : field.type === 'password' ? 'password' : field.type === 'url' ? 'url' : 'text'"
+        :placeholder="field.placeholder || ''"
+        :value="model[field.key] ?? ''"
+        @input="set(field.key, ($event.target as HTMLInputElement).value)"
       />
-      <p v-if="errors[field.key]" class="text-xs text-destructive">{{ errors[field.key] }}</p>
     </div>
   </div>
 </template>
 
-<script setup lang="ts">
-import { reactive, watch } from "vue";
+<script lang="ts" setup>
 import type { BuyerFormField } from "@/lib/buyer-form";
 
 const props = defineProps<{
   fields: BuyerFormField[];
   modelValue?: Record<string, string>;
-  errors?: Record<string, string>;
 }>();
 
-const emit = defineEmits<{ "update:modelValue": [Record<string, string>] }>();
+const emit = defineEmits<{
+  "update:modelValue": [value: Record<string, string>];
+}>();
 
-const model = reactive<Record<string, string>>({ ...(props.modelValue || {}) });
+const model = computed(() => props.modelValue ?? {});
 
-watch(
-  model,
-  () => {
-    emit("update:modelValue", { ...model });
-  },
-  { deep: true },
-);
+function set(key: string, value: string) {
+  emit("update:modelValue", { ...model.value, [key]: value });
+}
 
-watch(
-  () => props.fields,
-  (fields) => {
-    for (const f of fields) {
-      if (model[f.key] === undefined) model[f.key] = props.modelValue?.[f.key] ?? "";
-    }
-  },
-  { immediate: true },
-);
+import { computed } from "vue";
 </script>
