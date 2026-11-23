@@ -13,12 +13,24 @@ function headerGet(pageContext: PageContextServer, name: string): string | null 
 export async function onBeforeRender(pageContext: PageContextServer) {
   const localeHeader = headerGet(pageContext, "x-storefront-locale");
   const urlLocale = localeHeader === "en-US" ? "en" : null;
+  const cookie = headerGet(pageContext, "cookie") || "";
+  const m = cookie.match(/(?:^|;\s*)storefront-locale=([^;]*)/);
+  const cookieLocale = m ? decodeURIComponent(m[1].trim()) : "";
 
+  let htmlLang = "zh-Hans";
+  if (localeHeader === "en-US" || cookieLocale === "en-US" || urlLocale === "en") {
+    htmlLang = "en";
+  } else if (cookieLocale === "zh-TW") {
+    htmlLang = "zh-Hant";
+  }
+
+  
   try {
     return {
       pageContext: {
         site: toPublicSiteSettings(await getSiteSettings(env.DB)),
         urlLocale,
+        htmlLang,
       },
     };
   } catch {
@@ -38,6 +50,7 @@ export async function onBeforeRender(pageContext: PageContextServer) {
           headCode: null,
           footerCode: null,
         },
+        htmlLang,
       },
     };
   }
