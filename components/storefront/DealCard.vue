@@ -28,7 +28,7 @@
     <div class="mt-auto">
       <div class="flex items-end justify-between gap-2">
         <span class="text-2xl font-extrabold leading-none tabular-nums">
-          <span class="mr-0.5 text-sm font-semibold text-white/70">RM</span>{{ price }}
+          <span class="mr-0.5 text-sm font-semibold text-white/70">{{ currencySymbol }}</span>{{ price }}
         </span>
         <span v-if="soldOut" class="text-xs font-semibold text-white/70">{{ stockLabel }}</span>
         <span v-else-if="badge" class="rounded-lg bg-white px-2 py-1 text-[13px] font-extrabold leading-none text-red-600 shadow-sm">{{ badge }}</span>
@@ -45,12 +45,16 @@
 </template>
 
 <script lang="ts" setup>
-defineProps<{
+import { computed } from "vue";
+import { CURRENCY_META, type StoreCurrency } from "@/lib/currency";
+
+const props = defineProps<{
   href: string;
   name: string;
   subtitle?: string | null;
   image: string;
   price: string | number;
+  currency?: StoreCurrency | string;
   badge?: string | null;
   soldOut?: boolean;
   stock?: number;
@@ -59,10 +63,14 @@ defineProps<{
   stockLabel?: string;
   hue?: string;
 }>();
+
+const currencySymbol = computed(() => {
+  const code = (props.currency || "MYR").toString().trim().toUpperCase() as StoreCurrency;
+  return CURRENCY_META[code]?.symbol ?? "RM";
+});
 </script>
 
 <style scoped>
-/* Same recipe as the product rows, a step richer: deep icon-coloured card, white text, colour fades in. */
 .deal {
   --h: var(--hue, #64748b);
   --deep: color-mix(in oklab, var(--h) 28%, #070a12);
@@ -119,8 +127,6 @@ defineProps<{
     transform: scale(1.07);
   }
 }
-/* Blurred copy of the game icon glows behind the card: gives every card its own texture and keeps working
-   even when the icon colour cannot be read. Fades out toward the text. */
 .art {
   position: absolute;
   inset: 0;
@@ -143,7 +149,6 @@ defineProps<{
   filter: blur(18px) saturate(1.7);
   transform: scale(1.15);
 }
-/* One light sweep on hover; transform only. */
 .sheen {
   position: absolute;
   inset: 0;
@@ -162,12 +167,11 @@ defineProps<{
   transform: translateX(-150%) skewX(-18deg);
 }
 @media (hover: hover) {
-    .deal:hover .sheen i {
+  .deal:hover .sheen i {
     transform: translateX(400%) skewX(-18deg);
     transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
-
 .deal:active {
   transform: scale(0.985);
   transition-duration: 0.12s;
