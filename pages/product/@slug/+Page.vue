@@ -35,7 +35,7 @@
               <h1 class="mt-1 text-base font-bold leading-snug tracking-tight sm:text-lg">{{ displayName }}</h1>
               <p v-if="displaySubtitle" class="mt-1 line-clamp-2 text-[12px] leading-5 text-muted-foreground">{{ displaySubtitle }}</p>
               <p class="mt-2 text-xl font-bold tabular-nums text-brand sm:text-2xl">
-                <span class="text-xs font-semibold">RM</span>{{ selectedSku.price }}
+                <span class="text-xs font-semibold">{{ priceSymbol }}</span>{{ selectedSku.price }}
               </p>
             </div>
           </div>
@@ -44,7 +44,7 @@
           <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card">
             <CardHeader class="gap-1 px-5">
               <CardDescription>{{ messages.productCheckout.currentPrice }}</CardDescription>
-              <CardTitle class="text-xl font-bold tabular-nums text-brand">RM{{ selectedSku.price }}</CardTitle>
+              <CardTitle class="text-xl font-bold tabular-nums text-brand">{{ priceSymbol }}{{ selectedSku.price }}</CardTitle>
             </CardHeader>
             <form class="grid min-w-0 gap-3.5" novalidate @submit.prevent="submit">
               <CardContent class="grid min-w-0 gap-3.5 px-5">
@@ -55,12 +55,12 @@
                 <div v-if="data.skus.length > 1" class="grid gap-2 text-sm font-medium">
                   <span>{{ messages.productCheckout.selectSku || 'Select option' }}</span>
                   <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" role="group">
-                    <Button v-for="sku in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ priceSymbol }} {{ sku.price }}</Button>
+                    <Button v-for="sku in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ skuPriceSymbol(sku) }}{{ sku.price }}</Button>
                   </div>
                 </div>
                 <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
                 <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-10 shadow-none" /></label>
-                  <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
+                <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
                   <FieldLegend>{{ messages.productCheckout.shippingAddress }}</FieldLegend>
                   <Field v-if="addresses.length" class="min-w-0">
                     <FieldLabel for="checkout-address">{{ messages.productCheckout.selectSavedAddress }}</FieldLabel>
@@ -108,11 +108,11 @@
                   </div>
                 </div>
                 <div v-if="discountPreview" class="grid gap-1.5 rounded-lg border bg-muted/40 p-3 text-sm">
-                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ messages.productCheckout.originalAmount }}</span><span class="tabular-nums">RM{{ discountPreview.originalAmount }}</span></div>
-                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-destructive">-RM{{ discountPreview.discountAmount }}</span></div>
-                  <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>{{ messages.productCheckout.amountDue }}</span><span class="tabular-nums">RM{{ discountPreview.finalAmount }}</span></div>
+                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ messages.productCheckout.originalAmount }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.originalAmount }}</span></div>
+                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-destructive">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
+                  <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>{{ messages.productCheckout.amountDue }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.finalAmount }}</span></div>
                 </div>
-                <BuyerFormFields v-if="buyerFormFields.length" :fields="buyerFormFields" v-model="formValues" />
+                <BuyerFormFields v-if="buyerFormFields.length" v-model="formValues" :fields="buyerFormFields" />
                 <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" class="shadow-none" /></label>
                 <p v-if="eligibilityMessage" class="text-sm text-destructive">{{ eligibilityMessage }}</p>
               </CardContent>
@@ -164,8 +164,9 @@
     </Dialog>
   </main>
 </template>
+
 <script lang="ts" setup>
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, nextTick } from "vue";
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
 import { z } from "zod";
@@ -177,6 +178,7 @@ import { stripLocalePrefix } from "@/lib/i18n/locale-path";
 import PublicNav from "@/components/storefront/PublicNav.vue";
 import StorefrontBrand from "@/components/storefront/StorefrontBrand.vue";
 import StorefrontFooter from "@/components/storefront/StorefrontFooter.vue";
+import BuyerFormFields from "@/components/storefront/BuyerFormFields.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -192,25 +194,62 @@ import { saveGuestOrder } from "@/lib/local-orders";
 import { cacheQrPayment } from "@/lib/payment-utils";
 import { getOrCreateDeviceId } from "@/lib/device-id";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
-import { onValidateSupplierAccount } from "@/server/supplier/validate.telefunc";
-import BuyerFormFields from "@/components/storefront/BuyerFormFields.vue";
 import { parseBuyerFormJson } from "@/lib/buyer-form";
+import { CURRENCY_META, isStoreCurrency, type StoreCurrency } from "@/lib/currency";
+import { onValidateSupplierAccount } from "@/server/supplier/validate.telefunc";
 import { onGetCheckoutEligibility } from "@/server/payment/checkout-eligibility.telefunc";
 import { onCreateAddress, onListAddresses } from "@/server/address/index.telefunc";
 import { onPreviewDiscount } from "@/server/discount/preview.telefunc";
 import { onCreatePayment } from "@/server/payment/checkout.telefunc";
 import type { PaymentChannel, PaymentProviderKind } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
-import { CURRENCY_META, type StoreCurrency } from "@/lib/currency";
 
-const priceCurrency = computed(
-  () =>
-    ((selectedSku.value as { currency?: string })?.currency
-      || (data as { currency?: string }).currency
-      || "MYR") as StoreCurrency,
-);
-const priceSymbol = computed(() => CURRENCY_META[priceCurrency.value]?.symbol ?? "RM");
+const { messages, t, currency } = useStorefrontPreferences();
+const data = useData<Data>();
+const coverLoaded = ref(false);
+watch(() => data.description, () => { void nextTick(() => enableDescriptionImageLazy()); });
+
+const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: { id: string; email?: string | null } | null };
+const preferEn = computed(() => stripLocalePrefix(pageContext.urlPathname || "/").locale === "en");
+
+const displayName = computed(() => {
+  const en = (data as { nameEn?: string | null }).nameEn;
+  return preferEn.value && en ? en : data.name;
+});
+const displaySubtitle = computed(() => {
+  const en = (data as { subtitleEn?: string | null }).subtitleEn;
+  if (preferEn.value && en) return en;
+  return data.subtitle;
+});
+const displayDescription = computed(() => {
+  const en = (data as { descriptionEn?: string | null }).descriptionEn;
+  if (preferEn.value && en) return en;
+  return data.description;
+});
+
+const user = pageContext.user ?? null;
+const loginHref = computed(() => `/login?redirect=${encodeURIComponent(pageContext.urlOriginal || `/product/${data.slug}`)}`);
+
+const selectedSkuId = ref(String(data.skus[0]?.id ?? ""));
+const selectedSku = computed(() => data.skus.find((s) => String(s.id) === selectedSkuId.value) ?? data.skus[0]);
 const quantity = ref(1);
+
+const priceCurrency = computed<StoreCurrency>(() => {
+  const skuCur = selectedSku.value && (selectedSku.value as { currency?: string }).currency;
+  if (skuCur && isStoreCurrency(skuCur)) return skuCur;
+  const dataCur = (data as { currency?: string }).currency;
+  if (dataCur && isStoreCurrency(dataCur)) return dataCur;
+  if (isStoreCurrency(currency.value)) return currency.value;
+  return "MYR";
+});
+const priceSymbol = computed(() => CURRENCY_META[priceCurrency.value]?.symbol ?? "RM");
+
+function skuPriceSymbol(sku: Data["skus"][number]): string {
+  const cur = (sku as { currency?: string }).currency;
+  if (cur && isStoreCurrency(cur)) return CURRENCY_META[cur]?.symbol ?? "RM";
+  return priceSymbol.value;
+}
+
 function buyerFormStorageKey(productId: number | string, skuId: number | string) {
   return `cffk:buyer-form:${productId}:${skuId}`;
 }
@@ -228,73 +267,55 @@ function loadSavedBuyerForm(productId: number | string, skuId: number | string) 
 
 function saveBuyerForm(productId: number | string, skuId: number | string, values: Record<string, string>) {
   try {
-    // 不存空值；可选：跳过 password 字段
     const cleaned: Record<string, string> = {};
     for (const [k, v] of Object.entries(values || {})) {
-      const t = String(v ?? "").trim();
-      if (t) cleaned[k] = t;
+      const val = String(v ?? "").trim();
+      if (val) cleaned[k] = val;
     }
     if (Object.keys(cleaned).length) {
       localStorage.setItem(buyerFormStorageKey(productId, skuId), JSON.stringify(cleaned));
     }
   } catch {
-    /* private mode 等忽略 */
+    /* ignore */
   }
 }
-
-
-
-// 下单成功后再存一次更稳（在 submit 成功回调里）
-// saveBuyerForm(data.id, selectedSkuId.value, formValues.value);
-const { messages, t } = useStorefrontPreferences();
-const data = useData<Data>();
-const coverLoaded = ref(false);
-watch(() => data.description, () => { void nextTick(() => enableDescriptionImageLazy()); });
-const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { user?: { id: string; email?: string | null } | null };
-const preferEn = computed(() => stripLocalePrefix(pageContext.urlPathname || "/").locale === "en");
-const displayName = computed(() => {
-  const en = (data as { nameEn?: string | null }).nameEn;
-  return preferEn.value && en ? en : data.name;
-});
-const displaySubtitle = computed(() => {
-  const en = (data as { subtitleEn?: string | null }).subtitleEn;
-  if (preferEn.value && en) return en;
-  return data.subtitle;
-});
-const displayDescription = computed(() => {
-  const en = (data as { descriptionEn?: string | null }).descriptionEn;
-  if (preferEn.value && en) return en;
-  return data.description;
-});
-const user = pageContext.user ?? null;
-const loginHref = computed(() => `/login?redirect=${encodeURIComponent(pageContext.urlOriginal || `/product/${data.slug}`)}`);
-const selectedSkuId = ref(String(data.skus[0]?.id ?? ""));
-const selectedSku = computed(() => data.skus.find((s) => String(s.id) === selectedSkuId.value) ?? data.skus[0]);
 
 const contactValue = ref(user?.email ?? "");
 const buyerNote = ref("");
 const formValues = ref<Record<string, string>>({});
-// 进入页面 / 切换 SKU 时预填
+
 watch(
   selectedSkuId,
   (skuId) => {
-    const productId = data.id; // 按你页面里的产品 id 字段改
-    const saved = loadSavedBuyerForm(productId, skuId);
+    const saved = loadSavedBuyerForm(data.id, skuId);
     formValues.value = { ...saved };
   },
   { immediate: true },
 );
 
-// 用户改表单时写入（可 debounce）
 watch(
   formValues,
   (v) => {
-    const productId = data.id;
-    saveBuyerForm(productId, selectedSkuId.value, v);
+    saveBuyerForm(data.id, selectedSkuId.value, v);
   },
   { deep: true },
 );
-const buyerFormFields = computed(() => parseBuyerFormJson((selectedSku.value as { buyerFormJson?: string } | undefined)?.buyerFormJson ?? (data as { buyerFormJson?: string }).buyerFormJson ?? ""));
+
+const buyerFormFields = computed(() => {
+  const raw =
+    (data as { buyerFormJson?: string | null }).buyerFormJson
+    || (selectedSku.value as { buyerFormJson?: string } | undefined)?.buyerFormJson
+    || "";
+  const parsed = parseBuyerFormJson(raw);
+  return parsed.fields
+    .map((f, i) => ({
+      ...f,
+      key: f.key && /^[a-z][a-z0-9_]{0,31}$/.test(f.key) ? f.key : `field_${i + 1}`,
+      label: f.label || f.key || `Field ${i + 1}`,
+    }))
+    .filter((f) => Boolean(f.label));
+});
+
 const loading = ref(false);
 const methods = ref<{ key: string; name: string; channel?: string }[]>([]);
 const selectedMethod = ref("");
@@ -307,6 +328,7 @@ const discountCode = ref("");
 const discountApplying = ref(false);
 const discountPreview = ref<{ code: string; originalAmount: number; discountAmount: number; finalAmount: number } | null>(null);
 const eligibilityMessage = ref("");
+
 type SavedAddress = LocalAddress & { id: string | number; isDefault?: boolean };
 const addresses = ref<SavedAddress[]>([]);
 const addressesLoading = ref(false);
@@ -316,6 +338,7 @@ const clearAddressesDialogOpen = ref(false);
 const savingAddress = ref(false);
 const previewImage = ref<{ src: string; alt: string } | null>(null);
 const descriptionRef = ref<HTMLElement | null>(null);
+
 const addressSchema = z.object({
   recipientName: z.string().min(1),
   phone: z.string().min(5),
@@ -337,11 +360,13 @@ const addressFieldsWithoutPostalCode = [
   { name: "district" as const, label: messages.value.productCheckout.address.district, required: true, autocomplete: "address-level3" },
   { name: "addressLine" as const, label: messages.value.productCheckout.address.addressLine, required: true, autocomplete: "street-address" },
 ];
+
 const purchaseNote = computed(() => data.purchaseNote || messages.value.productCheckout.defaultPurchaseNote);
 const deliveryHint = computed(() => {
   if (selectedSku.value?.deliveryType === "EXPRESS") return data.manualDeliveryHint || messages.value.productCheckout.defaultExpressDeliveryHint;
   return data.manualDeliveryHint || messages.value.productCheckout.defaultManualDeliveryHint;
 });
+
 function enableDescriptionImageLazy() {
   const root = descriptionRef.value;
   if (!root) return;
@@ -353,10 +378,12 @@ function enableDescriptionImageLazy() {
     else img.addEventListener("load", () => { img.style.opacity = "1"; }, { once: true });
   });
 }
+
 function previewDescriptionImage(e: MouseEvent) {
-  const t = e.target as HTMLElement;
-  if (t.tagName === "IMG") previewImage.value = { src: (t as HTMLImageElement).src, alt: (t as HTMLImageElement).alt || data.name };
+  const target = e.target as HTMLElement;
+  if (target.tagName === "IMG") previewImage.value = { src: (target as HTMLImageElement).src, alt: (target as HTMLImageElement).alt || data.name };
 }
+
 async function onApplyDiscount() {
   const code = discountCode.value.trim();
   if (!code) return;
@@ -371,6 +398,7 @@ async function onApplyDiscount() {
     discountApplying.value = false;
   }
 }
+
 async function submit() {
   if (!user) {
     toast.error(messages.value.productCheckout.loginToCheckout || "Sign in before placing an order.");
@@ -385,7 +413,7 @@ async function submit() {
   eligibilityMessage.value = "";
   try {
     const deviceId = getOrCreateDeviceId();
-        const payload = {
+    const payload = {
       skuId: Number(selectedSku.value.id),
       quantity: 1,
       contactEmail: contactValue.value,
@@ -394,13 +422,7 @@ async function submit() {
       discountCode: discountCode.value.trim() || undefined,
       paymentMethodKey: selectedMethod.value || undefined,
       deviceId,
-      // 新增：与当前展示价同一币种；暂时没有全局变量就先写死
-      currency: (typeof displayCurrency !== "undefined" && displayCurrency
-        ? String(displayCurrency)
-        : "MYR"
-      )
-        .toUpperCase()
-        .slice(0, 3),
+      currency: priceCurrency.value,
     };
     const elig = await runTelefunc(() => onGetCheckoutEligibility({ skuId: payload.skuId, quantity: payload.quantity, deviceId }), { notifyError: false }).catch(() => null);
     if (elig && ((elig as { ok?: boolean }).ok === false || (elig as { blockers?: unknown[] }).blockers?.length)) {
@@ -409,34 +431,33 @@ async function submit() {
       loading.value = false;
       return;
     }
-    // MooGold product/validate：动态字段（buyerForm name = 上游字段名）
-    {
-      const fields: Record<string, string> = {};
-      for (const [key, value] of Object.entries(formValues.value ?? {})) {
-        const k = String(key).trim();
-        const v = String(value ?? "").trim();
-        if (k && v) fields[k] = v;
+    const fields: Record<string, string> = {};
+    for (const [key, value] of Object.entries(formValues.value ?? {})) {
+      const k = String(key).trim();
+      const v = String(value ?? "").trim();
+      if (k && v) fields[k] = v;
+    }
+    if (Object.keys(fields).length) {
+      const res = await runTelefunc(() =>
+        onValidateSupplierAccount({
+          productSkuId: payload.skuId,
+          fields,
+        }),
+      );
+      if (!res.ok) {
+        toast.error(res.message || "账号验证失败");
+        return;
       }
-      if (Object.keys(fields).length) {
-        const res = await runTelefunc(() =>
-          onValidateSupplierAccount({
-            productSkuId: payload.skuId,
-            fields,
-          }),
-        );
-        if (!res.ok) {
-          toast.error(res.message || "账号验证失败");
-          return;
-        }
-        if (!res.skip && res.username) {
-          toast.success(`已验证：${res.username}`);
-        }
+      if (!res.skip && res.username) {
+        toast.success(`已验证：${res.username}`);
       }
     }
     const result = await runTelefunc(() => onCreatePayment(payload as never));
     if (result && typeof result === "object" && "orderNo" in result) {
-      if (user) { /* account order */ }
-      else saveGuestOrder({ orderNo: String((result as { orderNo: string }).orderNo), email: contactValue.value });
+      saveBuyerForm(data.id, selectedSkuId.value, formValues.value);
+      if (!user) {
+        saveGuestOrder({ orderNo: String((result as { orderNo: string }).orderNo), email: contactValue.value });
+      }
       if ((result as { payUrl?: string }).payUrl) window.location.assign(String((result as { payUrl: string }).payUrl));
       else if ((result as { qrContent?: string }).qrContent) {
         cacheQrPayment(result as never);
@@ -449,15 +470,16 @@ async function submit() {
     loading.value = false;
   }
 }
+
 async function saveCurrentAddress() {
   savingAddress.value = true;
   try {
-    /* simplified: rely on form fields via handleSubmit path if expanded later */
     toast.message("Use the address form fields then save.");
   } finally {
     savingAddress.value = false;
   }
 }
+
 function onAddressSelectionChange(value: unknown) {
   if (value === "clear-local-addresses") {
     previousAddressSelection.value = selectedAddress.value;
@@ -466,6 +488,7 @@ function onAddressSelectionChange(value: unknown) {
   }
   if (typeof value === "string") selectedAddress.value = value;
 }
+
 function confirmClearSavedAddresses() {
   if (!clearLocalAddresses()) {
     toast.error(messages.value.productCheckout.clearAddressesFailed);
@@ -476,6 +499,7 @@ function confirmClearSavedAddresses() {
   clearAddressesDialogOpen.value = false;
   toast.success(messages.value.productCheckout.addressesCleared);
 }
+
 async function loadAddresses() {
   if (selectedSku.value?.deliveryType !== "EXPRESS") return;
   addressesLoading.value = true;
@@ -490,19 +514,21 @@ async function loadAddresses() {
     addressesLoading.value = false;
   }
 }
+
 function addressSummary(address: SavedAddress) {
   return `${address.province}${address.city}${address.district}${address.addressLine}`;
 }
+
 onMounted(() => {
   enableDescriptionImageLazy();
   void loadAddresses();
-  // load payment methods from data if present
   const m = (data as { paymentMethods?: typeof methods.value }).paymentMethods;
   if (m?.length) {
     methods.value = m;
     selectedMethod.value = m[0]?.key ?? "";
   }
 });
+
 function channelLabel(channel: string) {
   return ({ web: messages.value.productCheckout.paymentChannels.web, wap: messages.value.productCheckout.paymentChannels.wap, face_to_face: messages.value.productCheckout.paymentChannels.faceToFace, alipay: messages.value.productCheckout.paymentChannels.alipay, wxpay: messages.value.productCheckout.paymentChannels.wxpay } as Record<string, string>)[channel] ?? channel;
 }
