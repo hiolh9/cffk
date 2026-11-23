@@ -408,7 +408,7 @@ function stockLabel(product: Product) {
     : messages.value.storefront.outOfStock;
 }
 import { withLocalePrefix } from "@/lib/i18n/locale-path";
-import { useStorefrontPreferences } from "@/lib/storefront-preferences";
+
 
 const { locale } = useStorefrontPreferences();
 function tileProps(p: Product) {
