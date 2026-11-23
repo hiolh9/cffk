@@ -66,13 +66,14 @@ import { CURRENCY_META, type StoreCurrency } from "@/lib/currency";
 import { computed } from "vue";
 
 const DEFAULT_CURRENCY: StoreCurrency = "MYR";
-defineProps<{
+
+const props = defineProps<{
   href: string;
   name: string;
   subtitle?: string | null;
   image: string;
   price: string | number;
-currency?: StoreCurrency | string;
+  currency?: StoreCurrency | string;
   badge?: string | null;
   soldOut?: boolean;
   stock?: number;
@@ -82,7 +83,8 @@ currency?: StoreCurrency | string;
   hue?: string;
   compact?: boolean;
 }>();
-  const resolvedCurrency = computed<StoreCurrency>(() => {
+
+const resolvedCurrency = computed<StoreCurrency>(() => {
   const normalized = props.currency?.trim().toUpperCase() as StoreCurrency | undefined;
   if (normalized && normalized in CURRENCY_META) {
     return normalized;
