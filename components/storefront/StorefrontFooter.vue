@@ -11,7 +11,7 @@
             {{ site.footerText }}
           </p>
           <p v-else class="text-sm leading-6 text-muted-foreground">
-            Digital top-up &amp; game credits. Fast, secure checkout in RM.
+            Digital top-up &amp; game credits. Secure checkout in {{ currency }}.
           </p>
         </div>
 
@@ -67,6 +67,7 @@
 import { computed } from "vue";
 import { HeadphonesIcon } from "@lucide/vue";
 import { usePageContext } from "vike-vue/usePageContext";
+import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 
 type Site = {
   supportContact: string | null;
@@ -81,6 +82,7 @@ type SupportContact = {
 const pageContext = usePageContext() as unknown as { site: Site };
 const site = pageContext.site;
 const year = new Date().getFullYear();
+const { currency } = useStorefrontPreferences();
 
 const supportContacts = computed<SupportContact[]>(() =>
   (site.supportContact ?? "")
