@@ -407,14 +407,20 @@ function stockLabel(product: Product) {
     ? t(messages.value.storefront.stockCount, { count: product.availableStock })
     : messages.value.storefront.outOfStock;
 }
+import { withLocalePrefix } from "@/lib/i18n/locale-path";
+import { useStorefrontPreferences } from "@/lib/storefront-preferences";
+
+const { locale } = useStorefrontPreferences();
 function tileProps(p: Product) {
   const img = imgOf(p);
+  const isEn = locale.value === "en-US";
   return {
-    href: "/product/" + p.slug,
-    name: p.name,
-    subtitle: p.subtitle,
+    href: withLocalePrefix(`/product/${p.slug}`, locale.value),
+    name: isEn && p.nameEn ? p.nameEn : p.name,
+    subtitle: isEn && p.subtitleEn ? p.subtitleEn : p.subtitle,
     image: img,
     price: p.price,
+    currency: p.currency || "MYR",
     badge: dealBadge(p),
     soldOut: p.availableStock === 0,
     stock: p.availableStock ?? 0,
