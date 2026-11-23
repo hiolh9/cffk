@@ -222,7 +222,7 @@ import { Input } from "@/components/ui/input";
 import type { Data } from "./+data.server";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import defaultProductImage from "@/assets/product_img.jpg?url";
-
+import { DEFAULT_STORE_CURRENCY, isStoreCurrency } from "@/lib/currency";
 type Product = Data["products"][number];
 type Site = {
   name: string;
@@ -414,13 +414,14 @@ const { locale } = useStorefrontPreferences();
 function tileProps(p: Product) {
   const img = imgOf(p);
   const isEn = locale.value === "en-US";
+  const rawCur = (p as { currency?: string }).currency;
   return {
     href: withLocalePrefix(`/product/${p.slug}`, locale.value),
     name: isEn && p.nameEn ? p.nameEn : p.name,
     subtitle: isEn && p.subtitleEn ? p.subtitleEn : p.subtitle,
     image: img,
     price: p.price,
-    currency: (p as { currency?: string }).currency || DEFAULT_STORE_CURRENCY,
+    currency: isStoreCurrency(rawCur) ? rawCur : DEFAULT_STORE_CURRENCY,
     badge: dealBadge(p),
     soldOut: p.availableStock === 0,
     stock: p.availableStock ?? 0,
