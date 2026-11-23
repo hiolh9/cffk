@@ -57,7 +57,7 @@
 
       <div class="mt-8 flex flex-col gap-2 border-t border-border/60 pt-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
         <p>© {{ year }} Sparkpay Digital Services. Malaysia.</p>
-        <p class="tabular-nums">Prices in RM · Digital goods only</p>
+        <p class="tabular-nums">Prices shown in {{ currency }} · Digital goods only</p>
       </div>
     </div>
   </footer>
