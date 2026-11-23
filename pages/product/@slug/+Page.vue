@@ -60,8 +60,7 @@
                 </div>
                 <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
                 <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-10 shadow-none" /></label>
-                <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.quantity }}</span><Input v-model.number="quantity" type="number" inputmode="numeric" :min="selectedSku.minBuy" :max="purchaseLimit" required class="h-10 shadow-none" /><span v-if="isStockLimited" class="text-xs font-normal text-muted-foreground">{{ t(messages.productCheckout.availableStock, { count: availableStock }) }}</span></label>
-                <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
+                  <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
                   <FieldLegend>{{ messages.productCheckout.shippingAddress }}</FieldLegend>
                   <Field v-if="addresses.length" class="min-w-0">
                     <FieldLabel for="checkout-address">{{ messages.productCheckout.selectSavedAddress }}</FieldLabel>
@@ -203,7 +202,7 @@ import { onCreatePayment } from "@/server/payment/checkout.telefunc";
 import type { PaymentChannel, PaymentProviderKind } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
 
-
+const quantity = ref(1);
 function buyerFormStorageKey(productId: number | string, skuId: number | string) {
   return `cffk:buyer-form:${productId}:${skuId}`;
 }
@@ -380,7 +379,7 @@ async function submit() {
     const deviceId = getOrCreateDeviceId();
         const payload = {
       skuId: Number(selectedSku.value.id),
-      quantity: quantity.value,
+      quantity: 1,
       contactEmail: contactValue.value,
       buyerNote: buyerNote.value,
       formValues: formValues.value,
