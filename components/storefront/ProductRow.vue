@@ -50,7 +50,7 @@
       </div>
       <div class="mt-2 flex items-end justify-between gap-2">
         <span class="text-[17px] font-bold leading-none tabular-nums">
-          <span class="mr-0.5 text-[11px] font-semibold text-white/70">RM</span>{{ price }}
+          <span class="mr-0.5 text-[11px] font-semibold text-white/70">{{ currencySymbol }}</span>{{ price }}
         </span>
         <span v-if="soldOut" class="text-[11px] font-semibold text-white/70">{{ stockLabel }}</span>
         <span v-else-if="badge" class="rounded-md bg-white px-1.5 py-1 text-[11px] font-extrabold leading-none text-red-600 shadow-sm">{{ badge }}</span>
@@ -98,11 +98,6 @@ const currencySymbol = computed(
 </script>
 
 <style scoped>
-/*
- * Colour recipe (works in light AND dark themes, so no theme selectors are needed):
- * the card is always a deep shade of the icon's colour with white text. A neutral slate card shows first and the
- * coloured layer fades in over it once the icon colour is known. Only transform/opacity animate.
- */
 .row {
   --h: var(--hue, #64748b);
   --deep: color-mix(in oklab, var(--h) 30%, #070a12);
@@ -112,8 +107,6 @@ const currencySymbol = computed(
 .row img {
   transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease;
 }
-
-/* ---------- full ---------- */
 .row-full {
   isolation: isolate;
   background: linear-gradient(115deg, #2c3446, #161b27);
@@ -152,8 +145,6 @@ const currencySymbol = computed(
 .row-full.is-sold {
   filter: saturate(0.3) brightness(0.9);
 }
-
-/* ---------- compact ---------- */
 .row-compact {
   transition: background-color 0.25s ease;
 }
@@ -163,7 +154,6 @@ const currencySymbol = computed(
 .row-compact.is-sold {
   opacity: 0.6;
 }
-
 @media (hover: hover) {
   .row-full:hover {
     transform: translateY(-3px);
@@ -178,8 +168,6 @@ const currencySymbol = computed(
     background-color: color-mix(in oklab, var(--h) 13%, transparent);
   }
 }
-/* Blurred copy of the game icon glows behind the card: gives every card its own texture and keeps working
-   even when the icon colour cannot be read. Fades out toward the text. */
 .art {
   position: absolute;
   inset: 0;
@@ -202,7 +190,6 @@ const currencySymbol = computed(
   filter: blur(18px) saturate(1.7);
   transform: scale(1.15);
 }
-/* One light sweep on hover; transform only. */
 .sheen {
   position: absolute;
   inset: 0;
@@ -221,17 +208,15 @@ const currencySymbol = computed(
   transform: translateX(-150%) skewX(-18deg);
 }
 @media (hover: hover) {
-    .row-full:hover .sheen i {
+  .row-full:hover .sheen i {
     transform: translateX(400%) skewX(-18deg);
     transition: transform 0.85s cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
-
 .row-full:active {
   transform: scale(0.985);
   transition-duration: 0.12s;
 }
-
 @media (prefers-reduced-motion: reduce) {
   .row-full,
   .row-full::before,
