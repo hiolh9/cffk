@@ -420,7 +420,7 @@ function tileProps(p: Product) {
     subtitle: isEn && p.subtitleEn ? p.subtitleEn : p.subtitle,
     image: img,
     price: p.price,
-    currency: p.currency || "MYR",
+    currency: (p as { currency?: string }).currency || DEFAULT_STORE_CURRENCY,
     badge: dealBadge(p),
     soldOut: p.availableStock === 0,
     stock: p.availableStock ?? 0,
