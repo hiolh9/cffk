@@ -195,7 +195,7 @@ import { cacheQrPayment } from "@/lib/payment-utils";
 import { getOrCreateDeviceId } from "@/lib/device-id";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { parseBuyerFormJson } from "@/lib/buyer-form";
-import { CURRENCY_META, isStoreCurrency, type StoreCurrency } from "@/lib/currency";
+
 import { onValidateSupplierAccount } from "@/server/supplier/validate.telefunc";
 import { onGetCheckoutEligibility } from "@/server/payment/checkout-eligibility.telefunc";
 import { onCreateAddress, onListAddresses } from "@/server/address/index.telefunc";
