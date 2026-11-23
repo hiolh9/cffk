@@ -11,16 +11,16 @@
             {{ site.footerText }}
           </p>
           <p v-else class="text-sm leading-6 text-muted-foreground">
-            Digital top-up &amp; game credits. Secure checkout in {{ currency }}.
+            Digital top-up &amp; game credits. Secure checkout in {{ currencySymbol }} ({{ displayCurrency }}).
           </p>
         </div>
 
         <div class="space-y-3">
           <h3 class="text-xs font-semibold uppercase tracking-wider text-foreground/80">Legal</h3>
           <nav class="flex flex-col gap-2 text-sm" aria-label="Legal">
-            <a href="/privacy" class="w-fit text-muted-foreground transition-colors hover:text-brand">Privacy Policy / Dasar Privasi</a>
-            <a href="/terms" class="w-fit text-muted-foreground transition-colors hover:text-brand">Terms of Use / Syarat Penggunaan</a>
-            <a href="/sales" class="w-fit text-muted-foreground transition-colors hover:text-brand">Sales &amp; Refund / Jualan &amp; Bayaran Balik</a>
+            <a :href="withLocalePrefix('/privacy', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Privacy Policy / Dasar Privasi</a>
+            <a :href="withLocalePrefix('/terms', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Terms of Use / Syarat Penggunaan</a>
+            <a :href="withLocalePrefix('/sales', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Sales &amp; Refund / Jualan &amp; Bayaran Balik</a>
           </nav>
         </div>
 
@@ -57,7 +57,7 @@
 
       <div class="mt-8 flex flex-col gap-2 border-t border-border/60 pt-5 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
         <p>© {{ year }} Sparkpay Digital Services. Malaysia.</p>
-        <p class="tabular-nums">Prices shown in {{ currency }} · Digital goods only</p>
+        <p class="tabular-nums">Prices shown in {{ currencySymbol }} ({{ displayCurrency }}) · Digital goods only</p>
       </div>
     </div>
   </footer>
@@ -68,6 +68,8 @@ import { computed } from "vue";
 import { HeadphonesIcon } from "@lucide/vue";
 import { usePageContext } from "vike-vue/usePageContext";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
+import { CURRENCY_META, isStoreCurrency, type StoreCurrency } from "@/lib/currency";
+import { withLocalePrefix } from "@/lib/i18n/locale-path";
 
 type Site = {
   supportContact: string | null;
@@ -82,7 +84,15 @@ type SupportContact = {
 const pageContext = usePageContext() as unknown as { site: Site };
 const site = pageContext.site;
 const year = new Date().getFullYear();
-const { currency } = useStorefrontPreferences();
+const { currency, currencyMeta, locale } = useStorefrontPreferences();
+
+const displayCurrency = computed<StoreCurrency>(() =>
+  isStoreCurrency(currency.value) ? currency.value : "MYR",
+);
+
+const currencySymbol = computed(() =>
+  currencyMeta.value?.symbol ?? CURRENCY_META[displayCurrency.value]?.symbol ?? "RM",
+);
 
 const supportContacts = computed<SupportContact[]>(() =>
   (site.supportContact ?? "")
