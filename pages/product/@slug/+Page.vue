@@ -55,7 +55,7 @@
                 <div v-if="data.skus.length > 1" class="grid gap-2 text-sm font-medium">
                   <span>{{ messages.productCheckout.selectSku || 'Select option' }}</span>
                   <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" role="group">
-                    <Button v-for="sku in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · RM{{ sku.price }}</Button>
+                    <Button v-for="sku in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ priceSymbol }} {{ sku.price }}</Button>
                   </div>
                 </div>
                 <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
@@ -201,7 +201,15 @@ import { onPreviewDiscount } from "@/server/discount/preview.telefunc";
 import { onCreatePayment } from "@/server/payment/checkout.telefunc";
 import type { PaymentChannel, PaymentProviderKind } from "@/server/payment/registry";
 import type { Data } from "./+data.server";
+import { CURRENCY_META, type StoreCurrency } from "@/lib/currency";
 
+const priceCurrency = computed(
+  () =>
+    ((selectedSku.value as { currency?: string })?.currency
+      || (data as { currency?: string }).currency
+      || "MYR") as StoreCurrency,
+);
+const priceSymbol = computed(() => CURRENCY_META[priceCurrency.value]?.symbol ?? "RM");
 const quantity = ref(1);
 function buyerFormStorageKey(productId: number | string, skuId: number | string) {
   return `cffk:buyer-form:${productId}:${skuId}`;
