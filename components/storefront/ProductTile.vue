@@ -23,7 +23,7 @@
       <p v-if="subtitle" class="m-0 mt-0.5 line-clamp-1 text-[11px] text-muted-foreground">{{ subtitle }}</p>
       <p class="m-0 mt-1.5 flex items-baseline gap-1 tabular-nums">
         <span v-if="fromLabel" class="text-[11px] text-muted-foreground">{{ fromLabel }}</span>
-        <span class="text-[15px] font-bold leading-none"><span class="mr-px text-[11px] font-semibold text-muted-foreground">RM</span>{{ price }}</span>
+        <span class="text-[15px] font-bold leading-none"><span class="mr-px text-[11px] font-semibold text-muted-foreground">{{ currencySymbol }}</span>{{ price }}</span>
       </p>
       <div v-if="lowStock" class="mt-1.5 flex items-center gap-1.5">
         <div class="h-1.5 w-14 overflow-hidden rounded-full bg-red-500/15">
@@ -37,12 +37,17 @@
 </template>
 
 <script lang="ts" setup>
+import { CURRENCY_META, type StoreCurrency } from "@/lib/currency";
+import { computed } from "vue";
+
+const DEFAULT_CURRENCY: StoreCurrency = "MYR";
 defineProps<{
   href: string;
   name: string;
   subtitle?: string | null;
   image: string;
   price: string | number;
+currency?: StoreCurrency | string;
   badge?: string | null;
   soldOut?: boolean;
   stock?: number;
@@ -52,6 +57,17 @@ defineProps<{
   fromLabel?: string;
   hue?: string;
 }>();
+const resolvedCurrency = computed<StoreCurrency>(() => {
+  const normalized = props.currency?.trim().toUpperCase() as StoreCurrency | undefined;
+  if (normalized && normalized in CURRENCY_META) {
+    return normalized;
+  }
+  return DEFAULT_CURRENCY;
+});
+
+const currencySymbol = computed(
+  () => CURRENCY_META[resolvedCurrency.value]?.symbol ?? "RM",
+);
 </script>
 
 <style scoped>
