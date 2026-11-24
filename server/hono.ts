@@ -16,6 +16,13 @@ import { corsRejectResponse, isAllowedBrowserOrigin } from "./security/cors";
 import { env } from "./env";
 import { handleDujiaoSupplierCallback } from "./supplier/callback";
 
+function hasGoogleOAuthEnv(bindings: Record<string, unknown> | undefined): boolean {
+  const rawEnv = env as Record<string, unknown> | undefined;
+  const clientId = String(bindings?.GOOGLE_CLIENT_ID ?? rawEnv?.GOOGLE_CLIENT_ID ?? "").trim();
+  const clientSecret = String(bindings?.GOOGLE_CLIENT_SECRET ?? rawEnv?.GOOGLE_CLIENT_SECRET ?? "").trim();
+  return Boolean(clientId && clientSecret);
+}
+
 function getApp() {
   const app = new Hono<{ Bindings: Record<string, unknown> & { DB: D1Database } }>();
 
@@ -33,13 +40,13 @@ function getApp() {
       return corsRejectResponse();
     }
     await next();
-const headers = new Headers(context.res.headers);
-applySecurityHeaders(headers);
-context.res = new Response(context.res.body, {
-  status: context.res.status,
-  statusText: context.res.statusText,
-  headers,
-});
+    const headers = new Headers(context.res.headers);
+    applySecurityHeaders(headers);
+    context.res = new Response(context.res.body, {
+      status: context.res.status,
+      statusText: context.res.statusText,
+      headers,
+    });
   });
   app.onError(async (error, context) => {
     await reportUnexpectedRequestError("hono", error, context.req.raw);
@@ -75,6 +82,9 @@ context.res = new Response(context.res.body, {
   app.get("/api/security/turnstile", (context) => {
     const config = getTurnstileConfig(env);
     return context.json({ enabled: config.enabled, siteKey: config.enabled ? config.siteKey : null });
+  });
+  app.get("/api/security/auth-providers", (context) => {
+    return context.json({ google: hasGoogleOAuthEnv(context.env) });
   });
   vike(app, [betterAuthSessionMiddleware, betterAuthHandler, telefuncHandler]);
   return app;
