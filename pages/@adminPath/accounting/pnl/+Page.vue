@@ -77,8 +77,8 @@
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">月度 P&L 与一键归档</h2>
         <p class="mt-1 text-xs text-muted-foreground">
-          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费；其他收入 =
-          Other_Income。Reimburse_Owner 永不进 P&L。
+          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费。一键导出为
+          <strong>单个 ZIP</strong>（内含编号清晰的 CSV，如 Sparkpay-2026-11-01_acct_sales.csv）。
         </p>
         <div class="mt-4 flex flex-wrap items-end gap-2">
           <div class="space-y-1">
@@ -88,7 +88,7 @@
           <Button :disabled="running" @click="runPnL">{{ running ? "计算中..." : "生成本月 P&L" }}</Button>
           <Button v-if="csv" variant="outline" @click="downloadCsv">下载 P&L CSV</Button>
           <Button :disabled="exporting" variant="secondary" @click="exportPack">
-            {{ exporting ? "打包中..." : "一键导出当月全表" }}
+            {{ exporting ? "打包中..." : "一键下载 ZIP（当月全表）" }}
           </Button>
         </div>
 
@@ -299,8 +299,7 @@ function fmt(n: number) {
   });
 }
 
-function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8") {
-  const blob = new Blob([content], { type: mime });
+function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -309,9 +308,108 @@ function downloadText(filename: string, content: string, mime = "text/csv;charse
   URL.revokeObjectURL(url);
 }
 
+function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8") {
+  downloadBlob(filename, new Blob([content], { type: mime }));
+}
+
+/** Minimal ZIP (store only, no compression) — no extra dependency. */
+function buildZipBlob(files: Array<{ filename: string; content: string }>): Blob {
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+
+  const u16 = (n: number) => {
+    const b = new Uint8Array(2);
+    new DataView(b.buffer).setUint16(0, n, true);
+    return b;
+  };
+  const u32 = (n: number) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n, true);
+    return b;
+  };
+  const crc32 = (data: Uint8Array) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < data.length; i++) {
+      c ^= data[i]!;
+      for (let k = 0; k < 8; k++) c = c & 1 ? (0xedb88320 ^ (c >>> 1)) : c >>> 1;
+    }
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const concat = (chunks: Uint8Array[]) => {
+    const len = chunks.reduce((s, x) => s + x.length, 0);
+    const out = new Uint8Array(len);
+    let o = 0;
+    for (const x of chunks) {
+      out.set(x, o);
+      o += x.length;
+    }
+    return out;
+  };
+
+  for (const f of files) {
+    const nameBytes = enc.encode(f.filename);
+    const data = enc.encode(f.content);
+    const crc = crc32(data);
+    const local = concat([
+      u32(0x04034b50),
+      u16(20),
+      u16(0),
+      u16(0),
+      u16(0),
+      u16(0),
+      u32(crc),
+      u32(data.length),
+      u32(data.length),
+      u16(nameBytes.length),
+      u16(0),
+      nameBytes,
+      data,
+    ]);
+    parts.push(local);
+    central.push(
+      concat([
+        u32(0x02014b50),
+        u16(20),
+        u16(20),
+        u16(0),
+        u16(0),
+        u16(0),
+        u16(0),
+        u32(crc),
+        u32(data.length),
+        u32(data.length),
+        u16(nameBytes.length),
+        u16(0),
+        u16(0),
+        u16(0),
+        u16(0),
+        u32(0),
+        u32(offset),
+        nameBytes,
+      ]),
+    );
+    offset += local.length;
+  }
+
+  const centralBlob = concat(central);
+  const end = concat([
+    u32(0x06054b50),
+    u16(0),
+    u16(0),
+    u16(files.length),
+    u16(files.length),
+    u32(centralBlob.length),
+    u32(offset),
+    u16(0),
+  ]);
+  return new Blob([concat([...parts, centralBlob, end])], { type: "application/zip" });
+}
+
 function downloadCsv() {
   if (!csv.value) return;
-  downloadText(`Sparkpay-PnL-${yearMonth.value}.csv`, csv.value);
+  downloadText(`Sparkpay-${yearMonth.value}-08_pnl.csv`, csv.value);
 }
 
 async function load() {
@@ -384,13 +482,22 @@ async function exportPack() {
       () => onExportMonthlyPack({ yearMonth: yearMonth.value }),
       { notifyError: false },
     );
-    if (pack?.files?.length) {
-      for (const f of pack.files) {
-        downloadText(f.filename, f.content, f.filename.endsWith(".txt") ? "text/plain;charset=utf-8" : undefined);
-      }
-      lastExportNote.value = `已下载 ${pack.files.length} 个文件（含 GL / P&L）`;
+    const files = pack?.files ?? [];
+    if (!files.length) {
+      toast.error("本月没有可导出的文件");
+      return;
     }
-    toast.success("月度全表已导出");
+    // One ZIP, clear name: Sparkpay-2026-11_monthly_pack.zip
+    const zipName = `Sparkpay-${yearMonth.value}_monthly_pack.zip`;
+    const zip = buildZipBlob(
+      files.map((f: { filename: string; content: string }) => ({
+        filename: f.filename,
+        content: f.content,
+      })),
+    );
+    downloadBlob(zipName, zip);
+    lastExportNote.value = `已下载 ${zipName}（内含 ${files.length} 个文件）`;
+    toast.success(`已下载 ZIP：${zipName}`);
   } catch (e) {
     toast.error(userErrorMessage(e));
   } finally {
