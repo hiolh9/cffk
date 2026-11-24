@@ -99,14 +99,30 @@ export const acctAdjustment = sqliteTable(
   ],
 );
 
-/** Non-order cash movements (drawings, expenses, prepayments, etc.) */
+/**
+ * Non-order cash movements (drawings, expenses, prepayments, owner advances, etc.)
+ *
+ * Expense_Personal_Advance — personal pay for opex → P&L expense + Owner Advance liability
+ * Cogs_Personal_Advance    — personal pay for inventory/COGS → P&L COGS + Owner Advance liability
+ * Reimburse_Owner          — company repays owner → clear liability only (never P&L)
+ */
 export const acctGeneralLedger = sqliteTable(
   "acctGeneralLedger",
   {
     entryId: text("entryId").primaryKey(),
     entryDate: integer("entryDate", { mode: "timestamp_ms" }).notNull(),
     type: text("type", {
-      enum: ["Owner_Drawing", "Capital_Injection", "Expense", "Other_Income", "Prepayment", "Asset_Transfer"],
+      enum: [
+        "Owner_Drawing",
+        "Capital_Injection",
+        "Expense",
+        "Other_Income",
+        "Prepayment",
+        "Asset_Transfer",
+        "Expense_Personal_Advance",
+        "Cogs_Personal_Advance",
+        "Reimburse_Owner",
+      ],
     }).notNull(),
     description: text("description").notNull(),
     /** Positive = inflow, negative = outflow */
