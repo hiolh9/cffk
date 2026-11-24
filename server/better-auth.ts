@@ -13,7 +13,11 @@ import { getSiteSettings } from "./site/public-settings";
 
 const APP_NAME = "CFFK 发卡";
 
-type AuthRuntimeEnv = Record<string, unknown> & { DB?: D1Database };
+type AuthRuntimeEnv = Record<string, unknown> & {
+  DB?: D1Database;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+};
 
 type AuthConfigOptions = {
   allowSetupRegistration?: boolean;
@@ -23,9 +27,22 @@ const REGISTRATION_DISABLED_MESSAGE = "本站还未开启注册功能，如需�
 const EMAIL_CHANGE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const EMAIL_CHANGE_RESEND_INTERVAL_MS = 60 * 1000;
 
+function readGoogleCredentials(runtimeEnv?: AuthRuntimeEnv) {
+  const rawEnv = env as Record<string, unknown> | undefined;
+  const clientId = String(runtimeEnv?.GOOGLE_CLIENT_ID ?? rawEnv?.GOOGLE_CLIENT_ID ?? "").trim();
+  const clientSecret = String(runtimeEnv?.GOOGLE_CLIENT_SECRET ?? rawEnv?.GOOGLE_CLIENT_SECRET ?? "").trim();
+  return {
+    clientId,
+    clientSecret,
+    enabled: Boolean(clientId && clientSecret),
+  };
+}
+
 export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, options: AuthConfigOptions = {}): BetterAuthOptions {
   const runtimeEnv = (runtime && "env" in runtime ? runtime.env : undefined) as AuthRuntimeEnv | undefined;
   const turnstile = getTurnstileConfig(env);
+  const google = readGoogleCredentials(runtimeEnv);
+
   const deliverAuthEmail = async (scene: "EMAIL_VERIFICATION" | "PASSWORD_RESET", recipient: string, actionUrl: string) => {
     const database = runtimeEnv?.DB;
     if (!database) {
@@ -94,6 +111,16 @@ export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, o
           .where(sql`${schema.user.id} = ${user.id} AND ${schema.user.emailChangePendingEmail} = ${user.email}`);
       },
     },
+    ...(google.enabled
+      ? {
+          socialProviders: {
+            google: {
+              clientId: google.clientId,
+              clientSecret: google.clientSecret,
+            },
+          },
+        }
+      : {}),
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         const database = runtimeEnv?.DB;
