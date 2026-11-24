@@ -1,4 +1,7 @@
-/** JSON-LD builders for storefront SEO (Schema.org). */
+/**
+ * Schema.org JSON-LD builders for storefront SEO.
+ * Product offers always use the same price + currency as the page (SSR regional price).
+ */
 
 export type ProductJsonLdInput = {
   name: string;
@@ -7,183 +10,188 @@ export type ProductJsonLdInput = {
   subtitle?: string | null;
   coverImage?: string | null;
   categoryName?: string | null;
-  /** Display price string, e.g. "12.90" */
+  /** Display / list price string (major units), already resolved for preferred currency */
   price: string;
-  /** Lowest SKU price if multiple; same format as price */
   lowPrice?: string;
   highPrice?: string;
-  /** null = unlimited / supplier; 0 = out of stock; >0 = in stock */
-  availableStock: number | null;
-  /** Optional 1.0–5.0; only emitted when reviewCount >= 1 */
+  availableStock?: number | null;
   ratingValue?: string | number | null;
   reviewCount?: number | null;
-  currency?: string;
+  /** ISO 4217, e.g. MYR / USD — must match visible price */
+  currency: string;
   siteName: string;
   siteUrl: string;
   productUrl: string;
+  /** Optional per-SKU offers for richer markup */
+  skus?: Array<{
+    name?: string;
+    price: string;
+    currency?: string;
+    availableStock?: number | null;
+  }>;
 };
 
-export type OrganizationJsonLdInput = {
+export type SiteJsonLdInput = {
   siteName: string;
   siteUrl: string;
   description?: string | null;
   logoUrl?: string | null;
 };
 
-function toPlainText(value: string | null | undefined, max = 5000) {
-  if (!value) return "";
-  return value.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+function plainText(html: string | null | undefined, max = 5000): string {
+  if (!html) return "";
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 }
 
-function absoluteUrl(value: string | null | undefined, origin: string): string | undefined {
-  if (!value) return undefined;
+function absUrl(value: string | null | undefined, base: string): string | undefined {
+  if (!value?.trim()) return undefined;
   try {
-    return new URL(value, origin.endsWith("/") ? origin : `${origin}/`).toString();
+    return new URL(value, base.endsWith("/") ? base : `${base}/`).toString();
   } catch {
     return undefined;
   }
 }
 
-function availability(stock: number | null): "https://schema.org/InStock" | "https://schema.org/OutOfStock" {
-  if (stock === null) return "https://schema.org/InStock";
-  return stock > 0 ? "https://schema.org/InStock" : "https://schema.org/OutOfStock";
+function availability(stock: number | null | undefined): string {
+  if (stock === null || stock === undefined) return "https://schema.org/InStock";
+  if (stock <= 0) return "https://schema.org/OutOfStock";
+  return "https://schema.org/InStock";
 }
 
-function parseRating(value: string | number | null | undefined): number | null {
-  if (value === null || value === undefined || value === "") return null;
-  const n = typeof value === "number" ? value : Number(String(value).trim());
-  if (!Number.isFinite(n) || n < 1 || n > 5) return null;
-  return Math.round(n * 10) / 10;
+function normalizePrice(value: string | number | undefined | null): string {
+  if (value == null || value === "") return "0";
+  const n = typeof value === "number" ? value : Number(String(value).replace(/,/g, ""));
+  if (!Number.isFinite(n)) return String(value);
+  // Schema.org expects decimal string without currency symbol
+  return (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, "").replace(/(\.\d)0$/, "$1");
 }
 
-/** Homepage Organization + WebSite graph. */
-export function buildSiteJsonLd(input: OrganizationJsonLdInput): object[] {
-  const origin = input.siteUrl.replace(/\/$/, "");
-  const logo = absoluteUrl(input.logoUrl, origin);
-  const organization: Record<string, unknown> = {
-    "@context": "https://schema.org",
-    "@type": "Organization",
-    "@id": `${origin}/#organization`,
-    name: input.siteName,
-    url: `${origin}/`,
-  };
-  if (logo) organization.logo = logo;
-  if (input.description) organization.description = toPlainText(input.description, 300);
-
-  const website: Record<string, unknown> = {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    "@id": `${origin}/#website`,
-    name: input.siteName,
-    url: `${origin}/`,
-    publisher: { "@id": `${origin}/#organization` },
-    inLanguage: ["en", "ms"],
-  };
-  if (input.description) website.description = toPlainText(input.description, 300);
-
-  return [organization, website];
+function normalizeCurrency(code: string | undefined | null): string {
+  const c = (code || "MYR").toString().trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(c) ? c : "MYR";
 }
 
-/** Build Schema.org Product (+ optional AggregateRating) and BreadcrumbList. */
-export function buildProductJsonLd(input: ProductJsonLdInput): object[] {
-  const origin = input.siteUrl.replace(/\/$/, "");
-  const currency = input.currency || "MYR";
-  const description =
-    toPlainText(input.subtitle, 300) || toPlainText(input.description, 5000) || input.name;
-  const image = absoluteUrl(input.coverImage, origin);
+/**
+ * Build Product + Offer / AggregateOffer.
+ * priceCurrency is always taken from the resolved storefront currency (same as UI).
+ */
+export function buildProductJsonLd(input: ProductJsonLdInput): Record<string, unknown>[] {
+  const currency = normalizeCurrency(input.currency);
+  const desc =
+    plainText(input.description) ||
+    plainText(input.subtitle) ||
+    `${input.name} — digital goods at ${input.siteName}`;
 
-  const offer: Record<string, unknown> = {
-    "@type": "Offer",
-    url: input.productUrl,
-    priceCurrency: currency,
-    price: input.price,
-    availability: availability(input.availableStock),
-    itemCondition: "https://schema.org/NewCondition",
-  };
+  const image = absUrl(input.coverImage, input.siteUrl);
 
-  if (input.lowPrice && input.highPrice && input.lowPrice !== input.highPrice) {
-    delete offer.price;
-    offer.priceSpecification = {
-      "@type": "PriceSpecification",
+  const skuOffers = (input.skus || [])
+    .filter((s) => s.price != null && String(s.price).length > 0)
+    .map((s) => ({
+      "@type": "Offer",
+      name: s.name || undefined,
+      url: input.productUrl,
+      price: normalizePrice(s.price),
+      priceCurrency: normalizeCurrency(s.currency || currency),
+      availability: availability(s.availableStock),
+      itemCondition: "https://schema.org/NewCondition",
+    }));
+
+  let offers: Record<string, unknown>;
+  if (skuOffers.length > 1) {
+    const prices = skuOffers.map((o) => Number(o.price)).filter((n) => Number.isFinite(n));
+    const low = input.lowPrice ?? (prices.length ? String(Math.min(...prices)) : input.price);
+    const high = input.highPrice ?? (prices.length ? String(Math.max(...prices)) : input.price);
+    offers = {
+      "@type": "AggregateOffer",
+      url: input.productUrl,
       priceCurrency: currency,
-      minPrice: input.lowPrice,
-      maxPrice: input.highPrice,
+      lowPrice: normalizePrice(low),
+      highPrice: normalizePrice(high),
+      offerCount: skuOffers.length,
+      availability: availability(input.availableStock),
+      offers: skuOffers,
+    };
+  } else if (skuOffers.length === 1) {
+    offers = skuOffers[0]!;
+  } else {
+    offers = {
+      "@type": "Offer",
+      url: input.productUrl,
+      price: normalizePrice(input.price),
+      priceCurrency: currency,
+      availability: availability(input.availableStock),
+      itemCondition: "https://schema.org/NewCondition",
     };
   }
 
   const product: Record<string, unknown> = {
-    "@context": "https://schema.org",
     "@type": "Product",
+    "@id": `${input.productUrl}#product`,
     name: input.name,
-    description,
+    description: desc,
     sku: input.slug,
     url: input.productUrl,
-    brand: {
-      "@type": "Brand",
-      name: input.siteName,
-    },
-    offers: offer,
+    ...(image ? { image: [image] } : {}),
+    ...(input.categoryName
+      ? { category: input.categoryName, brand: { "@type": "Brand", name: input.siteName } }
+      : { brand: { "@type": "Brand", name: input.siteName } }),
+    offers,
   };
 
-  if (image) product.image = [image];
-  if (input.categoryName) product.category = input.categoryName;
-
-  const rating = parseRating(input.ratingValue);
-  const reviewCount =
-    typeof input.reviewCount === "number" && Number.isInteger(input.reviewCount) && input.reviewCount > 0
-      ? input.reviewCount
-      : null;
-
-  if (rating !== null && reviewCount !== null) {
+  const rating = input.ratingValue != null && String(input.ratingValue).trim() !== ""
+    ? Number(input.ratingValue)
+    : null;
+  const reviews = input.reviewCount != null ? Number(input.reviewCount) : null;
+  if (rating != null && Number.isFinite(rating) && reviews != null && reviews > 0) {
     product.aggregateRating = {
       "@type": "AggregateRating",
       ratingValue: String(rating),
+      reviewCount: String(Math.trunc(reviews)),
       bestRating: "5",
       worstRating: "1",
-      reviewCount: String(reviewCount),
     };
   }
 
-  const breadcrumbItems: object[] = [
+  return [
     {
-      "@type": "ListItem",
-      position: 1,
-      name: "Home",
-      item: `${origin}/`,
+      "@context": "https://schema.org",
+      ...product,
     },
   ];
-
-  if (input.categoryName) {
-    breadcrumbItems.push({
-      "@type": "ListItem",
-      position: 2,
-      name: input.categoryName,
-      item: `${origin}/`,
-    });
-    breadcrumbItems.push({
-      "@type": "ListItem",
-      position: 3,
-      name: input.name,
-      item: input.productUrl,
-    });
-  } else {
-    breadcrumbItems.push({
-      "@type": "ListItem",
-      position: 2,
-      name: input.name,
-      item: input.productUrl,
-    });
-  }
-
-  const breadcrumb = {
-    "@context": "https://schema.org",
-    "@type": "BreadcrumbList",
-    itemListElement: breadcrumbItems,
-  };
-
-  return [product, breadcrumb];
 }
 
-export function stringifyJsonLd(nodes: object[]): string {
-  return JSON.stringify(nodes.length === 1 ? nodes[0] : nodes);
+export function buildSiteJsonLd(input: SiteJsonLdInput): Record<string, unknown>[] {
+  const origin = input.siteUrl.replace(/\/$/, "");
+  const logo = absUrl(input.logoUrl, origin);
+  return [
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      name: input.siteName,
+      url: origin,
+      ...(logo ? { logo } : {}),
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      name: input.siteName,
+      url: origin,
+      description: plainText(input.description, 300) || undefined,
+      potentialAction: {
+        "@type": "SearchAction",
+        target: `${origin}/?q={search_term_string}`,
+        "query-input": "required name=search_term_string",
+      },
+    },
+  ];
+}
+
+export function stringifyJsonLd(nodes: unknown): string {
+  return JSON.stringify(nodes);
 }
