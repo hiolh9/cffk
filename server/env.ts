@@ -8,6 +8,8 @@ type AppEnv = typeof cloudflareEnv & {
   BETTER_AUTH_URL?: string;
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
