@@ -8,18 +8,47 @@ import {
 } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
 
+/**
+ * General Ledger entry types.
+ *
+ * Expense_Personal_Advance — 老板个人垫付公司费用/材料（如个人 TNG 付淘宝包装）：
+ *   · 进 P&L 费用（当 isTaxDeductible=true）
+ *   · 同时增加 Owner Advance 负债
+ *
+ * Reimburse_Owner — 公司账户还款给老板：
+ *   · 清偿 Owner Advance 负债
+ *   · 永远不进 P&L
+ *
+ * Cogs_Personal_Advance — 个人垫付的进货/COGS（淘宝补录等）：
+ *   · 进 P&L 的 COGS（不进 Operating Expense）
+ *   · 同时增加 Owner Advance 负债
+ */
 export type GlType =
   | "Owner_Drawing"
   | "Capital_Injection"
   | "Expense"
   | "Other_Income"
   | "Prepayment"
-  | "Asset_Transfer";
+  | "Asset_Transfer"
+  | "Expense_Personal_Advance"
+  | "Cogs_Personal_Advance"
+  | "Reimburse_Owner";
+
+export const GL_TYPES: readonly GlType[] = [
+  "Owner_Drawing",
+  "Capital_Injection",
+  "Expense",
+  "Other_Income",
+  "Prepayment",
+  "Asset_Transfer",
+  "Expense_Personal_Advance",
+  "Cogs_Personal_Advance",
+  "Reimburse_Owner",
+] as const;
 
 function monthBoundsKL(yearMonth: string): { from: Date; to: Date } {
   const [y, m] = yearMonth.split("-").map(Number);
   if (!y || !m || m < 1 || m > 12) throw new Error("YEAR_MONTH_INVALID");
-  // Use calendar month in UTC aligned to KL civil month labels (YYYY-MM)
   const from = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
   const to = new Date(Date.UTC(y, m, 1, 0, 0, 0));
   return { from, to };
@@ -35,6 +64,7 @@ export type MonthlyPnL = {
   /**
    * Tax-deductible GL Expense impact magnitude for display (always >= 0).
    * Underlying SUM(amountMyr) is signed (outflows negative).
+   * Includes Expense + Expense_Personal_Advance when isTaxDeductible.
    */
   glExpensesMyr: number;
   /** Signed SUM of Type=Other_Income amountMyr (inflows positive). */
@@ -46,18 +76,25 @@ export type MonthlyPnL = {
     prepaymentsMyr: number;
     capitalInjectionMyr: number;
     assetTransferMyr: number;
+    /**
+     * Net Owner Advance change this month (positive = company still owes owner more).
+     * + from Expense_Personal_Advance / Cogs_Personal_Advance
+     * − from Reimburse_Owner
+     */
+    ownerAdvanceMyr: number;
   };
+  /** COGS from personal advance (included in cogsMyr). */
+  cogsPersonalAdvanceMyr: number;
 };
 
 /**
  * Monthly P&L (LHDN-oriented):
  * Revenue / COGS from Success acctSale in month
- * GL Expense (tax-deductible): SUM(amountMyr) signed — outflows are negative
- * Other_Income: SUM(amountMyr) signed — inflows positive, added to profit
- * Gateway fees from settlements (positive cost)
- * Net = Gross Profit + SUM(Expense deductible) + SUM(Other_Income) - Gateway Fees + FX
- *   (equiv. 毛利 - 费用 + 其他收入 + 汇兑损益 when expenses are stored as negative)
- * Owner drawings, prepayments, capital injection, asset transfer never enter P&L
+ *   + Cogs_Personal_Advance (personal-paid inventory/materials)
+ * GL Expense (tax-deductible): Expense + Expense_Personal_Advance when isTaxDeductible
+ * Other_Income: SUM(amountMyr) signed
+ * Gateway fees from settlements
+ * Reimburse_Owner / Owner_Drawing / Prepayment / Capital / Asset_Transfer never enter P&L
  */
 export async function computeMonthlyPnL(database: D1Database, yearMonth: string): Promise<MonthlyPnL> {
   const db = createDrizzleDb(database);
@@ -77,9 +114,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       ),
     );
 
-  const salesRevenueMyr = round2(Number(sales[0]?.revenue ?? 0));
-  const cogsMyr = round2(Number(sales[0]?.cogs ?? 0));
-  const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
+  let salesRevenueMyr = round2(Number(sales[0]?.revenue ?? 0));
+  let cogsFromSalesMyr = round2(Number(sales[0]?.cogs ?? 0));
 
   const settlements = await db
     .select({
@@ -97,13 +133,14 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .from(acctGeneralLedger)
     .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to)));
 
-  /** Signed sums so SUM(amountMyr) respects 正=流入 / 负=流出 */
   let glExpenseSumSigned = 0;
   let otherIncomeSumSigned = 0;
   let ownerDrawingsMyr = 0;
   let prepaymentsMyr = 0;
   let capitalInjectionMyr = 0;
   let assetTransferMyr = 0;
+  let ownerAdvanceMyr = 0;
+  let cogsPersonalAdvanceMyr = 0;
 
   for (const row of glRows) {
     const amt = Number(row.amountMyr);
@@ -113,8 +150,22 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         // Only tax-deductible expenses hit P&L; keep sign (usually negative)
         if (row.isTaxDeductible) glExpenseSumSigned += amt;
         break;
+      case "Expense_Personal_Advance":
+        // Personal pay for operating expense → P&L expense (if deductible) + Owner Advance liability ↑
+        if (row.isTaxDeductible) glExpenseSumSigned += amt;
+        ownerAdvanceMyr += Math.abs(amt);
+        break;
+      case "Cogs_Personal_Advance":
+        // Personal pay for inventory/COGS → P&L COGS + Owner Advance liability ↑
+        // amount is typically negative outflow; COGS magnitude is abs
+        cogsPersonalAdvanceMyr += Math.abs(amt);
+        ownerAdvanceMyr += Math.abs(amt);
+        break;
+      case "Reimburse_Owner":
+        // Company repays owner → clear liability only; NEVER P&L
+        ownerAdvanceMyr -= Math.abs(amt);
+        break;
       case "Other_Income":
-        // Extra income (interest, recovery, etc.); keep sign (usually positive)
         otherIncomeSumSigned += amt;
         break;
       case "Owner_Drawing":
@@ -134,16 +185,16 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     }
   }
 
+  cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
+  const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
+  const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
+
   glExpenseSumSigned = round2(glExpenseSumSigned);
   otherIncomeSumSigned = round2(otherIncomeSumSigned);
-  // Display line "Less: expenses" as a non-negative magnitude
   const glExpensesMyr = round2(Math.abs(glExpenseSumSigned));
   const otherIncomeMyr = otherIncomeSumSigned;
-  // Gateway fees are stored as positive cost on settlements
   const operatingExpensesMyr = round2(glExpensesMyr + gatewayFeesMyr);
 
-  // Net = 毛利 + Σ(费用 signed) + Σ(其他收入 signed) − 网关费 + 汇兑
-  // When expenses are entered as negative outflows, Σ(费用) already reduces profit.
   const netProfitMyr = round2(
     grossProfitMyr + glExpenseSumSigned + otherIncomeSumSigned - gatewayFeesMyr + realisedFxGainLossMyr,
   );
@@ -159,11 +210,13 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     otherIncomeMyr,
     realisedFxGainLossMyr,
     netProfitMyr,
+    cogsPersonalAdvanceMyr,
     excluded: {
       ownerDrawingsMyr: round2(ownerDrawingsMyr),
       prepaymentsMyr: round2(prepaymentsMyr),
       capitalInjectionMyr: round2(capitalInjectionMyr),
       assetTransferMyr: round2(assetTransferMyr),
+      ownerAdvanceMyr: round2(ownerAdvanceMyr),
     },
   };
 }
@@ -206,11 +259,12 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
   const lines = [
     "P&L Item,Amount_MYR,Source",
     `Sales Revenue,${pnl.salesRevenueMyr},acctSale Success Revenue_MYR`,
-    `Less: Cost of Goods Sold,${-pnl.cogsMyr},acctSale Success COGS_MYR`,
+    `Less: Cost of Goods Sold,${-pnl.cogsMyr},acctSale COGS + Cogs_Personal_Advance`,
+    `  of which Personal-Advance COGS,${-pnl.cogsPersonalAdvanceMyr},acctGeneralLedger Cogs_Personal_Advance`,
     `Gross Profit,${pnl.grossProfitMyr},Revenue - COGS`,
     `Less: Gateway Fees,${-pnl.gatewayFeesMyr},acctSettlement Gateway_Fee_MYR`,
-    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},acctGeneralLedger Expense tax-deductible (SUM signed amountMyr)`,
-    `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income (SUM signed amountMyr)`,
+    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},Expense + Expense_Personal_Advance (tax-deductible)`,
+    `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income`,
     `Add/Less: Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr},acctSettlement Realised_FX`,
     `Net Profit,${pnl.netProfitMyr},Gross - Expenses + Other Income + FX`,
     "",
@@ -219,6 +273,7 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `Prepayments,${-pnl.excluded.prepaymentsMyr},Asset not expense`,
     `Capital Injection,${pnl.excluded.capitalInjectionMyr},Equity`,
     `Asset Transfer,${pnl.excluded.assetTransferMyr},Balance sheet only`,
+    `Owner Advance (net change),${pnl.excluded.ownerAdvanceMyr},Liability; Reimburse_Owner never hits P&L`,
   ];
   return lines.join("\n");
 }
@@ -237,32 +292,35 @@ export async function createGlEntry(
 ) {
   const db = createDrizzleDb(database);
   const type = input.type;
-  const allowed: GlType[] = [
-    "Owner_Drawing",
-    "Capital_Injection",
-    "Expense",
-    "Other_Income",
-    "Prepayment",
-    "Asset_Transfer",
-  ];
-  if (!allowed.includes(type)) throw new Error("GL_TYPE_INVALID");
+  if (!GL_TYPES.includes(type)) throw new Error("GL_TYPE_INVALID");
   const desc = input.description.trim();
   if (!desc) throw new Error("GL_DESCRIPTION_REQUIRED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) throw new Error("GL_AMOUNT_INVALID");
 
-  // Defaults: Expense deductible; Other_Income / drawings / prepayment not
+  // Defaults for tax deductibility
   let deductible = Boolean(input.isTaxDeductible);
   if (input.isTaxDeductible === undefined) {
-    deductible = type === "Expense";
+    deductible =
+      type === "Expense" ||
+      type === "Expense_Personal_Advance" ||
+      type === "Cogs_Personal_Advance";
   }
-  if (type === "Owner_Drawing" || type === "Prepayment" || type === "Other_Income" || type === "Capital_Injection" || type === "Asset_Transfer") {
+  // Force non-deductible for pure balance-sheet / equity movements
+  if (
+    type === "Owner_Drawing" ||
+    type === "Prepayment" ||
+    type === "Other_Income" ||
+    type === "Capital_Injection" ||
+    type === "Asset_Transfer" ||
+    type === "Reimburse_Owner"
+  ) {
     deductible = false;
   }
 
   const d = new Date(input.entryDateMs);
   const entryId =
-    input.entryId?.trim()
-    || `GL-${d.toISOString().slice(0, 7).replace("-", "")}-${String(Date.now()).slice(-4)}`;
+    input.entryId?.trim() ||
+    `GL-${d.toISOString().slice(0, 7).replace("-", "")}-${String(Date.now()).slice(-4)}`;
 
   const now = new Date();
   await db.insert(acctGeneralLedger).values({
@@ -277,71 +335,4 @@ export async function createGlEntry(
     updatedAt: now,
   });
   return { entryId, type, amountMyr: round2(input.amountMyr), isTaxDeductible: deductible };
-}
-
-
-export type AnnualPnL = {
-  year: number;
-  months: MonthlyPnL[];
-  salesRevenueMyr: number;
-  cogsMyr: number;
-  grossProfitMyr: number;
-  gatewayFeesMyr: number;
-  operatingExpensesMyr: number;
-  glExpensesMyr: number;
-  otherIncomeMyr: number;
-  realisedFxGainLossMyr: number;
-  netProfitMyr: number;
-  excluded: MonthlyPnL["excluded"];
-};
-
-/** Sum of 12 monthly P&Ls for calendar year (YYYY). */
-export async function computeAnnualPnL(database: D1Database, year: number): Promise<AnnualPnL> {
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Error("YEAR_INVALID");
-  const months: MonthlyPnL[] = [];
-  for (let m = 1; m <= 12; m++) {
-    const yearMonth = `${year}-${String(m).padStart(2, "0")}`;
-    months.push(await computeMonthlyPnL(database, yearMonth));
-  }
-  const sum = (pick: (p: MonthlyPnL) => number) => round2(months.reduce((a, p) => a + pick(p), 0));
-  return {
-    year,
-    months,
-    salesRevenueMyr: sum((p) => p.salesRevenueMyr),
-    cogsMyr: sum((p) => p.cogsMyr),
-    grossProfitMyr: sum((p) => p.grossProfitMyr),
-    gatewayFeesMyr: sum((p) => p.gatewayFeesMyr),
-    operatingExpensesMyr: sum((p) => p.operatingExpensesMyr),
-    glExpensesMyr: sum((p) => p.glExpensesMyr),
-    otherIncomeMyr: sum((p) => p.otherIncomeMyr),
-    realisedFxGainLossMyr: sum((p) => p.realisedFxGainLossMyr),
-    netProfitMyr: sum((p) => p.netProfitMyr),
-    excluded: {
-      ownerDrawingsMyr: sum((p) => p.excluded.ownerDrawingsMyr),
-      prepaymentsMyr: sum((p) => p.excluded.prepaymentsMyr),
-      capitalInjectionMyr: sum((p) => p.excluded.capitalInjectionMyr),
-      assetTransferMyr: sum((p) => p.excluded.assetTransferMyr),
-    },
-  };
-}
-
-export function annualPnlToCsv(pnl: AnnualPnL): string {
-  const lines = [
-    `Annual P&L,${pnl.year}`,
-    `Sales Revenue,${pnl.salesRevenueMyr}`,
-    `COGS,${pnl.cogsMyr}`,
-    `Gross Profit,${pnl.grossProfitMyr}`,
-    `Gateway Fees,${pnl.gatewayFeesMyr}`,
-    `Operating Expenses (GL),${pnl.glExpensesMyr}`,
-    `Other Income,${pnl.otherIncomeMyr}`,
-    `Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr}`,
-    `Net Profit,${pnl.netProfitMyr}`,
-    "",
-    "Month,Revenue,COGS,Gross,GatewayFees,OpEx,OtherIncome,FX,Net",
-    ...pnl.months.map(
-      (m) =>
-        `${m.yearMonth},${m.salesRevenueMyr},${m.cogsMyr},${m.grossProfitMyr},${m.gatewayFeesMyr},${m.glExpensesMyr},${m.otherIncomeMyr},${m.realisedFxGainLossMyr},${m.netProfitMyr}`,
-    ),
-  ];
-  return lines.join("\n");
 }
