@@ -34,7 +34,7 @@
         <DropdownMenuSeparator />
         <DropdownMenuGroup>
           <DropdownMenuItem @select="setLocale('zh-CN')">{{ zhCN.languageName }}</DropdownMenuItem>
-          <DropdownMenuItem @select="setLocale('zh-TW')">{{ zhTW.languageName }}</DropdownMenuItem>
+         
           <DropdownMenuItem @select="setLocale('en-US')">{{ enUS.languageName }}</DropdownMenuItem>
         </DropdownMenuGroup>
       </DropdownMenuContent>
