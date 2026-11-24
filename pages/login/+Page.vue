@@ -25,17 +25,46 @@
             <a href="/" class="mb-8 flex min-w-0 items-center gap-3 lg:hidden" :aria-label="messages.auth.login.homeAriaLabel"><img :src="brandLogoUrl" :alt="`${siteName} Logo`" class="size-10 shrink-0 rounded-md object-contain" /><span class="truncate text-lg font-semibold">{{ siteName }}</span></a>
             <CardTitle class="text-center text-2xl tracking-normal">{{ messages.auth.login.welcomeBack }}</CardTitle>
           </CardHeader>
-          <form novalidate @submit.prevent="submit">
-            <CardContent class="px-6 sm:px-8">
+          <CardContent class="px-6 sm:px-8">
+            <!-- Google OAuth (shown when server has GOOGLE_CLIENT_ID + SECRET) -->
+            <template v-if="googleEnabled">
+              <Button
+                type="button"
+                variant="outline"
+                class="w-full gap-2"
+                :disabled="googleLoading || isSubmitting"
+                @click="signInWithGoogle"
+              >
+                <svg class="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                </svg>
+                {{ googleLoading ? (messages.auth.login.signingInWithGoogle || "Connecting…") : (messages.auth.login.continueWithGoogle || "Continue with Google") }}
+              </Button>
+              <div class="relative my-5">
+                <div class="absolute inset-0 flex items-center" aria-hidden="true"><div class="w-full border-t" /></div>
+                <div class="relative flex justify-center text-xs uppercase"><span class="bg-card px-2 text-muted-foreground">{{ messages.auth.login.orEmail || "or email" }}</span></div>
+              </div>
+            </template>
+
+            <form novalidate @submit.prevent="submit">
               <FieldGroup>
                 <VeeField v-slot="{ componentField, errors }" name="email" :validate-on-input="true"><Field :data-invalid="errors.length > 0"><FieldLabel for="login-email">{{ messages.auth.login.email }}</FieldLabel><Input id="login-email" v-bind="componentField" type="email" autocomplete="email" :aria-invalid="errors.length > 0" /><FieldError v-if="errors.length" :errors="errors" /></Field></VeeField>
                 <VeeField v-slot="{ componentField, errors }" name="password" :validate-on-input="true"><Field :data-invalid="errors.length > 0"><FieldLabel for="login-password">{{ messages.auth.login.password }}</FieldLabel><Input id="login-password" v-bind="componentField" type="password" autocomplete="current-password" :aria-invalid="errors.length > 0" /><FieldError v-if="errors.length" :errors="errors" /></Field></VeeField>
               </FieldGroup>
               <div v-if="turnstileSiteKey" ref="turnstileElement" class="mt-5 min-h-16" />
               <Alert v-if="formError" variant="destructive" class="mt-5"><AlertDescription>{{ formError }}</AlertDescription></Alert>
-            </CardContent>
-            <CardFooter class="mt-6 flex-col px-6 pb-6 sm:px-8 sm:pb-8"><Button class="w-full" type="submit" :disabled="isSubmitting">{{ isSubmitting ? messages.auth.login.signingIn : messages.auth.login.signIn }}</Button><div class="mt-4 grid w-full justify-items-center gap-0"><Button as="a" href="/signup" variant="link">{{ messages.auth.login.createAccount }}</Button><Button as="a" href="/forgot-password" variant="link">{{ messages.auth.login.forgotPassword }}</Button></div></CardFooter>
-          </form>
+              <Button class="mt-6 w-full" type="submit" :disabled="isSubmitting || googleLoading">{{ isSubmitting ? messages.auth.login.signingIn : messages.auth.login.signIn }}</Button>
+            </form>
+          </CardContent>
+          <CardFooter class="flex-col px-6 pb-6 sm:px-8 sm:pb-8">
+            <div class="grid w-full justify-items-center gap-0">
+              <Button as="a" href="/signup" variant="link">{{ messages.auth.login.createAccount }}</Button>
+              <Button as="a" href="/forgot-password" variant="link">{{ messages.auth.login.forgotPassword }}</Button>
+            </div>
+          </CardFooter>
         </Card>
       </section>
     </div>
@@ -58,11 +87,15 @@ import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field
 import { Input } from "@/components/ui/input";
 import StorefrontPreferences from "@/components/storefront/StorefrontPreferences.vue";
 import { authClient } from "@/lib/auth-client";
+import { classifyAuthError, type AuthErrorKind } from "@/lib/auth-error-messages";
 import { useStorefrontPreferences } from "@/lib/storefront-preferences";
 import logoUrl from "@/assets/logo.svg?url";
 
 type Site = { name?: string | null; logo?: string | null };
-const pageContext = usePageContext() as ReturnType<typeof usePageContext> & { site?: Site | null };
+const pageContext = usePageContext() as ReturnType<typeof usePageContext> & {
+  site?: Site | null;
+  googleAuthEnabled?: boolean;
+};
 const { messages } = useStorefrontPreferences();
 const siteName = computed(() => pageContext.site?.name?.trim() || "CFFK-Shop");
 const brandLogoUrl = computed(() => pageContext.site?.logo || logoUrl);
@@ -72,19 +105,61 @@ const turnstileSiteKey = ref<string | null>(null);
 const turnstileToken = ref("");
 const turnstileWidgetId = ref<string | null>(null);
 const formError = ref<string | null>(null);
+const googleLoading = ref(false);
+const googleEnabled = ref(Boolean(pageContext.googleAuthEnabled));
 
-declare global { interface Window { turnstile?: { render: (element: HTMLElement, options: { sitekey: string; callback: (token: string) => void; "expired-callback": () => void }) => string; reset: (widgetId?: string) => void; }; } }
+const loginErrorMessages = computed<Record<AuthErrorKind, string>>(() => ({
+  captcha: messages.value.auth.login.captchaFailed,
+  rateLimited: messages.value.auth.login.tooManyRequests,
+  origin: messages.value.auth.login.invalidOrigin,
+  emailNotVerified: messages.value.auth.login.emailNotVerified,
+  accountDisabled: messages.value.auth.login.accountDisabled,
+  credentials: messages.value.auth.login.invalidCredentials,
+  unknown: messages.value.auth.login.requestFailed,
+}));
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        element: HTMLElement,
+        options: { sitekey: string; callback: (token: string) => void; "expired-callback": () => void },
+      ) => string;
+      reset: (widgetId?: string) => void;
+    };
+  }
+}
 
 async function loadTurnstile() {
-  const config = await fetch("/api/security/turnstile").then((response) => response.json() as Promise<{ enabled: boolean; siteKey: string | null }>);
+  const config = await fetch("/api/security/turnstile").then(
+    (response) => response.json() as Promise<{ enabled: boolean; siteKey: string | null }>,
+  );
   if (!config.enabled || !config.siteKey) return;
   turnstileSiteKey.value = config.siteKey;
   await nextTick();
   await new Promise<void>((resolve, reject) => {
-    if (window.turnstile) { resolve(); return; }
-    const script = window.document.createElement("script"); script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit"; script.async = true; script.onload = () => resolve(); script.onerror = () => reject(new Error("TURNSTILE_LOAD_FAILED")); window.document.head.appendChild(script);
+    if (window.turnstile) {
+      resolve();
+      return;
+    }
+    const script = window.document.createElement("script");
+    script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error("TURNSTILE_LOAD_FAILED"));
+    window.document.head.appendChild(script);
   });
-  if (turnstileElement.value) turnstileWidgetId.value = window.turnstile?.render(turnstileElement.value, { sitekey: config.siteKey, callback: (token) => { turnstileToken.value = token; }, "expired-callback": () => { turnstileToken.value = ""; } }) ?? null;
+  if (turnstileElement.value)
+    turnstileWidgetId.value =
+      window.turnstile?.render(turnstileElement.value, {
+        sitekey: config.siteKey,
+        callback: (token) => {
+          turnstileToken.value = token;
+        },
+        "expired-callback": () => {
+          turnstileToken.value = "";
+        },
+      }) ?? null;
 }
 
 function resetTurnstile() {
@@ -93,12 +168,33 @@ function resetTurnstile() {
 }
 
 const { handleSubmit, isSubmitting } = useForm({
-  validationSchema: toTypedSchema(z.object({
-    email: z.string().trim().email(messages.value.auth.login.emailInvalid),
-    password: z.string().min(1, messages.value.auth.login.passwordRequired),
-  })),
+  validationSchema: toTypedSchema(
+    z.object({
+      email: z.string().trim().email(messages.value.auth.login.emailInvalid),
+      password: z.string().min(1, messages.value.auth.login.passwordRequired),
+    }),
+  ),
   initialValues: { email: "", password: "" },
 });
+
+async function signInWithGoogle() {
+  formError.value = null;
+  googleLoading.value = true;
+  try {
+    const result = await authClient.signIn.social({
+      provider: "google",
+      callbackURL: "/auth/continue",
+    });
+    if (result?.error) {
+      formError.value = loginErrorMessages.value[classifyAuthError(result.error)] || messages.value.auth.login.requestFailed;
+    }
+    // Redirect is handled by better-auth (full navigation to Google)
+  } catch {
+    formError.value = messages.value.auth.login.requestFailed;
+  } finally {
+    googleLoading.value = false;
+  }
+}
 
 const submit = handleSubmit(async (input) => {
   try {
@@ -107,10 +203,13 @@ const submit = handleSubmit(async (input) => {
       formError.value = messages.value.auth.login.captchaRequired;
       return;
     }
-    const result = await authClient.signIn.email({ ...input, ...(turnstileToken.value ? { fetchOptions: { headers: { "x-captcha-response": turnstileToken.value } } } : {}) });
+    const result = await authClient.signIn.email({
+      ...input,
+      ...(turnstileToken.value ? { fetchOptions: { headers: { "x-captcha-response": turnstileToken.value } } } : {}),
+    });
     if (result.error) {
       resetTurnstile();
-      formError.value = messages.value.auth.login.invalidCredentials;
+      formError.value = loginErrorMessages.value[classifyAuthError(result.error)];
       return;
     }
     if ((result.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) return;
@@ -122,21 +221,17 @@ const submit = handleSubmit(async (input) => {
 });
 
 onMounted(() => {
-  try {
-    const redirect = new URLSearchParams(window.location.search).get("redirect")?.trim();
-    if (
-      redirect
-      && redirect.startsWith("/")
-      && !redirect.startsWith("//")
-      && !redirect.startsWith("/login")
-      && !redirect.startsWith("/signup")
-      && !redirect.startsWith("/auth/")
-    ) {
-      sessionStorage.setItem("auth_redirect", redirect);
-    }
-  } catch {
-    /* ignore storage errors */
+  void loadTurnstile().catch(() => {
+    formError.value = messages.value.auth.login.captchaLoadFailed;
+  });
+  // Detect Google from public config if pageContext flag missing
+  if (!googleEnabled.value) {
+    void fetch("/api/security/auth-providers")
+      .then((r) => r.json() as Promise<{ google?: boolean }>)
+      .then((j) => {
+        if (j?.google) googleEnabled.value = true;
+      })
+      .catch(() => {});
   }
-  void loadTurnstile().catch(() => { formError.value = messages.value.auth.login.captchaLoadFailed; });
 });
 </script>
