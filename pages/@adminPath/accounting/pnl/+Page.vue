@@ -7,7 +7,8 @@
         <h2 class="text-sm font-semibold">录入通用日记账 (General Ledger)</h2>
         <p class="mt-1 text-xs text-muted-foreground">
           广告费、域名、公司邮箱、SST、WHT、服务器费等都可以记。选对<strong>类型</strong>：营业费用用
-          Expense（可抵扣才进 P&L）；Other_Income 为额外收入；老板提款用 Owner Drawing（不进 P&L）；预存用 Prepayment（资产）。金额：正=流入，负=流出。
+          Expense（可抵扣才进 P&L）；个人垫付用 Expense_Personal_Advance / Cogs_Personal_Advance（进
+          P&L 并记 Owner Advance 负债）；公司还款用 Reimburse_Owner（只清负债，不进 P&L）。金额：正=流入，负=流出。
         </p>
 
         <div class="mt-3 flex flex-wrap gap-1.5">
@@ -29,8 +30,11 @@
           </div>
           <div class="space-y-1">
             <label class="text-xs font-medium">类型</label>
-            <select v-model="gl.type" class="flex h-9 w-full rounded-md border bg-background px-3 text-sm">
+            <select v-model="gl.type" class="flex h-9 w-full rounded-md border bg-background px-3 text-sm" @change="onTypeChange">
               <option value="Expense">Expense（营业费用：广告/域名/邮箱/SST/WHT/服务器）</option>
+              <option value="Expense_Personal_Advance">Expense Personal Advance（个人垫付费用 → 进 P&L + 负债）</option>
+              <option value="Cogs_Personal_Advance">COGS Personal Advance（个人垫付进货/材料 → 进 COGS + 负债）</option>
+              <option value="Reimburse_Owner">Reimburse Owner（公司还款给老板 → 只清负债，不进 P&L）</option>
               <option value="Other_Income">Other Income（其他收入：利息/理赔等，进 P&L）</option>
               <option value="Owner_Drawing">Owner Drawing（老板提款，不进 P&L）</option>
               <option value="Prepayment">Prepayment（供应商预存款，资产）</option>
@@ -39,17 +43,33 @@
             </select>
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-medium">金额 MYR（支出填负数，如 -200）</label>
+            <label class="text-xs font-medium">金额 MYR（支出填负数，如 -150）</label>
             <Input v-model.number="gl.amountMyr" type="number" step="0.01" />
           </div>
           <div class="space-y-1">
             <label class="text-xs font-medium">描述</label>
-            <Input v-model="gl.description" placeholder="Facebook ads Oct / Domain renew / SST payment" />
+            <Input
+              v-model="gl.description"
+              placeholder="Taobao packaging paid by personal TNG #order123 / Repay owner advance"
+            />
           </div>
           <label class="flex items-center gap-2 text-xs">
-            <input v-model="gl.isTaxDeductible" type="checkbox" :disabled="gl.type !== 'Expense'" />
-            可税前扣除（仅 Expense；提款/预存款强制否。SST/WHT 一般勾选并在描述写清税种）
+            <input
+              v-model="gl.isTaxDeductible"
+              type="checkbox"
+              :disabled="!taxDeductibleEditable"
+            />
+            可税前扣除
+            <span class="text-muted-foreground">
+              （Expense / 个人垫付费用默认是；Reimburse_Owner / 提款 / 预存强制否）
+            </span>
           </label>
+          <p v-if="gl.type === 'Expense_Personal_Advance' || gl.type === 'Cogs_Personal_Advance'" class="text-[11px] text-amber-700 dark:text-amber-400">
+            审计：请在 Description 写清淘宝/供应商订单号；月文件夹保留订单截图 + 个人 TNG 扣款截图 + 公司还款记录。
+          </p>
+          <p v-else-if="gl.type === 'Reimburse_Owner'" class="text-[11px] text-muted-foreground">
+            此笔只清偿 Owner Advance 负债，不会再次计入利润表费用。建议描述：Reimburse Owner Advance - Taobao order #…
+          </p>
           <Button :disabled="savingGl" @click="createGl">{{ savingGl ? "保存中..." : "记一笔" }}</Button>
         </div>
       </div>
@@ -57,12 +77,13 @@
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">月度 P&L 与一键归档</h2>
         <p class="mt-1 text-xs text-muted-foreground">
-          收入/COGS 来自会计销售；费用 = 可抵扣 GL Expense（有符号 SUM）+ 网关费；其他收入 = Other_Income。净利 = 毛利 − 费用 + 其他收入 + 汇兑。
+          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费；其他收入 =
+          Other_Income。Reimburse_Owner 永不进 P&L。
         </p>
         <div class="mt-4 flex flex-wrap items-end gap-2">
           <div class="space-y-1">
             <label class="text-xs font-medium">年月</label>
-            <Input v-model="yearMonth" class="w-36" placeholder="2026-10" />
+            <Input v-model="yearMonth" class="w-36" placeholder="2026-11" />
           </div>
           <Button :disabled="running" @click="runPnL">{{ running ? "计算中..." : "生成本月 P&L" }}</Button>
           <Button v-if="csv" variant="outline" @click="downloadCsv">下载 P&L CSV</Button>
@@ -70,33 +91,37 @@
             {{ exporting ? "打包中..." : "一键导出当月全表" }}
           </Button>
         </div>
-        <section class="mt-8 space-y-3 rounded-xl border p-4">
-  <h2 class="text-base font-semibold">年度 P&L 汇总</h2>
-  <p class="text-sm text-muted-foreground">将 1–12 月加总，用于年底报税（月度逻辑不变）。</p>
-  <div class="flex flex-wrap items-end gap-2">
-    <label class="text-sm">
-      年份
-      <Input v-model.number="annualYear" type="number" class="mt-1 w-28" min="2020" max="2100" />
-    </label>
-    <Button type="button" @click="generateAnnual">生成年度汇总</Button>
-    <Button type="button" variant="outline" :disabled="!annualCsv" @click="downloadAnnual">下载 CSV</Button>
-  </div>
-  <pre v-if="annualCsv" class="max-h-64 overflow-auto rounded-lg bg-muted p-3 text-xs">{{ annualCsv }}</pre>
-</section>
+
         <table v-if="pnl" class="mt-4 w-full text-sm">
           <tbody>
             <tr class="border-t"><td class="py-2">Sales Revenue</td><td class="text-right font-medium">{{ fmt(pnl.salesRevenueMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: COGS</td><td class="text-right">({{ fmt(pnl.cogsMyr) }})</td></tr>
+            <tr v-if="pnl.cogsPersonalAdvanceMyr" class="border-t">
+              <td class="py-1 pl-4 text-xs text-muted-foreground">of which personal-advance COGS</td>
+              <td class="text-right text-xs">({{ fmt(pnl.cogsPersonalAdvanceMyr) }})</td>
+            </tr>
             <tr class="border-t"><td class="py-2 font-medium">Gross Profit</td><td class="text-right font-medium">{{ fmt(pnl.grossProfitMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Gateway Fees</td><td class="text-right">({{ fmt(pnl.gatewayFeesMyr) }})</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Expenses</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>
+            <tr v-if="pnl.otherIncomeMyr" class="border-t">
+              <td class="py-2 text-muted-foreground">Add: Other Income</td>
+              <td class="text-right">{{ fmt(pnl.otherIncomeMyr) }}</td>
+            </tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">FX Gain/Loss</td><td class="text-right" :class="pnl.realisedFxGainLossMyr >= 0 ? 'text-emerald-600' : 'text-destructive'">{{ fmt(pnl.realisedFxGainLossMyr) }}</td></tr>
             <tr class="border-t border-t-2"><td class="py-2 font-semibold">Net Profit (Form B)</td><td class="text-right font-semibold">{{ fmt(pnl.netProfitMyr) }}</td></tr>
           </tbody>
         </table>
 
-        <div v-if="pnl" class="mt-4 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground">
-          <p>不进 P&L：提款 {{ fmt(pnl.excluded.ownerDrawingsMyr) }} · 预存款 {{ fmt(pnl.excluded.prepaymentsMyr) }} · 注资 {{ fmt(pnl.excluded.capitalInjectionMyr) }}</p>
+        <div v-if="pnl" class="mt-4 rounded-md bg-muted/50 p-3 text-xs text-muted-foreground space-y-1">
+          <p>
+            不进 P&L：提款 {{ fmt(pnl.excluded.ownerDrawingsMyr) }} · 预存款
+            {{ fmt(pnl.excluded.prepaymentsMyr) }} · 注资 {{ fmt(pnl.excluded.capitalInjectionMyr) }}
+          </p>
+          <p>
+            Owner Advance 本月净变动：
+            <span class="font-medium text-foreground">{{ fmt(pnl.excluded.ownerAdvanceMyr) }}</span>
+            （正数 = 公司仍欠老板垫款增加）
+          </p>
         </div>
         <p v-if="lastExportNote" class="mt-2 text-xs text-muted-foreground">{{ lastExportNote }}</p>
       </div>
@@ -137,19 +162,29 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { toast } from "vue-sonner";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import {
-  onGenerateMonthlyPnL,
-  onGenerateAnnualPnL,
   onCreateGlEntry,
   onExportMonthlyPack,
+  onGenerateMonthlyPnL,
   onListGlEntries,
 } from "@/server/accounting/pnl.admin.telefunc";
+
+type GlType =
+  | "Expense"
+  | "Expense_Personal_Advance"
+  | "Cogs_Personal_Advance"
+  | "Reimburse_Owner"
+  | "Other_Income"
+  | "Owner_Drawing"
+  | "Prepayment"
+  | "Capital_Injection"
+  | "Asset_Transfer";
 
 const loading = ref(false);
 const savingGl = ref(false);
@@ -177,29 +212,33 @@ const pnl = ref<null | {
   otherIncomeMyr?: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
+  cogsPersonalAdvanceMyr?: number;
   excluded: {
     ownerDrawingsMyr: number;
     prepaymentsMyr: number;
     capitalInjectionMyr: number;
+    assetTransferMyr?: number;
+    ownerAdvanceMyr?: number;
   };
 }>(null);
 const csv = ref("");
 
 const gl = reactive({
   entryDate: new Date().toISOString().slice(0, 10),
-  type: "Expense" as
-    | "Expense"
-    | "Other_Income"
-    | "Owner_Drawing"
-    | "Prepayment"
-    | "Capital_Injection"
-    | "Asset_Transfer",
+  type: "Expense" as GlType,
   description: "",
   amountMyr: 0,
   isTaxDeductible: true,
 });
 
-/** Quick-fill common business costs (all as Expense + tax-deductible by default). */
+const taxDeductibleEditable = computed(
+  () =>
+    gl.type === "Expense" ||
+    gl.type === "Expense_Personal_Advance" ||
+    gl.type === "Cogs_Personal_Advance",
+);
+
+/** Quick-fill common business costs. */
 const expensePresets = [
   { label: "广告费", description: "Advertising / Meta / Google ads", type: "Expense" as const, deductible: true },
   { label: "域名", description: "Domain registration / renewal", type: "Expense" as const, deductible: true },
@@ -207,21 +246,57 @@ const expensePresets = [
   { label: "服务器/托管", description: "Server / Cloudflare / hosting", type: "Expense" as const, deductible: true },
   { label: "SST", description: "SST payment (service tax)", type: "Expense" as const, deductible: true },
   { label: "WHT", description: "Withholding tax payment", type: "Expense" as const, deductible: true },
+  {
+    label: "个人垫付费用",
+    description: "Taobao packaging paid by personal TNG #order",
+    type: "Expense_Personal_Advance" as const,
+    deductible: true,
+  },
+  {
+    label: "个人垫付COGS",
+    description: "Taobao COGS paid by personal TNG #order",
+    type: "Cogs_Personal_Advance" as const,
+    deductible: true,
+  },
+  {
+    label: "还款业主垫款",
+    description: "Reimburse Owner Advance - Taobao order #",
+    type: "Reimburse_Owner" as const,
+    deductible: false,
+  },
   { label: "供应商预存", description: "Supplier prepayment top-up", type: "Prepayment" as const, deductible: false },
   { label: "银行利息", description: "Bank interest", type: "Other_Income" as const, deductible: false },
   { label: "老板提款", description: "Owner drawing", type: "Owner_Drawing" as const, deductible: false },
 ];
 
+function onTypeChange() {
+  if (
+    gl.type === "Expense" ||
+    gl.type === "Expense_Personal_Advance" ||
+    gl.type === "Cogs_Personal_Advance"
+  ) {
+    gl.isTaxDeductible = true;
+  } else {
+    gl.isTaxDeductible = false;
+  }
+}
+
 function applyPreset(preset: (typeof expensePresets)[number]) {
   gl.type = preset.type;
   gl.description = preset.description;
   gl.isTaxDeductible = preset.deductible;
-  if (gl.amountMyr === 0) gl.amountMyr = gl.type === "Other_Income" || gl.type === "Capital_Injection" ? 0.01 : -0.01;
+  if (gl.amountMyr === 0) {
+    gl.amountMyr =
+      gl.type === "Other_Income" || gl.type === "Capital_Injection" ? 0.01 : -0.01;
+  }
   toast.message(`已填：${preset.label}（请改金额后点「记一笔」）`);
 }
 
 function fmt(n: number) {
-  return Number(n).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(n ?? 0).toLocaleString("en-MY", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 }
 
 function downloadText(filename: string, content: string, mime = "text/csv;charset=utf-8") {
@@ -234,35 +309,51 @@ function downloadText(filename: string, content: string, mime = "text/csv;charse
   URL.revokeObjectURL(url);
 }
 
+function downloadCsv() {
+  if (!csv.value) return;
+  downloadText(`Sparkpay-PnL-${yearMonth.value}.csv`, csv.value);
+}
+
 async function load() {
   loading.value = true;
   try {
-    const result = await runTelefunc(() => onListGlEntries());
-    entries.value = result.items;
-  } catch (error) {
-    toast.error(userErrorMessage(error, "加载失败"));
+    const res = await runTelefunc(() => onListGlEntries(), { notifyError: false });
+    entries.value = res?.items ?? [];
+  } catch (e) {
+    toast.error(userErrorMessage(e));
   } finally {
     loading.value = false;
   }
 }
 
 async function createGl() {
+  if (!gl.description.trim()) {
+    toast.error("请填写描述（建议写订单号，便于 LHDN 交叉核对）");
+    return;
+  }
+  if (!gl.amountMyr) {
+    toast.error("金额不能为 0");
+    return;
+  }
   savingGl.value = true;
   try {
-    await runTelefunc(() =>
-      onCreateGlEntry({
-        entryDate: gl.entryDate,
-        type: gl.type,
-        description: gl.description,
-        amountMyr: Number(gl.amountMyr),
-        isTaxDeductible: gl.type === "Expense" ? gl.isTaxDeductible : false,
-      }),
+    await runTelefunc(
+      () =>
+        onCreateGlEntry({
+          entryDate: gl.entryDate,
+          type: gl.type,
+          description: gl.description,
+          amountMyr: gl.amountMyr,
+          isTaxDeductible: gl.isTaxDeductible,
+        }),
+      { notifyError: false },
     );
     toast.success("已记账");
     gl.description = "";
+    gl.amountMyr = 0;
     await load();
-  } catch (error) {
-    toast.error(userErrorMessage(error, "记账失败"));
+  } catch (e) {
+    toast.error(userErrorMessage(e));
   } finally {
     savingGl.value = false;
   }
@@ -271,37 +362,37 @@ async function createGl() {
 async function runPnL() {
   running.value = true;
   try {
-    const result = await runTelefunc(() =>
-      onGenerateMonthlyPnL({ yearMonth: yearMonth.value.trim(), save: true }),
+    const res = await runTelefunc(
+      () => onGenerateMonthlyPnL({ yearMonth: yearMonth.value, save: true }),
+      { notifyError: false },
     );
-    pnl.value = result.pnl;
-    csv.value = result.csv;
-    toast.success(`已生成 ${yearMonth.value} P&L`);
-  } catch (error) {
-    toast.error(userErrorMessage(error, "P&L 生成失败"));
+    pnl.value = res?.pnl ?? null;
+    csv.value = res?.csv ?? "";
+    toast.success("P&L 已生成");
+  } catch (e) {
+    toast.error(userErrorMessage(e));
   } finally {
     running.value = false;
   }
 }
 
-function downloadCsv() {
-  if (!csv.value) return;
-  downloadText(`pnl-${yearMonth.value}.csv`, csv.value);
-}
-
 async function exportPack() {
   exporting.value = true;
+  lastExportNote.value = "";
   try {
-    const pack = await runTelefunc(() => onExportMonthlyPack({ yearMonth: yearMonth.value.trim() }));
-    for (const file of pack.files) {
-      const mime = file.filename.endsWith(".txt") ? "text/plain;charset=utf-8" : "text/csv;charset=utf-8";
-      downloadText(file.filename, file.content, mime);
-      await new Promise((r) => setTimeout(r, 150));
+    const pack = await runTelefunc(
+      () => onExportMonthlyPack({ yearMonth: yearMonth.value }),
+      { notifyError: false },
+    );
+    if (pack?.files?.length) {
+      for (const f of pack.files) {
+        downloadText(f.filename, f.content, f.filename.endsWith(".txt") ? "text/plain;charset=utf-8" : undefined);
+      }
+      lastExportNote.value = `已下载 ${pack.files.length} 个文件（含 GL / P&L）`;
     }
-    lastExportNote.value = `已导出 ${pack.files.length} 个文件（Sparkpay-${pack.yearMonth}-*.csv）`;
-    toast.success(lastExportNote.value);
-  } catch (error) {
-    toast.error(userErrorMessage(error, "导出失败"));
+    toast.success("月度全表已导出");
+  } catch (e) {
+    toast.error(userErrorMessage(e));
   } finally {
     exporting.value = false;
   }
@@ -310,22 +401,4 @@ async function exportPack() {
 onMounted(() => {
   void load();
 });
-const annualYear = ref(new Date().getFullYear());
-const annualCsv = ref("");
-
-async function generateAnnual() {
-  const res = await runTelefunc(() => onGenerateAnnualPnL({ year: annualYear.value }));
-  annualCsv.value = (res as { csv?: string }).csv || "";
-  toast.success(`已生成 ${annualYear.value} 年度 P&L`);
-}
-
-function downloadAnnual() {
-  if (!annualCsv.value) return;
-  const blob = new Blob([annualCsv.value], { type: "text/csv;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `pnl-annual-${annualYear.value}.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-}
 </script>
