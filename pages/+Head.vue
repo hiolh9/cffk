@@ -17,10 +17,10 @@
     <meta name="twitter:description" :content="seo.description" />
     <meta v-if="seo.imageUrl" name="twitter:image" :content="seo.imageUrl" />
   </template>
-  <!-- JSON-LD only in +Head (allowed); never put script tags in page body templates -->
-  <component :is="'script'" v-if="productJsonLd" type="application/ld+json" v-text="productJsonLd" />
-  <component :is="'script'" v-if="siteJsonLd" type="application/ld+json" v-text="siteJsonLd" />
-  <component :is="'script'" v-if="blogJsonLd" type="application/ld+json" v-text="blogJsonLd" />
+  <!-- JSON-LD only in +Head (allowed); never put <script> inside page body templates -->
+  <script v-if="productJsonLd" type="application/ld+json" v-text="productJsonLd" />
+  <script v-if="siteJsonLd" type="application/ld+json" v-text="siteJsonLd" />
+  <script v-if="blogJsonLd" type="application/ld+json" v-text="blogJsonLd" />
 </template>
 
 <script setup lang="ts">
@@ -146,6 +146,7 @@ const seo = computed(() => {
       product.subtitle?.trim() ||
       toPlainText(product.description) ||
       description;
+    
     ogType = "product";
     imageSource = product.coverImage || imageSource;
   } else if (isBlogPost && blogPost.value) {
@@ -212,12 +213,15 @@ const productJsonLd = computed(() => {
       /* fall through to auto schema */
     }
   }
-  const prices = (product.skus?.map((s) => s.price).filter(Boolean) as string[]) || [];
+  // Prices / currency must match what the product page shows (SSR resolveListPrice).
+  const skuRows = product.skus ?? [];
+  const prices = skuRows.map((s) => s.price).filter(Boolean) as string[];
   if (product.price) prices.push(product.price);
   const uniquePrices = [...new Set(prices)];
   const sorted = uniquePrices.slice().sort((a, b) => Number(a) - Number(b));
 
-  const stockValues = product.skus?.map((s) => s.availableStock) ?? [product.availableStock];
+  const stockValues = skuRows.map((s) => s.availableStock);
+  if (!stockValues.length) stockValues.push(product.availableStock);
   let availableStock: number | null = null;
   if (stockValues.every((s) => s === null || s === undefined)) {
     availableStock = null;
@@ -225,7 +229,11 @@ const productJsonLd = computed(() => {
     availableStock = stockValues.reduce<number>((sum, s) => sum + (typeof s === "number" ? s : 0), 0);
   }
 
-  const offerCurrency = product.currency || product.skus?.[0]?.currency || "MYR";
+  // Prefer product-level currency (from preferred currency resolution), then first SKU.
+  const offerCurrency =
+    (product.currency && String(product.currency).trim()) ||
+    (skuRows[0]?.currency && String(skuRows[0].currency).trim()) ||
+    "MYR";
 
   const nodes = buildProductJsonLd({
     name: product.name,
@@ -244,6 +252,12 @@ const productJsonLd = computed(() => {
     siteName: pageContext.site?.name || "Sparkpay",
     siteUrl: origin,
     productUrl,
+    skus: skuRows.map((s) => ({
+      name: (s as { name?: string }).name,
+      price: String(s.price),
+      currency: s.currency || offerCurrency,
+      availableStock: s.availableStock,
+    })),
   });
 
   return stringifyJsonLd(nodes);
