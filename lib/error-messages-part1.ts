@@ -37,7 +37,7 @@ export const errorMessagesPart1: Record<string, string> = {
   SITE_FAVICON_URL_INVALID: "Favicon URL 格式无效。",
   SITE_TIMEZONE_INVALID: "时区无效。",
   SITE_SETTINGS_NOT_FOUND: "站点设置不存在。",
-  REGISTRATION_SMTP_REQUIRED: "开放注册前请先配置可用的 SMTP 邮件渠道。",
+  REGISTRATION_SMTP_REQUIRED: "开启注册前请先启用邮件渠道（SMTP 或 API 邮局，例如 Brevo）。",
   ORDER_NOT_FOUND: "订单不存在。",
   SUPPLIER_ORDER_CREATE_FAILED: "供应商订单创建失败，请稍后重试。",
   OTP_RATE_LIMITED: "验证码发送过于频繁，请稍后再试。",

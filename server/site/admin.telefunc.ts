@@ -12,16 +12,28 @@ async function internalOnGetSiteSettings() {
   return getSiteSettings(database);
 }
 
+/**
+ * Registration needs outbound email (verification links).
+ * Accept ANY enabled EMAIL channel: SMTP, API (Brevo/Resend), etc. — not only SMTP.
+ */
+async function hasOutboundEmailChannel(db: ReturnType<typeof requireAdmin>["db"]) {
+  const [row] = await db
+    .select({
+      id: pushChannelConfig.id,
+      provider: pushChannelConfig.provider,
+    })
+    .from(pushChannelConfig)
+    .where(and(eq(pushChannelConfig.channel, "EMAIL"), eq(pushChannelConfig.isEnabled, true)))
+    .limit(1);
+  return Boolean(row);
+}
+
 async function internalOnSaveSiteSettings(input: SiteSettingsInput) {
   const { database, db } = requireAdmin();
   const values = validateSiteSettingsInput(input);
   if (values.registrationEnabled) {
-    const [smtpProvider] = await db
-      .select({ provider: pushChannelConfig.provider, configJson: pushChannelConfig.configJson })
-      .from(pushChannelConfig)
-      .where(and(eq(pushChannelConfig.channel, "EMAIL"), eq(pushChannelConfig.provider, "SMTP"), eq(pushChannelConfig.isEnabled, true)))
-      .limit(1);
-    if (!smtpProvider) appError("REGISTRATION_SMTP_REQUIRED");
+    const ok = await hasOutboundEmailChannel(db);
+    if (!ok) appError("REGISTRATION_SMTP_REQUIRED");
   }
   const now = new Date();
   const [record] = await db
@@ -37,4 +49,3 @@ async function internalOnSaveSiteSettings(input: SiteSettingsInput) {
 
 export const onGetSiteSettings = telefuncAction(internalOnGetSiteSettings);
 export const onSaveSiteSettings = telefuncAction(internalOnSaveSiteSettings);
-
