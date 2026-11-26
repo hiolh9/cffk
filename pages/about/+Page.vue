@@ -48,10 +48,7 @@
             <dt class="shrink-0 text-muted-foreground sm:w-40">{{ isEn ? "SSM / registration no." : "SSM 注册号" }}</dt>
             <dd class="font-medium tabular-nums">202603310655</dd>
           </div>
-          <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
-            <dt class="shrink-0 text-muted-foreground sm:w-40">{{ isEn ? "Tax / entity ref." : "税务 / 实体编号" }}</dt>
-            <dd class="font-medium tabular-nums">PG0596685-T</dd>
-          </div>
+         
           <div class="flex flex-col gap-0.5 sm:flex-row sm:gap-4">
             <dt class="shrink-0 text-muted-foreground sm:w-40">{{ isEn ? "Jurisdiction" : "注册地" }}</dt>
             <dd class="font-medium">{{ isEn ? "Malaysia" : "马来西亚" }}</dd>
