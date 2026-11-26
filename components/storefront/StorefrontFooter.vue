@@ -13,11 +13,15 @@
           <p v-else class="text-sm leading-6 text-muted-foreground">
             Digital top-up &amp; game credits. Secure checkout in {{ currencySymbol }} ({{ displayCurrency }}).
           </p>
+          <p class="text-xs text-muted-foreground tabular-nums">
+            SSM 202603310655 · PG0596685-T
+          </p>
         </div>
 
         <div class="space-y-3">
           <h3 class="text-xs font-semibold uppercase tracking-wider text-foreground/80">Legal</h3>
           <nav class="flex flex-col gap-2 text-sm" aria-label="Legal">
+            <a :href="withLocalePrefix('/about', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">About Us / 关于我们</a>
             <a :href="withLocalePrefix('/privacy', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Privacy Policy / Dasar Privasi</a>
             <a :href="withLocalePrefix('/terms', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Terms of Use / Syarat Penggunaan</a>
             <a :href="withLocalePrefix('/sales', locale)" class="w-fit text-muted-foreground transition-colors hover:text-brand">Sales &amp; Refund / Jualan &amp; Bayaran Balik</a>
