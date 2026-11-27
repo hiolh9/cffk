@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test";
+import { MoogoldAdapter } from "../../server/supplier/providers/moogold";
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+describe("MooGold catalog", () => {
+  test("loads only the requested page of product details and parses array-wrapped variations", async () => {
+    const detailIds: number[] = [];
+    let listCalls = 0;
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold.example",
+      partnerId: "partner-id",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (path.endsWith("/product/list_product")) {
+          listCalls += 1;
+          return jsonResponse(
+            Array.from({ length: 120 }, (_, index) => ({
+              ID: String(index + 1),
+              post_title: `Product ${index + 1}`,
+            })),
+          );
+        }
+        if (path.endsWith("/product/product_detail")) {
+          const productId = Number(payload.product_id);
+          detailIds.push(productId);
+          return jsonResponse({
+            data: [{
+              Product_Name: `Product ${productId}`,
+              Image_URL: `https://cdn.example/${productId}.jpg`,
+              Variation: [{
+                variation_name: "100 Diamonds",
+                variation_id: 100_000 + productId,
+                variation_price: 1.25,
+                stock_status: "instock",
+              }],
+            }],
+          });
+        }
+        throw new Error(`Unexpected MooGold endpoint: ${path}`);
+      },
+    });
+
+    const page = await adapter.listProducts({ page: 2, pageSize: 10, includeInactive: true });
+    expect(page.total).toBe(120);
+    expect(page.products).toHaveLength(10);
+    expect(page.products[0]).toMatchObject({
+      id: "11",
+      name: "Product 11",
+      imageUrls: ["https://cdn.example/11.jpg"],
+      skus: [{
+        id: "100011",
+        name: "100 Diamonds",
+        costMinor: "125",
+        active: true,
+      }],
+    });
+    expect(detailIds.sort((a, b) => a - b)).toEqual(
+      Array.from({ length: 10 }, (_, index) => index + 11),
+    );
+
+    // Moving to another page reuses the category directory and does not refetch page 2.
+    await adapter.listProducts({ page: 3, pageSize: 10, includeInactive: true });
+    expect(listCalls).toBe(1);
+    expect(detailIds).toHaveLength(20);
+  });
+
+  test("preserves the product in the catalog and exposes MooGold authorization errors", async () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold.example",
+      partnerId: "partner-id",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async (input) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/product/list_product")) {
+          return jsonResponse([{ ID: "7847", post_title: "Garena Free Fire" }]);
+        }
+        return jsonResponse({
+          err_code: 119,
+          err_message: "Access to this product is not enabled by default.",
+        });
+      },
+    });
+
+    const result = await adapter.listProducts({ page: 1, pageSize: 50, includeInactive: true });
+    expect(result.total).toBe(1);
+    expect(result.products[0]).toMatchObject({
+      id: "7847",
+      name: "Garena Free Fire",
+      active: false,
+      skus: [],
+      detailError: "Access to this product is not enabled by default.",
+    });
+  });
+});

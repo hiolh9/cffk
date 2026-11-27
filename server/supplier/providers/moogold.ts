@@ -67,18 +67,28 @@ function money(v: string): string {
 }
 
 function unwrap(body: unknown): Record<string, unknown> {
-  if (!isRec(body)) return {};
-  let cur: Record<string, unknown> = body;
-  for (let i = 0; i < 3; i += 1) {
-    if (isRec(cur.data)) {
-      cur = cur.data as Record<string, unknown>;
-    } else if (isRec(cur.result)) {
-      cur = cur.result as Record<string, unknown>;
-    } else {
-      break;
+  let cur: unknown = body;
+  for (let i = 0; i < 5; i += 1) {
+    // Some supplier gateways wrap a single product-detail object in an array,
+    // e.g. { data: [{ Product_Name, Variation: [...] }] }.
+    if (Array.isArray(cur)) {
+      const firstRecord = cur.find(isRec);
+      if (!firstRecord) return {};
+      cur = firstRecord;
+      continue;
     }
+    if (!isRec(cur)) return {};
+    if (isRec(cur.data) || Array.isArray(cur.data)) {
+      cur = cur.data;
+      continue;
+    }
+    if (isRec(cur.result) || Array.isArray(cur.result)) {
+      cur = cur.result;
+      continue;
+    }
+    break;
   }
-  return cur;
+  return isRec(cur) ? cur : {};
 }
 
 function isDone(s: string): boolean {
@@ -168,11 +178,24 @@ export class MoogoldAdapter implements SupplierAdapter {
     includeInactive?: boolean;
     forceRefresh?: boolean;
   }) {
-    const all = await this.catalog(Boolean(input.forceRefresh));
-    const filtered = input.includeInactive ? all : all.filter((p) => p.active);
+    const shells = await this.catalog(Boolean(input.forceRefresh));
     const start = Math.max(0, (input.page - 1) * input.pageSize);
+    const end = start + input.pageSize;
+
+    // The admin catalog requests includeInactive=true. Hydrate only the
+    // requested page: MooGold's list endpoint returns product IDs, while
+    // Product Detail must be called separately for each product's Variations.
+    if (input.includeInactive) {
+      return {
+        products: await this.loadDetails(shells.slice(start, end)),
+        total: shells.length,
+      };
+    }
+
+    // Keep the active-only behavior for callers that do not request inactive items.
+    const filtered = (await this.loadDetails(shells)).filter((product) => product.active);
     return {
-      products: filtered.slice(start, start + input.pageSize),
+      products: filtered.slice(start, end),
       total: filtered.length,
     };
   }
@@ -343,97 +366,137 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
   }
 
-  private async catalog(force: boolean): Promise<SupplierProduct[]> {
+  private catalogCache?: {
+    at: number;
+    shells: { id: string; name: string; categoryId: number }[];
+  };
+  private readonly detailCache = new Map<string, SupplierProduct>();
+
+  private async catalog(force: boolean): Promise<{ id: string; name: string; categoryId: number }[]> {
     const now = this.input.now?.() ?? Date.now();
-    if (!force && this.cache && now - this.cache.at < 300_000) {
-      return this.cache.products;
+    if (!force && this.catalogCache && now - this.catalogCache.at < 300_000) {
+      return this.catalogCache.shells;
     }
+    // A refreshed product directory must not be combined with stale details.
+    this.detailCache.clear();
 
     const ids = (
       this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]
     ).map(Number);
-    const products: SupplierProduct[] = [];
     const seen = new Set<string>();
-
     const shells: { id: string; name: string; categoryId: number }[] = [];
+
     for (const categoryId of ids) {
-      try {
-        const body = await this.reqFlat("product/list_product", { category_id: categoryId });
-        for (const item of listItems(body)) {
-          if (!isRec(item)) continue;
-          const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
-          if (!id || seen.has(id)) continue;
-          seen.add(id);
-          const name =
-            pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
-            `MooGold #${id}`;
-          shells.push({ id, name, categoryId });
-        }
-      } catch {
-        // Skip invalid or empty categories
+      const body = await this.reqFlat("product/list_product", { category_id: categoryId });
+      for (const item of listItems(body)) {
+        if (!isRec(item)) continue;
+        const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name =
+          pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
+          `MooGold #${id}`;
+        shells.push({ id, name, categoryId });
       }
     }
 
-    const CONCURRENCY = 4;
-    for (let i = 0; i < shells.length; i += CONCURRENCY) {
-      const chunk = shells.slice(i, i + CONCURRENCY);
-      const details = await Promise.all(
-        chunk.map(async (shell) => {
-          try {
-            return await this.detail(shell.id, shell.categoryId, shell.name);
-          } catch {
-            return {
-              id: shell.id,
-              name: shell.name,
-              description: "",
-              imageUrls: [] as string[],
-              categoryNames: [String(shell.categoryId)],
-              active: false,
-              skus: [],
-            } satisfies SupplierProduct;
-          }
-        }),
-      );
-      products.push(...details);
-    }
+    this.catalogCache = { at: now, shells };
+    return shells;
+  }
 
-    this.cache = { at: now, products };
-    return products;
+  private async loadDetails(
+    shells: { id: string; name: string; categoryId: number }[],
+  ): Promise<SupplierProduct[]> {
+    const results: SupplierProduct[] = new Array(shells.length);
+    const concurrency = 4;
+    for (let offset = 0; offset < shells.length; offset += concurrency) {
+      const chunk = shells.slice(offset, offset + concurrency);
+      const details = await Promise.all(chunk.map(async (shell) => {
+        const cacheKey = `${shell.categoryId}:${shell.id}`;
+        const cached = this.detailCache.get(cacheKey);
+        if (cached) return cached;
+        try {
+          const product = await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
+          this.detailCache.set(cacheKey, product);
+          return product;
+        } catch (cause) {
+          // Preserve the product shell and the supplier error so that the admin
+          // catalog can explain why this product has no importable SKU.
+          return {
+            id: shell.id,
+            name: shell.name,
+            description: "",
+            imageUrls: [] as string[],
+            categoryNames: [String(shell.categoryId)],
+            active: false,
+            skus: [],
+            detailError: cause instanceof Error ? cause.message : "Unable to load MooGold product details",
+          } satisfies SupplierProduct;
+        }
+      }));
+      results.splice(offset, details.length, ...details);
+    }
+    return results;
   }
 
   private extractVariations(raw: Record<string, unknown>): Record<string, unknown>[] {
-    const candidates: unknown[] = [
-      raw.Variation,
-      raw.variation,
-      raw.variations,
-      raw.Variations,
-      raw.product_variation,
-      raw.Product_Variation,
-      raw.skus,
-      raw.offers,
-      raw.items,
-    ];
+    const variationKeys = new Set([
+      "variation",
+      "variations",
+      "productvariation",
+      "productvariations",
+      "skus",
+      "offers",
+      "items",
+      "variationlist",
+      "variationslist",
+    ]);
+    const wrapperKeys = new Set([
+      "product",
+      "data",
+      "result",
+      "payload",
+      "detail",
+      "productdetail",
+      "productinfo",
+      "response",
+    ]);
+    const visited = new Set<object>();
 
-    if (isRec(raw.product)) {
-      candidates.push(
-        raw.product.Variation,
-        raw.product.variation,
-        raw.product.variations,
-        raw.product.skus,
-      );
-    }
+    const visit = (value: unknown, depth: number): Record<string, unknown>[] | null => {
+      if (depth > 6 || !isRec(value) || visited.has(value)) return null;
+      visited.add(value);
 
-    for (const v of candidates) {
-      if (Array.isArray(v)) {
-        return v.filter(isRec);
+      // Search for the variation collection before descending into wrappers.
+      for (const [key, candidate] of Object.entries(value)) {
+        const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!variationKeys.has(normalizedKey)) continue;
+        if (Array.isArray(candidate)) {
+          const records = candidate.filter(isRec);
+          if (records.length) return records;
+        } else if (isRec(candidate)) {
+          const records = Object.values(candidate).filter(isRec);
+          if (records.length) return records;
+        }
       }
-      if (isRec(v)) {
-        const values = Object.values(v).filter(isRec);
-        if (values.length > 0) return values;
-      }
-    }
 
-    return [];
+      for (const [key, nested] of Object.entries(value)) {
+        const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!wrapperKeys.has(normalizedKey)) continue;
+        if (Array.isArray(nested)) {
+          for (const item of nested) {
+            const found = visit(item, depth + 1);
+            if (found?.length) return found;
+          }
+        } else {
+          const found = visit(nested, depth + 1);
+          if (found?.length) return found;
+        }
+      }
+      return null;
+    };
+
+    return visit(raw, 0) ?? [];
   }
 
   private parsePriceText(v: Record<string, unknown>): string {
@@ -456,6 +519,32 @@ export class MoogoldAdapter implements SupplierAdapter {
     return match ? match[0] : "0";
   }
 
+  private async detailWithRetry(
+    productId: string,
+    categoryHint = 50,
+    nameHint?: string,
+  ): Promise<SupplierProduct> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.detail(productId, categoryHint, nameHint);
+      } catch (cause) {
+        lastError = cause;
+        const retryable =
+          cause instanceof SupplierDomainError &&
+          (cause.status === 429 ||
+            cause.status >= 500 ||
+            cause.code === "supplier_request_uncertain" ||
+            cause.code === "invalid_supplier_response");
+        if (!retryable || attempt === 2) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new SupplierDomainError("moogold_product_detail_failed", 502, "MooGold product detail request failed");
+  }
+
   private async detail(productId: string, categoryHint = 50, nameHint?: string): Promise<SupplierProduct> {
     const body = await this.reqFlat("product/product_detail", {
       product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
@@ -463,18 +552,25 @@ export class MoogoldAdapter implements SupplierAdapter {
     const raw = unwrap(body);
     const mapped = this.mapDetail(raw, productId, categoryHint, nameHint);
     if (!mapped) {
-      throw new SupplierDomainError("supplier_product_not_found", 404, "Supplier product was not found");
+      throw new SupplierDomainError(
+        "moogold_product_detail_invalid",
+        502,
+        "MooGold returned an unsupported product detail response",
+      );
     }
     return mapped;
   }
-
   private mapDetail(
     raw: Record<string, unknown>,
     productId: string,
     categoryId: number,
     nameHint?: string,
   ): SupplierProduct | null {
-    const productRec = isRec(raw.product) ? raw.product : raw;
+    const productRec = isRec(raw.product)
+      ? raw.product
+      : Array.isArray(raw.product)
+        ? raw.product.find(isRec) ?? raw
+        : raw;
     const name =
       pick(productRec, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
       pick(raw, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
