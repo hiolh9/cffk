@@ -119,6 +119,7 @@ export async function fetchSupplierCatalog(
       ? (listed as unknown as SupplierProduct[])
       : [];
   let total = typeof listed?.total === "number" ? listed.total : products.length;
+  const warnings = Array.isArray(listed?.warnings) ? listed.warnings : [];
 
   if (q) {
     products = products.filter(
@@ -166,7 +167,7 @@ export async function fetchSupplierCatalog(
     })),
   }));
 
-  return { products: enriched, total, page: safePage, pageSize: size };
+  return { products: enriched, total, page: safePage, pageSize: size, warnings };
 }
 
 export async function getSupplierSourceBindingCount(
