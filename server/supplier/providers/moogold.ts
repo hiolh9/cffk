@@ -153,7 +153,6 @@ export class MoogoldAdapter implements SupplierAdapter {
     await previous;
     const waitMs = Math.max(0, this.nextRequestAt - Date.now());
     if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
-    this.nextRequestAt = Date.now() + 750;
     return release;
   }
 
@@ -743,6 +742,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       }
       return body;
     } finally {
+      this.nextRequestAt = Date.now() + 750;
       release();
     }
   }
