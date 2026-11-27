@@ -178,11 +178,24 @@ export class MoogoldAdapter implements SupplierAdapter {
     includeInactive?: boolean;
     forceRefresh?: boolean;
   }) {
-    const all = await this.catalog(Boolean(input.forceRefresh));
-    const filtered = input.includeInactive ? all : all.filter((p) => p.active);
+    const shells = await this.catalog(Boolean(input.forceRefresh));
     const start = Math.max(0, (input.page - 1) * input.pageSize);
+    const end = start + input.pageSize;
+
+    // The admin catalog requests includeInactive=true. Hydrate only the
+    // requested page: MooGold's list endpoint returns product IDs, while
+    // Product Detail must be called separately for each product's Variations.
+    if (input.includeInactive) {
+      return {
+        products: await this.loadDetails(shells.slice(start, end)),
+        total: shells.length,
+      };
+    }
+
+    // Keep the active-only behavior for callers that do not request inactive items.
+    const filtered = (await this.loadDetails(shells)).filter((product) => product.active);
     return {
-      products: filtered.slice(start, start + input.pageSize),
+      products: filtered.slice(start, end),
       total: filtered.length,
     };
   }
@@ -353,78 +366,75 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
   }
 
-  private async catalog(force: boolean): Promise<SupplierProduct[]> {
+  private catalogCache?: {
+    at: number;
+    shells: { id: string; name: string; categoryId: number }[];
+  };
+  private readonly detailCache = new Map<string, SupplierProduct>();
+
+  private async catalog(force: boolean): Promise<{ id: string; name: string; categoryId: number }[]> {
     const now = this.input.now?.() ?? Date.now();
-    if (!force && this.cache && now - this.cache.at < 300_000) {
-      return this.cache.products;
+    if (!force && this.catalogCache && now - this.catalogCache.at < 300_000) {
+      return this.catalogCache.shells;
     }
 
     const ids = (
       this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]
     ).map(Number);
-    const products: SupplierProduct[] = [];
     const seen = new Set<string>();
-
     const shells: { id: string; name: string; categoryId: number }[] = [];
+
     for (const categoryId of ids) {
-      try {
-        const body = await this.reqFlat("product/list_product", { category_id: categoryId });
-        for (const item of listItems(body)) {
-          if (!isRec(item)) continue;
-          const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
-          if (!id || seen.has(id)) continue;
-          seen.add(id);
-          const name =
-            pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
-            `MooGold #${id}`;
-          shells.push({ id, name, categoryId });
-        }
-      } catch {
-        // Skip invalid or empty categories
+      const body = await this.reqFlat("product/list_product", { category_id: categoryId });
+      for (const item of listItems(body)) {
+        if (!isRec(item)) continue;
+        const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const name =
+          pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
+          `MooGold #${id}`;
+        shells.push({ id, name, categoryId });
       }
     }
 
-    const CONCURRENCY = 4;
-    let detailFailureCount = 0;
-    let firstDetailFailure: unknown = null;
-    for (let i = 0; i < shells.length; i += CONCURRENCY) {
-      const chunk = shells.slice(i, i + CONCURRENCY);
-      const details = await Promise.all(
-        chunk.map(async (shell) => {
-          try {
-            return await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
-          } catch (cause) {
-            detailFailureCount += 1;
-            firstDetailFailure ??= cause;
-            return {
-              id: shell.id,
-              name: shell.name,
-              description: "",
-              imageUrls: [] as string[],
-              categoryNames: [String(shell.categoryId)],
-              active: false,
-              skus: [],
-            } satisfies SupplierProduct;
-          }
-        }),
-      );
-      products.push(...details);
-    }
+    this.catalogCache = { at: now, shells };
+    return shells;
+  }
 
-    // Never report a whole catalog of fake "no SKU" products when every detail
-    // request failed. Surface the upstream error so the admin can fix access,
-    // credentials, or the supplier response instead of importing empty records.
-    if (shells.length > 0 && detailFailureCount === shells.length) {
-      if (firstDetailFailure instanceof Error) throw firstDetailFailure;
-      throw new SupplierDomainError(
-        "moogold_product_details_unavailable",
-        502,
-        "MooGold product details could not be loaded",
-      );
+  private async loadDetails(
+    shells: { id: string; name: string; categoryId: number }[],
+  ): Promise<SupplierProduct[]> {
+    const results: SupplierProduct[] = new Array(shells.length);
+    const concurrency = 4;
+    for (let offset = 0; offset < shells.length; offset += concurrency) {
+      const chunk = shells.slice(offset, offset + concurrency);
+      const details = await Promise.all(chunk.map(async (shell) => {
+        const cacheKey = `${shell.categoryId}:${shell.id}`;
+        const cached = this.detailCache.get(cacheKey);
+        if (cached) return cached;
+        try {
+          const product = await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
+          this.detailCache.set(cacheKey, product);
+          return product;
+        } catch (cause) {
+          // Preserve the product shell and the supplier error so that the admin
+          // catalog can explain why this product has no importable SKU.
+          return {
+            id: shell.id,
+            name: shell.name,
+            description: "",
+            imageUrls: [] as string[],
+            categoryNames: [String(shell.categoryId)],
+            active: false,
+            skus: [],
+            detailError: cause instanceof Error ? cause.message : "Unable to load MooGold product details",
+          } satisfies SupplierProduct;
+        }
+      }));
+      results.splice(offset, details.length, ...details);
     }
-
-    this.cache = { at: now, products };
-    return products;
+    return results;
   }
 
   private extractVariations(raw: Record<string, unknown>): Record<string, unknown>[] {
