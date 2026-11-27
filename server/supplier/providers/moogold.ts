@@ -43,11 +43,18 @@ const MOOGOLD_MAX_CONCURRENT_REQUESTS = 2;
 
 type CatalogShell = { id: string; name: string; categoryId: number };
 type CatalogSnapshot = { at: number; shells: CatalogShell[]; warnings: string[] };
+type RequestState = {
+  queue: Promise<void>;
+  activeRequests: number;
+  waiters: Array<() => void>;
+  nextRequestAt: number;
+};
 
-// Best-effort isolate-level cache. It survives adapter recreation within a warm
+// Best-effort isolate-level caches and limiter state. It survives adapter recreation within a warm
 // Worker isolate; it is not a substitute for durable KV/DB caching across isolates.
 const sharedCatalogCache = new Map<string, CatalogSnapshot>();
 const sharedDetailCache = new Map<string, { at: number; product: SupplierProduct }>();
+const sharedRequestStates = new Map<string, RequestState>();
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -150,10 +157,7 @@ function listItems(body: unknown): unknown[] {
  * create_order -> product-id = variation_id
  */
 export class MoogoldAdapter implements SupplierAdapter {
-  private requestQueue: Promise<void> = Promise.resolve();
-  private activeRequests = 0;
-  private readonly requestWaiters: Array<() => void> = [];
-  private nextRequestAt = 0;
+  private readonly requestState: RequestState;
   private readonly cacheScope: string;
 
   /**
@@ -161,21 +165,22 @@ export class MoogoldAdapter implements SupplierAdapter {
    * conservative 650ms minimum between request starts.
    */
   private async acquireRequestSlot(): Promise<() => void> {
+    const state = this.requestState;
     let releaseQueue!: () => void;
-    const previous = this.requestQueue;
-    this.requestQueue = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    const previous = state.queue;
+    state.queue = new Promise<void>((resolve) => { releaseQueue = resolve; });
     await previous;
     try {
-      while (this.activeRequests >= MOOGOLD_MAX_CONCURRENT_REQUESTS) {
-        await new Promise<void>((resolve) => this.requestWaiters.push(resolve));
+      while (state.activeRequests >= MOOGOLD_MAX_CONCURRENT_REQUESTS) {
+        await new Promise<void>((resolve) => state.waiters.push(resolve));
       }
-      const waitMs = Math.max(0, this.nextRequestAt - Date.now());
+      const waitMs = Math.max(0, state.nextRequestAt - Date.now());
       if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
-      this.activeRequests += 1;
-      this.nextRequestAt = Date.now() + MOOGOLD_REQUEST_START_INTERVAL_MS;
+      state.activeRequests += 1;
+      state.nextRequestAt = Date.now() + MOOGOLD_REQUEST_START_INTERVAL_MS;
       return () => {
-        this.activeRequests = Math.max(0, this.activeRequests - 1);
-        this.requestWaiters.shift()?.();
+        state.activeRequests = Math.max(0, state.activeRequests - 1);
+        state.waiters.shift()?.();
       };
     } finally {
       releaseQueue();
@@ -199,6 +204,13 @@ export class MoogoldAdapter implements SupplierAdapter {
       .map(Number)
       .sort((a, b) => a - b);
     this.cacheScope = `${baseUrl}|${input.partnerId}|${categoryIds.join(",")}`;
+    const requestScope = `${baseUrl}|${input.partnerId}`;
+    let requestState = sharedRequestStates.get(requestScope);
+    if (!requestState) {
+      requestState = { queue: Promise.resolve(), activeRequests: 0, waiters: [], nextRequestAt: 0 };
+      sharedRequestStates.set(requestScope, requestState);
+    }
+    this.requestState = requestState;
   }
 
   async testConnection() {
