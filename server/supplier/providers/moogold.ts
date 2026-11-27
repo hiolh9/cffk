@@ -413,7 +413,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     for (const categoryId of ids) {
       try {
-        const body = await this.reqFlat("product/list_product", { category_id: categoryId });
+        const body = await this.listCategoryWithRetry(categoryId);
         for (const item of listItems(body)) {
           if (!isRec(item)) continue;
           const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
@@ -437,6 +437,28 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     this.catalogCache = { at: now, shells, warnings };
     return { shells, warnings };
+  }
+
+  private async listCategoryWithRetry(categoryId: number): Promise<unknown> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.reqFlat("product/list_product", { category_id: categoryId });
+      } catch (cause) {
+        lastError = cause;
+        const retryable =
+          cause instanceof SupplierDomainError &&
+          (cause.status === 429 ||
+            cause.status >= 500 ||
+            cause.code === "supplier_request_uncertain" ||
+            cause.code === "supplier_upstream_error");
+        if (!retryable || attempt === 2) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, 2_000 * 2 ** attempt));
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new SupplierDomainError("moogold_catalog_failed", 502, "MooGold catalog request failed");
   }
 
   private async loadDetails(
@@ -570,6 +592,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           (cause.status === 429 ||
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||
+            cause.code === "supplier_upstream_error" ||
             cause.code === "invalid_supplier_response");
         if (!retryable || attempt === 2) throw cause;
         // Back off long enough for MooGold's rate-limit window to recover.
