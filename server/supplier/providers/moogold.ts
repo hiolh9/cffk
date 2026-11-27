@@ -381,6 +381,17 @@ export class MoogoldAdapter implements SupplierAdapter {
       product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
     });
     const raw = unwrap(body);
+    if (productId === "14661836" || productId === "5016") {
+      console.log(
+        "[moogold:detail:raw]",
+        JSON.stringify({
+          productId,
+          categoryHint,
+          rawKeys: Object.keys(raw),
+          raw,
+        }).slice(0, 4000),
+      );
+    }
     const mapped = this.mapDetail(raw, productId, categoryHint, nameHint);
     if (!mapped) throw new SupplierDomainError("supplier_product_not_found", 404, "Supplier product was not found");
     return mapped;
