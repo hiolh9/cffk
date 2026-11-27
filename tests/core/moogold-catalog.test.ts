@@ -14,7 +14,7 @@ describe("MooGold catalog", () => {
     let listCalls = 0;
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
-      partnerId: "partner-id",
+      partnerId: "partner-page-cache",
       secretKey: "secret-key",
       categoryIds: [50],
       currency: "USD",
@@ -69,8 +69,38 @@ describe("MooGold catalog", () => {
       Array.from({ length: 10 }, (_, index) => index + 11),
     );
 
-    // Moving to another page reuses the category directory and does not refetch page 2.
-    await adapter.listProducts({ page: 3, pageSize: 10, includeInactive: true });
+    // A new telefunc request creates a new adapter; the warm-isolate cache must
+    // still reuse the category directory and previously loaded product details.
+    const nextAdapter = new MoogoldAdapter({
+      baseUrl: "https://moogold.example",
+      partnerId: "partner-page-cache",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (path.endsWith("/product/list_product")) {
+          listCalls += 1;
+          return jsonResponse(Array.from({ length: 120 }, (_, index) => ({
+            ID: String(index + 1), post_title: `Product ${index + 1}`,
+          })));
+        }
+        if (path.endsWith("/product/product_detail")) {
+          const productId = Number(payload.product_id);
+          detailIds.push(productId);
+          return jsonResponse({
+            data: [{ Product_Name: `Product ${productId}`, Image_URL: `https://cdn.example/${productId}.jpg`, Variation: [{
+              variation_name: "100 Diamonds", variation_id: 100_000 + productId,
+              variation_price: 1.25, stock_status: "instock",
+            }] }],
+          });
+        }
+        throw new Error(`Unexpected MooGold endpoint: ${path}`);
+      },
+    });
+    await nextAdapter.listProducts({ page: 3, pageSize: 10, includeInactive: true });
     expect(listCalls).toBe(1);
     expect(detailIds).toHaveLength(20);
   });
@@ -78,7 +108,7 @@ describe("MooGold catalog", () => {
   test("preserves the product in the catalog and exposes MooGold authorization errors", async () => {
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
-      partnerId: "partner-id",
+      partnerId: "partner-product-auth",
       secretKey: "secret-key",
       categoryIds: [50],
       currency: "USD",
