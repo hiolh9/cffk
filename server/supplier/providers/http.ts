@@ -20,6 +20,7 @@ export async function supplierFetchJson(
   if (destination.protocol !== "http:" && destination.protocol !== "https:") {
     throw new SupplierDomainError("supplier_destination_rejected", 400, "Supplier destination is not allowed");
   }
+  const context = options.context ?? "Supplier";
   let response: Response;
   try {
     response = await fetcher(url, {
@@ -27,14 +28,20 @@ export async function supplierFetchJson(
       redirect: "manual",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
-    throw new SupplierDomainError("supplier_request_uncertain", 502, "Supplier request outcome is uncertain");
+  } catch (cause) {
+    const causeName = cause instanceof Error && cause.name ? cause.name : "UnknownError";
+    const timedOut = causeName === "TimeoutError" || causeName === "AbortError";
+    throw new SupplierDomainError(
+      timedOut ? "supplier_request_timeout" : "supplier_network_error",
+      timedOut ? 504 : 502,
+      timedOut
+        ? `${context} timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds`
+        : `${context} network request failed (${causeName})`,
+    );
   }
   if (response.status >= 300 && response.status < 400) {
     throw new SupplierDomainError("supplier_redirect_rejected", 502, "Supplier redirects are not allowed");
   }
-
-  const context = options.context ?? "Supplier";
   const maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
   const contentLength = response.headers.get("content-length");
   const declaredBytes = contentLength ? Number(contentLength) : NaN;
@@ -46,7 +53,17 @@ export async function supplierFetchJson(
     );
   }
 
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await response.arrayBuffer());
+  } catch (cause) {
+    const causeName = cause instanceof Error && cause.name ? cause.name : "UnknownError";
+    throw new SupplierDomainError(
+      "supplier_response_read_failed",
+      502,
+      `${context} response body read failed (${causeName})`,
+    );
+  }
   if (bytes.byteLength > maxResponseBytes) {
     throw new SupplierDomainError(
       "supplier_response_too_large",
@@ -68,8 +85,8 @@ export async function supplierFetchJson(
     }
     if (response.status >= 500) {
       throw new SupplierDomainError(
-        "supplier_request_uncertain",
-        502,
+        "supplier_upstream_error",
+        response.status,
         `${context} returned a server error (HTTP ${response.status}; ${contentType})`,
       );
     }
