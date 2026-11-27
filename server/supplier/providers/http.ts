@@ -6,6 +6,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 type SupplierFetchOptions = {
   validateDestination?: boolean;
   maxResponseBytes?: number;
+  /** Safe endpoint label for actionable diagnostics; never includes credentials. */
+  context?: string;
 };
 
 export async function supplierFetchJson(
@@ -31,18 +33,43 @@ export async function supplierFetchJson(
   if (response.status >= 300 && response.status < 400) {
     throw new SupplierDomainError("supplier_redirect_rejected", 502, "Supplier redirects are not allowed");
   }
+
+  const context = options.context ?? "Supplier";
   const maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BYTES;
   const contentLength = response.headers.get("content-length");
-  if (contentLength && Number(contentLength) > maxResponseBytes) {
-    throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned an invalid response");
+  const declaredBytes = contentLength ? Number(contentLength) : NaN;
+  if (Number.isFinite(declaredBytes) && declaredBytes > maxResponseBytes) {
+    throw new SupplierDomainError(
+      "supplier_response_too_large",
+      502,
+      `${context} response is too large (${declaredBytes} bytes; limit ${maxResponseBytes} bytes)`,
+    );
   }
+
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.byteLength > maxResponseBytes) {
-    throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned an invalid response");
+    throw new SupplierDomainError(
+      "supplier_response_too_large",
+      502,
+      `${context} response is too large (${bytes.byteLength} bytes; limit ${maxResponseBytes} bytes)`,
+    );
   }
+
   try {
     return { status: response.status, body: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {
-    throw new SupplierDomainError("invalid_supplier_response", 502, "Supplier returned an invalid response");
+    const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "unknown content type";
+    if (response.status === 401 || response.status === 403) {
+      throw new SupplierDomainError(
+        "supplier_account_auth_failed",
+        response.status,
+        `${context} authentication failed (HTTP ${response.status}; ${contentType})`,
+      );
+    }
+    throw new SupplierDomainError(
+      "supplier_response_not_json",
+      502,
+      `${context} returned non-JSON content (HTTP ${response.status}; ${contentType})`,
+    );
   }
 }
