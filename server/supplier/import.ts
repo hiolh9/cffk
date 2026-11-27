@@ -1,15 +1,14 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { appError } from "@/lib/app-error";
-
 import { slugify } from "@/lib/slugify";
 import { supplierPurchaseContextSchema } from "./schema";
 import { category, productSku, productV2, supplierAccount, supplierBinding } from "@/database/drizzle/schema";
 import type { requireAdmin } from "@/server/telefunc-context";
-
-export type SupplierDb = ReturnType<typeof requireAdmin>["db"];
 import type { SupplierProduct } from "./providers/types";
 import type { SupplierProvider } from "./schema";
 import { assertSupplierSkuPublishable } from "./eligibility";
+
+export type SupplierDb = ReturnType<typeof requireAdmin>["db"];
 
 export type SupplierImportInput = {
   provider: SupplierProvider;
@@ -33,15 +32,6 @@ function uniqueSlug(base: string, suffix: string) {
   return `${value}-${slugify(suffix) || "item"}`.slice(0, 180);
 }
 
-/** D1 + drizzle often insert id=null for autoIncrement; assign an explicit integer id. */
-async function nextIntId(db: SupplierDb, table: typeof productV2 | typeof productSku): Promise<number> {
-  const [row] = await db.select({ maxId: sql<number>`coalesce(max(${table.id}), 0)` }).from(table);
-  const maxId = Number(row?.maxId ?? 0);
-  // Prefer max+1; fall back to timestamp fragment if table is empty / race-ish
-  const candidate = maxId > 0 ? maxId + 1 : Math.floor(Date.now() % 1_000_000_000) + 1;
-  return candidate > 0 && Number.isSafeInteger(candidate) ? candidate : Date.now();
-}
-
 export async function importSupplierProduct(
   db: SupplierDb,
   input: SupplierImportInput,
@@ -52,6 +42,7 @@ export async function importSupplierProduct(
   if (!selected.length) appError("SUPPLIER_SKU_REQUIRED");
   if (!/^(0|[1-9]\d*)$/.test(input.fixedMarkupMinor) || input.markupBps < 0 || input.markupBps > 1_000_000)
     appError("SUPPLIER_MARKUP_INVALID");
+
   const [account] = await db
     .select({ currency: supplierAccount.currency })
     .from(supplierAccount)
@@ -65,7 +56,10 @@ export async function importSupplierProduct(
     )
     .limit(1);
   if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
+
   const now = new Date();
+  const targetSlug = uniqueSlug(catalogProduct.name, `${input.provider}-${input.productId}`);
+
   const [existing] = await db
     .select({ productId: productV2.id })
     .from(supplierBinding)
@@ -80,27 +74,31 @@ export async function importSupplierProduct(
       ),
     )
     .limit(1);
-  const [defaultCategory] = existing
-    ? [undefined]
-    : await db
-        .select({ id: category.id })
-        .from(category)
-        .where(and(eq(category.slug, "default"), eq(category.status, "ACTIVE")))
-        .limit(1);
-  if (!existing && !defaultCategory) appError("PRODUCT_CATEGORY_REQUIRED");
 
   let localProduct: typeof productV2.$inferSelect | undefined;
   if (existing) {
     localProduct = (await db.select().from(productV2).where(eq(productV2.id, existing.productId)).limit(1))[0];
-  } else {
-    const productId = await nextIntId(db, productV2);
+  }
+
+  // 若绑定尚未建立但相同 slug 的商品已存在，直接复用以避免 UNIQUE 约束冲突
+  if (!localProduct) {
+    localProduct = (await db.select().from(productV2).where(eq(productV2.slug, targetSlug)).limit(1))[0];
+  }
+
+  if (!localProduct) {
+    const [defaultCategory] = await db
+      .select({ id: category.id })
+      .from(category)
+      .where(and(eq(category.slug, "default"), eq(category.status, "ACTIVE")))
+      .limit(1);
+    if (!defaultCategory) appError("PRODUCT_CATEGORY_REQUIRED");
+
     const [created] = await db
       .insert(productV2)
       .values({
-        id: productId,
-        categoryId: defaultCategory!.id,
+        categoryId: defaultCategory.id,
         name: catalogProduct.name,
-        slug: uniqueSlug(catalogProduct.name, `${input.provider}-${input.productId}`),
+        slug: targetSlug,
         description: catalogProduct.description || catalogProduct.name,
         status: "DRAFT",
         taxCategory: "Digital_Goods",
@@ -133,12 +131,22 @@ export async function importSupplierProduct(
   const nowForStale = new Date();
   for (const binding of currentBindings) {
     if (selectedSkuIds.has(binding.upstreamSkuId)) continue;
-    await db.update(supplierBinding).set({ enabled: false, updatedAt: nowForStale }).where(eq(supplierBinding.id, binding.id));
-    await db.update(productSku).set({ status: "INACTIVE", updatedAt: nowForStale }).where(eq(productSku.id, binding.productSkuId));
+    await db
+      .update(supplierBinding)
+      .set({ enabled: false, updatedAt: nowForStale })
+      .where(eq(supplierBinding.id, binding.id));
+    await db
+      .update(productSku)
+      .set({ status: "INACTIVE", updatedAt: nowForStale })
+      .where(eq(productSku.id, binding.productSkuId));
   }
+
   const coverImage = catalogProduct.imageUrls[0] ?? null;
   if (!localProduct.coverImage && coverImage) {
-    await db.update(productV2).set({ coverImage, updatedAt: now }).where(eq(productV2.id, localProduct.id));
+    await db
+      .update(productV2)
+      .set({ coverImage, updatedAt: now })
+      .where(eq(productV2.id, localProduct.id));
   }
 
   let imported = 0;
@@ -147,6 +155,7 @@ export async function importSupplierProduct(
     if (priceMinor < 1n || priceMinor > BigInt(Number.MAX_SAFE_INTEGER)) appError("SUPPLIER_MARKUP_INVALID");
     const price = Number(priceMinor);
     const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
+
     const [existingBinding] = await db
       .select()
       .from(supplierBinding)
@@ -161,6 +170,7 @@ export async function importSupplierProduct(
         ),
       )
       .limit(1);
+
     if (existingBinding) {
       await db
         .update(productSku)
@@ -185,11 +195,9 @@ export async function importSupplierProduct(
       continue;
     }
 
-    const skuRowId = await nextIntId(db, productSku);
     const [localSku] = await db
       .insert(productSku)
       .values({
-        id: skuRowId,
         productId: localProduct.id,
         name: sku.name,
         price,
@@ -205,6 +213,7 @@ export async function importSupplierProduct(
       })
       .returning();
     if (!localSku) appError("SUPPLIER_IMPORT_FAILED");
+
     await db.insert(supplierBinding).values({
       productSkuId: localSku.id,
       provider: input.provider,
@@ -245,8 +254,14 @@ export async function importSupplierProduct(
     );
   for (const binding of refreshedBindings) {
     if (!selectedSkuIds.has(binding.upstreamSkuId)) {
-      await db.update(supplierBinding).set({ enabled: false, updatedAt: now }).where(eq(supplierBinding.id, binding.id));
-      await db.update(productSku).set({ status: "INACTIVE", updatedAt: now }).where(eq(productSku.id, binding.productSkuId));
+      await db
+        .update(supplierBinding)
+        .set({ enabled: false, updatedAt: now })
+        .where(eq(supplierBinding.id, binding.id));
+      await db
+        .update(productSku)
+        .set({ status: "INACTIVE", updatedAt: now })
+        .where(eq(productSku.id, binding.productSkuId));
     }
   }
 
@@ -275,7 +290,10 @@ export async function importSupplierProduct(
       .update(productSku)
       .set({ status: "ACTIVE", updatedAt: now })
       .where(and(inArray(productSku.id, selectedLocalSkuIds), eq(productSku.fulfillmentSource, "SUPPLIER")));
-    await db.update(productV2).set({ status: "ACTIVE", updatedAt: now }).where(eq(productV2.id, localProduct.id));
+    await db
+      .update(productV2)
+      .set({ status: "ACTIVE", updatedAt: now })
+      .where(eq(productV2.id, localProduct.id));
   }
   return { productId: localProduct.id, imported, currency: account.currency };
 }
@@ -335,7 +353,11 @@ export async function switchSupplierBinding(
     .limit(1);
   const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
   const now = new Date();
-  if (current) await db.update(supplierBinding).set({ enabled: false, updatedAt: now }).where(eq(supplierBinding.id, current.id));
+  if (current)
+    await db
+      .update(supplierBinding)
+      .set({ enabled: false, updatedAt: now })
+      .where(eq(supplierBinding.id, current.id));
   const [created] = await db
     .insert(supplierBinding)
     .values({
