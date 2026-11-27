@@ -11,7 +11,6 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe("MooGold catalog response handling", () => {
   test("accepts a list-product response larger than the default 1 MiB supplier limit", async () => {
-    let listResponseBytes = 0;
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
       partnerId: "partner-id",
@@ -26,7 +25,6 @@ describe("MooGold catalog response handling", () => {
             data: [{ ID: "500", post_title: "Large catalog product" }],
             metadata: "x".repeat(1_100_000),
           });
-          listResponseBytes = Number(response.headers.get("content-length") ?? 0);
           // Response implementations may omit content-length; the serialized body
           // still exceeds the shared 1 MiB cap and exercises MooGold's 10 MiB override.
           return response;
@@ -50,7 +48,6 @@ describe("MooGold catalog response handling", () => {
     expect(result.total).toBe(1);
     expect(result.products[0]?.skus).toHaveLength(1);
     expect(result.warnings).toEqual([]);
-    expect(listResponseBytes).toBe(0);
   });
 
   test("continues with available categories and returns a warning for a non-JSON category", async () => {
