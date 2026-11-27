@@ -67,18 +67,28 @@ function money(v: string): string {
 }
 
 function unwrap(body: unknown): Record<string, unknown> {
-  if (!isRec(body)) return {};
-  let cur: Record<string, unknown> = body;
-  for (let i = 0; i < 3; i += 1) {
-    if (isRec(cur.data)) {
-      cur = cur.data as Record<string, unknown>;
-    } else if (isRec(cur.result)) {
-      cur = cur.result as Record<string, unknown>;
-    } else {
-      break;
+  let cur: unknown = body;
+  for (let i = 0; i < 5; i += 1) {
+    // Some supplier gateways wrap a single product-detail object in an array,
+    // e.g. { data: [{ Product_Name, Variation: [...] }] }.
+    if (Array.isArray(cur)) {
+      const firstRecord = cur.find(isRec);
+      if (!firstRecord) return {};
+      cur = firstRecord;
+      continue;
     }
+    if (!isRec(cur)) return {};
+    if (isRec(cur.data) || Array.isArray(cur.data)) {
+      cur = cur.data;
+      continue;
+    }
+    if (isRec(cur.result) || Array.isArray(cur.result)) {
+      cur = cur.result;
+      continue;
+    }
+    break;
   }
-  return cur;
+  return isRec(cur) ? cur : {};
 }
 
 function isDone(s: string): boolean {
@@ -375,13 +385,17 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
 
     const CONCURRENCY = 4;
+    let detailFailureCount = 0;
+    let firstDetailFailure: unknown = null;
     for (let i = 0; i < shells.length; i += CONCURRENCY) {
       const chunk = shells.slice(i, i + CONCURRENCY);
       const details = await Promise.all(
         chunk.map(async (shell) => {
           try {
-            return await this.detail(shell.id, shell.categoryId, shell.name);
-          } catch {
+            return await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
+          } catch (cause) {
+            detailFailureCount += 1;
+            firstDetailFailure ??= cause;
             return {
               id: shell.id,
               name: shell.name,
@@ -397,43 +411,80 @@ export class MoogoldAdapter implements SupplierAdapter {
       products.push(...details);
     }
 
+    // Never report a whole catalog of fake "no SKU" products when every detail
+    // request failed. Surface the upstream error so the admin can fix access,
+    // credentials, or the supplier response instead of importing empty records.
+    if (shells.length > 0 && detailFailureCount === shells.length) {
+      if (firstDetailFailure instanceof Error) throw firstDetailFailure;
+      throw new SupplierDomainError(
+        "moogold_product_details_unavailable",
+        502,
+        "MooGold product details could not be loaded",
+      );
+    }
+
     this.cache = { at: now, products };
     return products;
   }
 
   private extractVariations(raw: Record<string, unknown>): Record<string, unknown>[] {
-    const candidates: unknown[] = [
-      raw.Variation,
-      raw.variation,
-      raw.variations,
-      raw.Variations,
-      raw.product_variation,
-      raw.Product_Variation,
-      raw.skus,
-      raw.offers,
-      raw.items,
-    ];
+    const variationKeys = new Set([
+      "variation",
+      "variations",
+      "productvariation",
+      "productvariations",
+      "skus",
+      "offers",
+      "items",
+      "variationlist",
+      "variationslist",
+    ]);
+    const wrapperKeys = new Set([
+      "product",
+      "data",
+      "result",
+      "payload",
+      "detail",
+      "productdetail",
+      "productinfo",
+      "response",
+    ]);
+    const visited = new Set<object>();
 
-    if (isRec(raw.product)) {
-      candidates.push(
-        raw.product.Variation,
-        raw.product.variation,
-        raw.product.variations,
-        raw.product.skus,
-      );
-    }
+    const visit = (value: unknown, depth: number): Record<string, unknown>[] | null => {
+      if (depth > 6 || !isRec(value) || visited.has(value)) return null;
+      visited.add(value);
 
-    for (const v of candidates) {
-      if (Array.isArray(v)) {
-        return v.filter(isRec);
+      // Search for the variation collection before descending into wrappers.
+      for (const [key, candidate] of Object.entries(value)) {
+        const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!variationKeys.has(normalizedKey)) continue;
+        if (Array.isArray(candidate)) {
+          const records = candidate.filter(isRec);
+          if (records.length) return records;
+        } else if (isRec(candidate)) {
+          const records = Object.values(candidate).filter(isRec);
+          if (records.length) return records;
+        }
       }
-      if (isRec(v)) {
-        const values = Object.values(v).filter(isRec);
-        if (values.length > 0) return values;
-      }
-    }
 
-    return [];
+      for (const [key, nested] of Object.entries(value)) {
+        const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (!wrapperKeys.has(normalizedKey)) continue;
+        if (Array.isArray(nested)) {
+          for (const item of nested) {
+            const found = visit(item, depth + 1);
+            if (found?.length) return found;
+          }
+        } else {
+          const found = visit(nested, depth + 1);
+          if (found?.length) return found;
+        }
+      }
+      return null;
+    };
+
+    return visit(raw, 0) ?? [];
   }
 
   private parsePriceText(v: Record<string, unknown>): string {
@@ -456,25 +507,58 @@ export class MoogoldAdapter implements SupplierAdapter {
     return match ? match[0] : "0";
   }
 
+  private async detailWithRetry(
+    productId: string,
+    categoryHint = 50,
+    nameHint?: string,
+  ): Promise<SupplierProduct> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.detail(productId, categoryHint, nameHint);
+      } catch (cause) {
+        lastError = cause;
+        const retryable =
+          cause instanceof SupplierDomainError &&
+          (cause.status === 429 ||
+            cause.status >= 500 ||
+            cause.code === "supplier_request_uncertain" ||
+            cause.code === "invalid_supplier_response");
+        if (!retryable || attempt === 2) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new SupplierDomainError("moogold_product_detail_failed", 502, "MooGold product detail request failed");
+  }
+
   private async detail(productId: string, categoryHint = 50, nameHint?: string): Promise<SupplierProduct> {
     const body = await this.reqFlat("product/product_detail", {
-      product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
+      product_id: /^\\d+$/.test(productId) ? Number(productId) : productId,
     });
     const raw = unwrap(body);
     const mapped = this.mapDetail(raw, productId, categoryHint, nameHint);
     if (!mapped) {
-      throw new SupplierDomainError("supplier_product_not_found", 404, "Supplier product was not found");
+      throw new SupplierDomainError(
+        "moogold_product_detail_invalid",
+        502,
+        "MooGold returned an unsupported product detail response",
+      );
     }
     return mapped;
   }
-
   private mapDetail(
     raw: Record<string, unknown>,
     productId: string,
     categoryId: number,
     nameHint?: string,
   ): SupplierProduct | null {
-    const productRec = isRec(raw.product) ? raw.product : raw;
+    const productRec = isRec(raw.product)
+      ? raw.product
+      : Array.isArray(raw.product)
+        ? raw.product.find(isRec) ?? raw
+        : raw;
     const name =
       pick(productRec, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
       pick(raw, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
