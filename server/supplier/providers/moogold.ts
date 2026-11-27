@@ -769,3 +769,4 @@ export class MoogoldAdapter implements SupplierAdapter {
       release();
     }
   }
+}
