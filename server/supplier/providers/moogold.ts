@@ -547,7 +547,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
   private async detail(productId: string, categoryHint = 50, nameHint?: string): Promise<SupplierProduct> {
     const body = await this.reqFlat("product/product_detail", {
-      product_id: /^\\d+$/.test(productId) ? Number(productId) : productId,
+      product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
     });
     const raw = unwrap(body);
     const mapped = this.mapDetail(raw, productId, categoryHint, nameHint);
