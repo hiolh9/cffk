@@ -32,7 +32,10 @@ async function ensureSyncSettings(
     .where(eq(supplierSyncSettings.id, 1))
     .limit(1);
   if (existing) {
-    await db.update(supplierSyncSettings).set({ ...patch, updatedAt: new Date() }).where(eq(supplierSyncSettings.id, 1));
+    await db
+      .update(supplierSyncSettings)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(supplierSyncSettings.id, 1));
   } else {
     const now = new Date();
     await db.insert(supplierSyncSettings).values({
@@ -81,6 +84,7 @@ export async function fetchSupplierCatalog(
   forceRefresh = false,
 ) {
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
+  const safePage = Math.max(1, page);
   const [account] = await db
     .select()
     .from(supplierAccount)
@@ -96,11 +100,17 @@ export async function fetchSupplierCatalog(
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
   const adapter = await createSupplierAdapterFromAccount(account);
+  const q = search.trim().toLowerCase();
+
+  // When searching, pull a larger window so matches across items aren't missed on page 1 alone.
+  const queryPageSize = q ? Math.max(size, MAX_PAGE_SIZE) : size;
+  const queryPage = q ? 1 : safePage;
+
   const listed = await adapter.listProducts({
-    page: Math.max(1, page),
-    pageSize: size,
+    page: queryPage,
+    pageSize: queryPageSize,
     forceRefresh,
-    includeInactive: false,
+    includeInactive: true,
   });
 
   let products: SupplierProduct[] = Array.isArray(listed?.products)
@@ -110,7 +120,6 @@ export async function fetchSupplierCatalog(
       : [];
   let total = typeof listed?.total === "number" ? listed.total : products.length;
 
-  const q = search.trim().toLowerCase();
   if (q) {
     products = products.filter(
       (p) =>
@@ -119,6 +128,8 @@ export async function fetchSupplierCatalog(
         p.skus.some((s) => s.name.toLowerCase().includes(q) || s.id.toLowerCase().includes(q)),
     );
     total = products.length;
+    const start = (safePage - 1) * size;
+    products = products.slice(start, start + size);
   }
 
   const upstreamIds = products.map((p) => p.id);
@@ -155,7 +166,7 @@ export async function fetchSupplierCatalog(
     })),
   }));
 
-  return { products: enriched, total, page: Math.max(1, page), pageSize: size };
+  return { products: enriched, total, page: safePage, pageSize: size };
 }
 
 export async function getSupplierSourceBindingCount(
