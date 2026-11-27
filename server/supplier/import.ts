@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { appError } from "@/lib/app-error";
 
 import { slugify } from "@/lib/slugify";
@@ -25,7 +25,7 @@ export type SupplierImportInput = {
 function markupMinor(costMinor: string, fixedMarkupMinor: string, markupBps: number) {
   const cost = BigInt(costMinor);
   const fixed = BigInt(fixedMarkupMinor);
-  return (cost * BigInt(10_000 + markupBps) / 10_000n + fixed).toString();
+  return ((cost * BigInt(10_000 + markupBps)) / 10_000n + fixed).toString();
 }
 
 function uniqueSlug(base: string, suffix: string) {
@@ -33,26 +33,102 @@ function uniqueSlug(base: string, suffix: string) {
   return `${value}-${slugify(suffix) || "item"}`.slice(0, 180);
 }
 
-export async function importSupplierProduct(db: SupplierDb, input: SupplierImportInput, catalogProduct: SupplierProduct) {
+/** D1 + drizzle often insert id=null for autoIncrement; assign an explicit integer id. */
+async function nextIntId(db: SupplierDb, table: typeof productV2 | typeof productSku): Promise<number> {
+  const [row] = await db.select({ maxId: sql<number>`coalesce(max(${table.id}), 0)` }).from(table);
+  const maxId = Number(row?.maxId ?? 0);
+  // Prefer max+1; fall back to timestamp fragment if table is empty / race-ish
+  const candidate = maxId > 0 ? maxId + 1 : Math.floor(Date.now() % 1_000_000_000) + 1;
+  return candidate > 0 && Number.isSafeInteger(candidate) ? candidate : Date.now();
+}
+
+export async function importSupplierProduct(
+  db: SupplierDb,
+  input: SupplierImportInput,
+  catalogProduct: SupplierProduct,
+) {
   if (catalogProduct.id !== input.productId) appError("SUPPLIER_PRODUCT_NOT_FOUND");
   const selected = catalogProduct.skus.filter((sku) => input.skuIds.includes(sku.id));
   if (!selected.length) appError("SUPPLIER_SKU_REQUIRED");
-  if (!/^(0|[1-9]\d*)$/.test(input.fixedMarkupMinor) || input.markupBps < 0 || input.markupBps > 1_000_000) appError("SUPPLIER_MARKUP_INVALID");
-  const [account] = await db.select({ currency: supplierAccount.currency }).from(supplierAccount).where(and(eq(supplierAccount.provider, input.provider), eq(supplierAccount.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierAccount.protocolVersion, input.protocolVersion), eq(supplierAccount.enabled, true))).limit(1);
+  if (!/^(0|[1-9]\d*)$/.test(input.fixedMarkupMinor) || input.markupBps < 0 || input.markupBps > 1_000_000)
+    appError("SUPPLIER_MARKUP_INVALID");
+  const [account] = await db
+    .select({ currency: supplierAccount.currency })
+    .from(supplierAccount)
+    .where(
+      and(
+        eq(supplierAccount.provider, input.provider),
+        eq(supplierAccount.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierAccount.protocolVersion, input.protocolVersion),
+        eq(supplierAccount.enabled, true),
+      ),
+    )
+    .limit(1);
   if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
   const now = new Date();
-  const [existing] = await db.select({ productId: productV2.id }).from(supplierBinding).innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId)).innerJoin(productV2, eq(productV2.id, productSku.productId)).where(and(eq(supplierBinding.provider, input.provider), eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierBinding.protocolVersion, input.protocolVersion), eq(supplierBinding.upstreamProductId, input.productId))).limit(1);
+  const [existing] = await db
+    .select({ productId: productV2.id })
+    .from(supplierBinding)
+    .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
+    .innerJoin(productV2, eq(productV2.id, productSku.productId))
+    .where(
+      and(
+        eq(supplierBinding.provider, input.provider),
+        eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierBinding.protocolVersion, input.protocolVersion),
+        eq(supplierBinding.upstreamProductId, input.productId),
+      ),
+    )
+    .limit(1);
   const [defaultCategory] = existing
     ? [undefined]
-    : await db.select({ id: category.id }).from(category).where(and(eq(category.slug, "default"), eq(category.status, "ACTIVE"))).limit(1);
+    : await db
+        .select({ id: category.id })
+        .from(category)
+        .where(and(eq(category.slug, "default"), eq(category.status, "ACTIVE")))
+        .limit(1);
   if (!existing && !defaultCategory) appError("PRODUCT_CATEGORY_REQUIRED");
-  const localProduct = existing ? (await db.select().from(productV2).where(eq(productV2.id, existing.productId)).limit(1))[0] : (await db.insert(productV2).values({ categoryId: defaultCategory!.id, name: catalogProduct.name, slug: uniqueSlug(catalogProduct.name, `${input.provider}-${input.productId}`), description: catalogProduct.description || catalogProduct.name, status: "DRAFT", createdAt: now, updatedAt: now }).returning())[0];
+
+  let localProduct: typeof productV2.$inferSelect | undefined;
+  if (existing) {
+    localProduct = (await db.select().from(productV2).where(eq(productV2.id, existing.productId)).limit(1))[0];
+  } else {
+    const productId = await nextIntId(db, productV2);
+    const [created] = await db
+      .insert(productV2)
+      .values({
+        id: productId,
+        categoryId: defaultCategory!.id,
+        name: catalogProduct.name,
+        slug: uniqueSlug(catalogProduct.name, `${input.provider}-${input.productId}`),
+        description: catalogProduct.description || catalogProduct.name,
+        status: "DRAFT",
+        taxCategory: "Digital_Goods",
+        sort: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    localProduct = created;
+  }
   if (!localProduct) appError("SUPPLIER_IMPORT_FAILED");
-  // A previous import may have created one synthetic SKU using the product
-  // code. Once ACG exposes category SKUs, that binding is stale and must not
-  // remain active alongside 月费/季费/年费. Keep its local row for order
-  // history, but remove it from the selectable supplier catalog.
-  const currentBindings = await db.select({ id: supplierBinding.id, upstreamSkuId: supplierBinding.upstreamSkuId, productSkuId: supplierBinding.productSkuId }).from(supplierBinding).where(and(eq(supplierBinding.provider, input.provider), eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierBinding.protocolVersion, input.protocolVersion), eq(supplierBinding.upstreamProductId, input.productId), eq(supplierBinding.enabled, true)));
+
+  const currentBindings = await db
+    .select({
+      id: supplierBinding.id,
+      upstreamSkuId: supplierBinding.upstreamSkuId,
+      productSkuId: supplierBinding.productSkuId,
+    })
+    .from(supplierBinding)
+    .where(
+      and(
+        eq(supplierBinding.provider, input.provider),
+        eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierBinding.protocolVersion, input.protocolVersion),
+        eq(supplierBinding.upstreamProductId, input.productId),
+        eq(supplierBinding.enabled, true),
+      ),
+    );
   const selectedSkuIds = new Set(selected.map((sku) => sku.id));
   const nowForStale = new Date();
   for (const binding of currentBindings) {
@@ -64,51 +140,141 @@ export async function importSupplierProduct(db: SupplierDb, input: SupplierImpor
   if (!localProduct.coverImage && coverImage) {
     await db.update(productV2).set({ coverImage, updatedAt: now }).where(eq(productV2.id, localProduct.id));
   }
+
   let imported = 0;
   for (const sku of selected) {
     const priceMinor = BigInt(markupMinor(sku.costMinor, input.fixedMarkupMinor, input.markupBps));
     if (priceMinor < 1n || priceMinor > BigInt(Number.MAX_SAFE_INTEGER)) appError("SUPPLIER_MARKUP_INVALID");
     const price = Number(priceMinor);
     const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
-    const [existingBinding] = await db.select().from(supplierBinding).where(and(eq(supplierBinding.provider, input.provider), eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierBinding.protocolVersion, input.protocolVersion), eq(supplierBinding.upstreamProductId, input.productId), eq(supplierBinding.upstreamSkuId, sku.id), eq(supplierBinding.enabled, true))).limit(1);
+    const [existingBinding] = await db
+      .select()
+      .from(supplierBinding)
+      .where(
+        and(
+          eq(supplierBinding.provider, input.provider),
+          eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+          eq(supplierBinding.protocolVersion, input.protocolVersion),
+          eq(supplierBinding.upstreamProductId, input.productId),
+          eq(supplierBinding.upstreamSkuId, sku.id),
+          eq(supplierBinding.enabled, true),
+        ),
+      )
+      .limit(1);
     if (existingBinding) {
-      // Re-import is the safe replacement for deleting a supplier product that
-      // already has orders. Keep local IDs and history, but refresh the
-      // presentation and the complete upstream snapshot.
-      await db.update(productSku).set({ name: sku.name, price, status: "INACTIVE", updatedAt: now }).where(eq(productSku.id, existingBinding.productSkuId));
-      await db.update(supplierBinding).set({ upstreamProductName: catalogProduct.name, upstreamSkuName: sku.name, purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null, referenceCostMinor: sku.costMinor, maxCostMinor: priceMinor.toString(), stockQuantity: sku.stockQuantity, remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive", lastSyncedAt: now, lastErrorCode: null, updatedAt: now }).where(eq(supplierBinding.id, existingBinding.id));
+      await db
+        .update(productSku)
+        .set({ name: sku.name, price, status: "INACTIVE", updatedAt: now })
+        .where(eq(productSku.id, existingBinding.productSkuId));
+      await db
+        .update(supplierBinding)
+        .set({
+          upstreamProductName: catalogProduct.name,
+          upstreamSkuName: sku.name,
+          purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
+          referenceCostMinor: sku.costMinor,
+          maxCostMinor: priceMinor.toString(),
+          stockQuantity: sku.stockQuantity,
+          remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive",
+          lastSyncedAt: now,
+          lastErrorCode: null,
+          updatedAt: now,
+        })
+        .where(eq(supplierBinding.id, existingBinding.id));
       imported += 1;
       continue;
     }
-    const [localSku] = await db.insert(productSku).values({ productId: localProduct.id, name: sku.name, price, status: "INACTIVE", fulfillmentSource: "SUPPLIER", deliveryType: "SUPPLIER", physicalStock: null, minBuy: 1, maxBuy: 1, sort: imported, createdAt: now, updatedAt: now }).returning();
+
+    const skuRowId = await nextIntId(db, productSku);
+    const [localSku] = await db
+      .insert(productSku)
+      .values({
+        id: skuRowId,
+        productId: localProduct.id,
+        name: sku.name,
+        price,
+        status: "INACTIVE",
+        fulfillmentSource: "SUPPLIER",
+        deliveryType: "SUPPLIER",
+        physicalStock: null,
+        minBuy: 1,
+        maxBuy: 1,
+        sort: imported,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
     if (!localSku) appError("SUPPLIER_IMPORT_FAILED");
-    await db.insert(supplierBinding).values({ productSkuId: localSku.id, provider: input.provider, normalizedApiOrigin: input.normalizedApiOrigin, protocolVersion: input.protocolVersion, upstreamProductId: input.productId, upstreamSkuId: sku.id, upstreamProductName: catalogProduct.name, upstreamSkuName: sku.name, purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null, referenceCostMinor: sku.costMinor, maxCostMinor: priceMinor.toString(), stockQuantity: sku.stockQuantity, remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive", lastSyncedAt: now, enabled: true, createdAt: now, updatedAt: now });
+    await db.insert(supplierBinding).values({
+      productSkuId: localSku.id,
+      provider: input.provider,
+      normalizedApiOrigin: input.normalizedApiOrigin,
+      protocolVersion: input.protocolVersion,
+      upstreamProductId: input.productId,
+      upstreamSkuId: sku.id,
+      upstreamProductName: catalogProduct.name,
+      upstreamSkuName: sku.name,
+      purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
+      referenceCostMinor: sku.costMinor,
+      maxCostMinor: priceMinor.toString(),
+      stockQuantity: sku.stockQuantity,
+      remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive",
+      lastSyncedAt: now,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    });
     imported += 1;
   }
-  // A re-import is a complete replacement for this upstream product's active
-  // SKU set. Do not leave an old synthetic/code SKU or a previously imported
-  // category SKU active when it is no longer present in the selected set.
-  const refreshedBindings = await db.select({ id: supplierBinding.id, productSkuId: supplierBinding.productSkuId, upstreamSkuId: supplierBinding.upstreamSkuId }).from(supplierBinding).where(and(eq(supplierBinding.provider, input.provider), eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierBinding.protocolVersion, input.protocolVersion), eq(supplierBinding.upstreamProductId, input.productId), eq(supplierBinding.enabled, true)));
+
+  const refreshedBindings = await db
+    .select({
+      id: supplierBinding.id,
+      productSkuId: supplierBinding.productSkuId,
+      upstreamSkuId: supplierBinding.upstreamSkuId,
+    })
+    .from(supplierBinding)
+    .where(
+      and(
+        eq(supplierBinding.provider, input.provider),
+        eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierBinding.protocolVersion, input.protocolVersion),
+        eq(supplierBinding.upstreamProductId, input.productId),
+        eq(supplierBinding.enabled, true),
+      ),
+    );
   for (const binding of refreshedBindings) {
     if (!selectedSkuIds.has(binding.upstreamSkuId)) {
       await db.update(supplierBinding).set({ enabled: false, updatedAt: now }).where(eq(supplierBinding.id, binding.id));
       await db.update(productSku).set({ status: "INACTIVE", updatedAt: now }).where(eq(productSku.id, binding.productSkuId));
     }
   }
+
   if (input.publish) {
     if (!catalogProduct.active || selected.some((sku) => !sku.active)) appError("SUPPLIER_SKU_UNAVAILABLE");
-    const selectedBindings = await db.select({ productSkuId: supplierBinding.productSkuId }).from(supplierBinding).where(and(
-      eq(supplierBinding.provider, input.provider),
-      eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
-      eq(supplierBinding.protocolVersion, input.protocolVersion),
-      eq(supplierBinding.upstreamProductId, input.productId),
-      inArray(supplierBinding.upstreamSkuId, selected.map((sku) => sku.id)),
-      eq(supplierBinding.enabled, true),
-    ));
+    const selectedBindings = await db
+      .select({ productSkuId: supplierBinding.productSkuId })
+      .from(supplierBinding)
+      .where(
+        and(
+          eq(supplierBinding.provider, input.provider),
+          eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+          eq(supplierBinding.protocolVersion, input.protocolVersion),
+          eq(supplierBinding.upstreamProductId, input.productId),
+          inArray(
+            supplierBinding.upstreamSkuId,
+            selected.map((sku) => sku.id),
+          ),
+          eq(supplierBinding.enabled, true),
+        ),
+      );
     const selectedLocalSkuIds = selectedBindings.map((binding) => binding.productSkuId);
     if (!selectedLocalSkuIds.length) appError("SUPPLIER_IMPORT_FAILED");
     for (const productSkuId of selectedLocalSkuIds) await assertSupplierSkuPublishable(db, productSkuId);
-    await db.update(productSku).set({ status: "ACTIVE", updatedAt: now }).where(and(inArray(productSku.id, selectedLocalSkuIds), eq(productSku.fulfillmentSource, "SUPPLIER")));
+    await db
+      .update(productSku)
+      .set({ status: "ACTIVE", updatedAt: now })
+      .where(and(inArray(productSku.id, selectedLocalSkuIds), eq(productSku.fulfillmentSource, "SUPPLIER")));
     await db.update(productV2).set({ status: "ACTIVE", updatedAt: now }).where(eq(productV2.id, localProduct.id));
   }
   return { productId: localProduct.id, imported, currency: account.currency };
@@ -123,21 +289,75 @@ export type SupplierBindingSwitchInput = {
   skuId: string;
 };
 
-export async function switchSupplierBinding(db: SupplierDb, input: SupplierBindingSwitchInput, catalogProduct: SupplierProduct) {
+export async function switchSupplierBinding(
+  db: SupplierDb,
+  input: SupplierBindingSwitchInput,
+  catalogProduct: SupplierProduct,
+) {
   const sku = catalogProduct.skus.find((item) => item.id === input.skuId);
   if (catalogProduct.id !== input.productId || !sku) appError("SUPPLIER_SKU_NOT_FOUND");
   const [target] = await db.select().from(productSku).where(eq(productSku.id, input.productSkuId)).limit(1);
   if (!target) appError("PRODUCT_SKU_NOT_FOUND");
-  if (target.fulfillmentSource !== "SUPPLIER" || target.deliveryType !== "SUPPLIER") appError("SUPPLIER_FULFILLMENT_INVALID");
-  const [account] = await db.select({ currency: supplierAccount.currency }).from(supplierAccount).where(and(eq(supplierAccount.provider, input.provider), eq(supplierAccount.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierAccount.protocolVersion, input.protocolVersion), eq(supplierAccount.enabled, true))).limit(1);
+  if (target.fulfillmentSource !== "SUPPLIER" || target.deliveryType !== "SUPPLIER")
+    appError("SUPPLIER_FULFILLMENT_INVALID");
+  const [account] = await db
+    .select({ currency: supplierAccount.currency })
+    .from(supplierAccount)
+    .where(
+      and(
+        eq(supplierAccount.provider, input.provider),
+        eq(supplierAccount.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierAccount.protocolVersion, input.protocolVersion),
+        eq(supplierAccount.enabled, true),
+      ),
+    )
+    .limit(1);
   if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
-  const [duplicate] = await db.select({ id: supplierBinding.id }).from(supplierBinding).where(and(eq(supplierBinding.provider, input.provider), eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin), eq(supplierBinding.protocolVersion, input.protocolVersion), eq(supplierBinding.upstreamProductId, input.productId), eq(supplierBinding.upstreamSkuId, input.skuId), eq(supplierBinding.enabled, true))).limit(1);
+  const [duplicate] = await db
+    .select({ id: supplierBinding.id })
+    .from(supplierBinding)
+    .where(
+      and(
+        eq(supplierBinding.provider, input.provider),
+        eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
+        eq(supplierBinding.protocolVersion, input.protocolVersion),
+        eq(supplierBinding.upstreamProductId, input.productId),
+        eq(supplierBinding.upstreamSkuId, input.skuId),
+        eq(supplierBinding.enabled, true),
+      ),
+    )
+    .limit(1);
   if (duplicate) appError("SUPPLIER_BINDING_DUPLICATE");
-  const [current] = await db.select({ id: supplierBinding.id }).from(supplierBinding).where(and(eq(supplierBinding.productSkuId, input.productSkuId), eq(supplierBinding.enabled, true))).limit(1);
+  const [current] = await db
+    .select({ id: supplierBinding.id })
+    .from(supplierBinding)
+    .where(and(eq(supplierBinding.productSkuId, input.productSkuId), eq(supplierBinding.enabled, true)))
+    .limit(1);
   const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
   const now = new Date();
   if (current) await db.update(supplierBinding).set({ enabled: false, updatedAt: now }).where(eq(supplierBinding.id, current.id));
-  const [created] = await db.insert(supplierBinding).values({ productSkuId: target.id, provider: input.provider, normalizedApiOrigin: input.normalizedApiOrigin, protocolVersion: input.protocolVersion, upstreamProductId: input.productId, upstreamSkuId: input.skuId, upstreamProductName: catalogProduct.name, upstreamSkuName: sku.name, purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null, referenceCostMinor: sku.costMinor, maxCostMinor: sku.costMinor, stockQuantity: sku.stockQuantity, remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive", lastSyncedAt: now, enabled: true, createdAt: now, updatedAt: now }).returning({ id: supplierBinding.id });
+  const [created] = await db
+    .insert(supplierBinding)
+    .values({
+      productSkuId: target.id,
+      provider: input.provider,
+      normalizedApiOrigin: input.normalizedApiOrigin,
+      protocolVersion: input.protocolVersion,
+      upstreamProductId: input.productId,
+      upstreamSkuId: input.skuId,
+      upstreamProductName: catalogProduct.name,
+      upstreamSkuName: sku.name,
+      purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
+      referenceCostMinor: sku.costMinor,
+      maxCostMinor: sku.costMinor,
+      stockQuantity: sku.stockQuantity,
+      remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive",
+      lastSyncedAt: now,
+      enabled: true,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning({ id: supplierBinding.id });
   if (!created) appError("SUPPLIER_BINDING_SWITCH_FAILED");
   return { id: created.id, productSkuId: target.id, currency: account.currency };
 }
