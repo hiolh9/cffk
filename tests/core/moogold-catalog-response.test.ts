@@ -54,6 +54,7 @@ describe("MooGold catalog response handling", () => {
   });
 
   test("continues with available categories and returns a warning for a non-JSON category", async () => {
+    let listCall = 0;
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
       partnerId: "partner-id",
@@ -63,12 +64,10 @@ describe("MooGold catalog response handling", () => {
       currencyDecimals: 2,
       fetcher: async (input) => {
         const path = new URL(String(input)).pathname;
-        const requestUrl = new URL(String(input));
         if (path.endsWith("/product/list_product")) {
-          const categoryId = Number(requestUrl.searchParams.get("category_id"));
-          // Request data is in POST body rather than query string. Use call order:
-          // first category is valid, second category behaves like a WAF/HTML response.
-          if (categoryId === 50) return jsonResponse([{ ID: "50-1", post_title: "Available product" }]);
+          listCall += 1;
+          // First category is valid, second category behaves like a WAF/HTML response.
+          if (listCall === 1) return jsonResponse([{ ID: "50-1", post_title: "Available product" }]);
           return new Response("<html>request blocked</html>", {
             headers: { "content-type": "text/html" },
           });
