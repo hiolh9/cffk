@@ -138,6 +138,23 @@ function listItems(body: unknown): unknown[] {
  */
 export class MoogoldAdapter implements SupplierAdapter {
   private cache?: { at: number; products: SupplierProduct[] };
+  private requestQueue: Promise<void> = Promise.resolve();
+  private nextRequestAt = 0;
+
+  /**
+   * MooGold applies upstream rate limits. Serialize requests for this adapter
+   * and leave a small gap between completed requests instead of bursting four
+   * Product Detail calls at once.
+   */
+  private async acquireRequestSlot() {
+    let release!: () => void;
+    const previous = this.requestQueue;
+    this.requestQueue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
+    const waitMs = Math.max(0, this.nextRequestAt - Date.now());
+    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    return release;
+  }
 
   constructor(
     private readonly input: {
@@ -396,7 +413,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     for (const categoryId of ids) {
       try {
-        const body = await this.reqFlat("product/list_product", { category_id: categoryId });
+        const body = await this.listCategoryWithRetry(categoryId);
         for (const item of listItems(body)) {
           if (!isRec(item)) continue;
           const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
@@ -422,11 +439,33 @@ export class MoogoldAdapter implements SupplierAdapter {
     return { shells, warnings };
   }
 
+  private async listCategoryWithRetry(categoryId: number): Promise<unknown> {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await this.reqFlat("product/list_product", { category_id: categoryId });
+      } catch (cause) {
+        lastError = cause;
+        const retryable =
+          cause instanceof SupplierDomainError &&
+          (cause.status === 429 ||
+            cause.status >= 500 ||
+            cause.code === "supplier_request_uncertain" ||
+            cause.code === "supplier_upstream_error");
+        if (!retryable || attempt === 2) throw cause;
+        await new Promise((resolve) => setTimeout(resolve, 2_000 * 2 ** attempt));
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new SupplierDomainError("moogold_catalog_failed", 502, "MooGold catalog request failed");
+  }
+
   private async loadDetails(
     shells: { id: string; name: string; categoryId: number }[],
   ): Promise<SupplierProduct[]> {
     const results: SupplierProduct[] = new Array(shells.length);
-    const concurrency = 4;
+    const concurrency = 1;
     for (let offset = 0; offset < shells.length; offset += concurrency) {
       const chunk = shells.slice(offset, offset + concurrency);
       const details = await Promise.all(chunk.map(async (shell) => {
@@ -553,9 +592,11 @@ export class MoogoldAdapter implements SupplierAdapter {
           (cause.status === 429 ||
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||
+            cause.code === "supplier_upstream_error" ||
             cause.code === "invalid_supplier_response");
         if (!retryable || attempt === 2) throw cause;
-        await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** attempt));
+        // Back off long enough for MooGold's rate-limit window to recover.
+        await new Promise((resolve) => setTimeout(resolve, 2_000 * 2 ** attempt));
       }
     }
     throw lastError instanceof Error
@@ -661,54 +702,70 @@ export class MoogoldAdapter implements SupplierAdapter {
   }
 
   private async send(path: string, payloadObject: Record<string, unknown>) {
-    const origin = (this.input.baseUrl || "https://moogold.com").replace(/\/+$/, "");
-    const base = origin.replace(/\/wp-json\/v1\/api\/?$/i, "");
-    const url = `${base}/wp-json/v1/api/${path}`;
-    const payload = JSON.stringify(payloadObject);
-    const timestamp = String(Math.floor((this.input.now?.() ?? Date.now()) / 1000));
-    const auth = createHmac("sha256", this.input.secretKey)
-      .update(payload + timestamp + path)
-      .digest("hex");
-    const authBasic = btoa(`${this.input.partnerId}:${this.input.secretKey}`);
-    const { status, body } = await supplierFetchJson(
-      this.input.fetcher ?? fetch,
-      url,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          timestamp,
-          auth,
-          Authorization: `Basic ${authBasic}`,
+    const release = await this.acquireRequestSlot();
+    try {
+      const origin = (this.input.baseUrl || "https://moogold.com").replace(/\/+$/, "");
+      const base = origin.replace(/\/wp-json\/v1\/api\/?$/i, "");
+      const url = `${base}/wp-json/v1/api/${path}`;
+      const payload = JSON.stringify(payloadObject);
+      const timestamp = String(Math.floor((this.input.now?.() ?? Date.now()) / 1000));
+      const auth = createHmac("sha256", this.input.secretKey)
+        .update(payload + timestamp + path)
+        .digest("hex");
+      const authBasic = btoa(`${this.input.partnerId}:${this.input.secretKey}`);
+      const { status, body } = await supplierFetchJson(
+        this.input.fetcher ?? fetch,
+        url,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            timestamp,
+            auth,
+            Authorization: `Basic ${authBasic}`,
+          },
+          body: payload,
         },
-        body: payload,
-      },
-      path === "product/list_product"
-        ? { maxResponseBytes: 10 * 1024 * 1024, context: "MooGold product list" }
-        : { context: `MooGold ${path}` },
-    );
-    if (status === 401 || status === 403) {
-      throw new SupplierDomainError("supplier_account_auth_failed", status, "MooGold authentication failed");
-    }
-    if (status >= 500) {
-      throw new SupplierDomainError("supplier_request_uncertain", 502, "MooGold request outcome is uncertain");
-    }
-    if (status >= 400) {
-      throw new SupplierDomainError(
-        "moogold_request_failed",
-        status,
-        (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
-          "MooGold request was rejected",
+        path === "product/list_product"
+          ? { maxResponseBytes: 10 * 1024 * 1024, context: "MooGold product list" }
+          : { context: `MooGold ${path}` },
       );
+      if (status === 401 || status === 403) {
+        throw new SupplierDomainError("supplier_account_auth_failed", status, "MooGold authentication failed");
+      }
+      if (status === 429) {
+        throw new SupplierDomainError(
+          "supplier_rate_limited",
+          429,
+          `MooGold ${path} was rate limited (HTTP 429)`,
+        );
+      }
+      if (status >= 500) {
+        throw new SupplierDomainError(
+          "supplier_upstream_error",
+          status,
+          `MooGold ${path} returned HTTP ${status}`,
+        );
+      }
+      if (status >= 400) {
+        throw new SupplierDomainError(
+          "moogold_request_failed",
+          status,
+          (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
+            "MooGold request was rejected",
+        );
+      }
+      if (isErr(body)) {
+        throw new SupplierDomainError(
+          "moogold_request_failed",
+          400,
+          (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
+            "MooGold request was rejected",
+        );
+      }
+      return body;
+    } finally {
+      this.nextRequestAt = Date.now() + 750;
+      release();
     }
-    if (isErr(body)) {
-      throw new SupplierDomainError(
-        "moogold_request_failed",
-        400,
-        (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
-          "MooGold request was rejected",
-      );
-    }
-    return body;
   }
-}
