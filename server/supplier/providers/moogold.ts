@@ -44,12 +44,12 @@ const asStr = (v: unknown) =>
     : typeof v === "number" && Number.isFinite(v)
       ? String(v)
       : null;
+
 function pick(r: Record<string, unknown>, keys: string[]) {
   for (const k of keys) {
     const v = asStr(r[k]);
     if (v) return v;
   }
-  // Case-insensitive fallback (API mixes ID / Id / id)
   const lower = Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]));
   for (const k of keys) {
     const v = asStr(lower[k.toLowerCase()]);
@@ -57,33 +57,39 @@ function pick(r: Record<string, unknown>, keys: string[]) {
   }
   return null;
 }
-function pickN(r: Record<string, unknown>, keys: string[]) {
-  for (const k of keys) {
-    const raw = r[k] ?? Object.fromEntries(Object.entries(r).map(([a, b]) => [a.toLowerCase(), b]))[k.toLowerCase()];
-    if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-    if (typeof raw === "string" && /^-?\d+(\.\d+)?$/.test(raw.trim())) return Number(raw);
-  }
-  return null;
-}
+
 function money(v: string) {
   const t = v.replace(/,/g, "").trim();
   return /^(0|[1-9]\d*)(\.\d+)?$/.test(t) ? t : "0";
 }
-function unwrap(body: unknown) {
+
+function unwrap(body: unknown): Record<string, unknown> {
   if (!isRec(body)) return {};
-  if (isRec(body.data)) return body.data as Record<string, unknown>;
-  if (isRec(body.result)) return body.result as Record<string, unknown>;
-  return body;
+  let cur: Record<string, unknown> = body;
+  for (let i = 0; i < 2; i += 1) {
+    if (isRec(cur.data)) {
+      cur = cur.data as Record<string, unknown>;
+    } else if (isRec(cur.result)) {
+      cur = cur.result as Record<string, unknown>;
+    } else {
+      break;
+    }
+  }
+  return cur;
 }
+
 function isDone(s: string) {
   return ["completed", "complete", "success", "successful", "delivered", "done", "finished", "1"].includes(s);
 }
+
 function isFail(s: string) {
   return ["failed", "fail", "cancelled", "canceled", "rejected", "error", "refunded"].includes(s);
 }
+
 function isErr(body: unknown) {
   return isRec(body) && (body.success === false || body.ok === false || body.err_code != null);
 }
+
 function cardsOf(r: Record<string, unknown>) {
   const d = pick(r, ["card", "cards", "code", "codes", "serial", "delivery", "voucher", "pin"]);
   return d
@@ -94,6 +100,7 @@ function cardsOf(r: Record<string, unknown>) {
         .slice(0, 10000)
     : [];
 }
+
 function listItems(body: unknown): unknown[] {
   if (Array.isArray(body)) return body;
   if (!isRec(body)) return [];
@@ -113,6 +120,7 @@ function listItems(body: unknown): unknown[] {
  */
 export class MoogoldAdapter implements SupplierAdapter {
   private cache?: { at: number; products: SupplierProduct[] };
+
   constructor(
     private readonly input: {
       baseUrl: string;
@@ -160,7 +168,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
   async getSku(productId: string, skuId: string): Promise<SupplierSku> {
     const detail = await this.detail(productId);
-    const sku = detail.skus.find((s) => s.id === skuId) ?? detail.skus.find((s) => s.id === productId);
+    const sku = detail.skus.find((s) => s.id === skuId);
     if (!sku) throw new SupplierDomainError("supplier_sku_not_found", 404, "Supplier SKU was not found");
     return sku;
   }
@@ -224,7 +232,6 @@ export class MoogoldAdapter implements SupplierAdapter {
     traceId: string;
     purchaseContext?: SupplierPurchaseContext;
   }): Promise<SupplierPurchaseResult> {
-    // Official: product-id is the variation_id from product_detail
     const category =
       asStr(input.purchaseContext?.code) ??
       asStr(input.purchaseContext?.widget?.category) ??
@@ -322,14 +329,12 @@ export class MoogoldAdapter implements SupplierAdapter {
     const products: SupplierProduct[] = [];
     const seen = new Set<string>();
 
-    // 1) list_product per category → product shells (ID + post_title)
     const shells: { id: string; name: string; categoryId: number }[] = [];
     for (const categoryId of ids) {
       try {
         const body = await this.reqFlat("product/list_product", { category_id: categoryId });
         for (const item of listItems(body)) {
           if (!isRec(item)) continue;
-          // Official fields: ID, post_title (not product_id / name)
           const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
           if (!id || seen.has(id)) continue;
           seen.add(id);
@@ -343,8 +348,6 @@ export class MoogoldAdapter implements SupplierAdapter {
       }
     }
 
-    // 2) product_detail for each shell → Variation[] become SKUs (needed for import)
-    // Cap concurrent detail fetches to avoid hammering upstream on large catalogs.
     const CONCURRENCY = 4;
     for (let i = 0; i < shells.length; i += CONCURRENCY) {
       const chunk = shells.slice(i, i + CONCURRENCY);
@@ -353,27 +356,15 @@ export class MoogoldAdapter implements SupplierAdapter {
           try {
             return await this.detail(shell.id, shell.categoryId, shell.name);
           } catch {
-            // Fallback: single synthetic SKU so product still appears in admin list
+            // Do not synthesize a fake costMinor="0" SKU when detail fails
             return {
               id: shell.id,
               name: shell.name,
               description: "",
               imageUrls: [] as string[],
               categoryNames: [String(shell.categoryId)],
-              active: true,
-              skus: [
-                {
-                  id: shell.id,
-                  name: shell.name,
-                  costMinor: "0",
-                  stockQuantity: 999,
-                  active: true,
-                  purchaseContext: {
-                    code: String(shell.categoryId),
-                    widget: { category: String(shell.categoryId) },
-                  },
-                },
-              ],
+              active: false,
+              skus: [],
             } satisfies SupplierProduct;
           }
         }),
@@ -407,51 +398,50 @@ export class MoogoldAdapter implements SupplierAdapter {
     const image = pick(raw, ["Image_URL", "image_url", "image", "img", "thumbnail"]);
     const description = pick(raw, ["description", "detail", "product_description"]) ?? "";
 
-    // Official: Variation array with variation_id / variation_name / variation_price / stock_status
     const varsRaw =
       raw.Variation ??
       raw.variation ??
       raw.variations ??
       raw.Variations ??
+      raw.product_variation ??
+      raw.Product_Variation ??
       raw.skus ??
       raw.offers;
     const vars = Array.isArray(varsRaw) ? varsRaw.filter(isRec) : [];
 
-    const skus: SupplierSku[] =
-      vars.length > 0
-        ? vars.map((v) => {
-            const skuId =
-              pick(v, ["variation_id", "variationId", "Variation_ID", "product_id", "product-id", "id", "ID"]) ??
-              productId;
-            const stockStatus = (pick(v, ["stock_status", "stockStatus", "status"]) ?? "instock").toLowerCase();
-            const active = !["outofstock", "out_of_stock", "0", "false", "inactive", "disabled"].includes(stockStatus);
-            const priceRaw =
-              pick(v, ["variation_price", "variationPrice", "price", "sale_price", "partner_price", "cost"]) ?? "0";
-            return {
-              id: skuId,
-              name: pick(v, ["variation_name", "variationName", "name", "title", "label"]) ?? name,
-              costMinor: decimalToMinor(money(priceRaw), this.input.currencyDecimals),
-              stockQuantity: active ? 999 : 0,
-              active,
-              purchaseContext: {
-                code: String(categoryId),
-                widget: { category: String(categoryId) },
-              },
-            };
-          })
-        : [
-            {
-              id: productId,
-              name,
-              costMinor: "0",
-              stockQuantity: 999,
-              active: true,
-              purchaseContext: {
-                code: String(categoryId),
-                widget: { category: String(categoryId) },
-              },
-            },
-          ];
+    const skus: SupplierSku[] = vars
+      .map((v, idx) => {
+        const skuId =
+          pick(v, ["variation_id", "variationId", "Variation_ID", "product_id", "product-id", "id", "ID"]) ??
+          `${productId}:${idx}`;
+        const stockStatus = (pick(v, ["stock_status", "stockStatus", "status"]) ?? "instock").toLowerCase();
+        const inStock = !["outofstock", "out_of_stock", "0", "false", "inactive", "disabled"].includes(stockStatus);
+        const priceRaw =
+          pick(v, [
+            "variation_price",
+            "variationPrice",
+            "Variation_Price",
+            "price",
+            "sale_price",
+            "partner_price",
+            "unit_price",
+            "cost",
+          ]) ?? "0";
+        const costMinor = decimalToMinor(money(priceRaw), this.input.currencyDecimals);
+        const hasValidPrice = BigInt(costMinor) > 0n;
+        return {
+          id: skuId,
+          name: pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ?? name,
+          costMinor,
+          stockQuantity: inStock && hasValidPrice ? 999 : 0,
+          active: inStock && hasValidPrice,
+          purchaseContext: {
+            code: String(categoryId),
+            widget: { category: String(categoryId) },
+          },
+        };
+      })
+      .filter((s) => BigInt(s.costMinor) > 0n);
 
     return {
       id: productId,
