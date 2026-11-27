@@ -8,12 +8,12 @@ function jsonResponse(body: unknown) {
 }
 
 describe("MooGold request throttling", () => {
-  test("serializes product detail calls instead of sending four requests concurrently", async () => {
+  test("allows at most two concurrent product detail requests", async () => {
     let activeDetails = 0;
     let maxActiveDetails = 0;
     const adapter = new MoogoldAdapter({
-      baseUrl: "https://moogold.example",
-      partnerId: "partner-id",
+      baseUrl: "https://moogold-throttle.example",
+      partnerId: "partner-throttle",
       secretKey: "secret-key",
       categoryIds: [50],
       currency: "USD",
@@ -24,14 +24,15 @@ describe("MooGold request throttling", () => {
           return jsonResponse([
             { ID: "101", post_title: "Product 101" },
             { ID: "102", post_title: "Product 102" },
+            { ID: "103", post_title: "Product 103" },
           ]);
         }
         if (path.endsWith("/product/product_detail")) {
           activeDetails += 1;
           maxActiveDetails = Math.max(maxActiveDetails, activeDetails);
-          await new Promise((resolve) => setTimeout(resolve, 30));
+          await new Promise((resolve) => setTimeout(resolve, 900));
           activeDetails -= 1;
-          const body = {
+          return jsonResponse({
             Product_Name: "Product",
             Variation: [{
               variation_id: 1001,
@@ -39,8 +40,7 @@ describe("MooGold request throttling", () => {
               variation_price: "1.00",
               stock_status: "instock",
             }],
-          };
-          return jsonResponse(body);
+          });
         }
         throw new Error(`Unexpected endpoint: ${path}`);
       },
@@ -52,8 +52,8 @@ describe("MooGold request throttling", () => {
       includeInactive: true,
     });
 
-    expect(result.products).toHaveLength(2);
+    expect(result.products).toHaveLength(3);
     expect(result.products.every((product) => product.skus.length === 1)).toBe(true);
-    expect(maxActiveDetails).toBe(1);
+    expect(maxActiveDetails).toBe(2);
   });
 });
