@@ -6,8 +6,7 @@ import { supplierFetchJson } from "./http";
 import type { SupplierAdapter, SupplierProduct, SupplierPurchaseContext, SupplierSku } from "./types";
 
 /**
- * Official category IDs from https://doc.moogold.com/api-doc.yaml (list_product.category_id).
- * Previous defaults 1–15 were invalid and returned empty catalogs.
+ * Official category IDs from MooGold API documentation (list_product.category_id).
  */
 export const MOOGOLD_CATEGORY_IDS = [
   50, // Direct top-up
@@ -37,20 +36,24 @@ export const MOOGOLD_CATEGORY_IDS = [
   4649, // Airalo
 ] as const;
 
-const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const asStr = (v: unknown) =>
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const asStr = (v: unknown): string | null =>
   typeof v === "string" && v.trim()
     ? v.trim()
     : typeof v === "number" && Number.isFinite(v)
       ? String(v)
       : null;
 
-function pick(r: Record<string, unknown>, keys: string[]) {
+function pick(r: Record<string, unknown>, keys: string[]): string | null {
   for (const k of keys) {
     const v = asStr(r[k]);
     if (v) return v;
   }
-  const lower = Object.fromEntries(Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]));
+  const lower = Object.fromEntries(
+    Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]),
+  );
   for (const k of keys) {
     const v = asStr(lower[k.toLowerCase()]);
     if (v) return v;
@@ -58,7 +61,7 @@ function pick(r: Record<string, unknown>, keys: string[]) {
   return null;
 }
 
-function money(v: string) {
+function money(v: string): string {
   const t = v.replace(/,/g, "").trim();
   return /^(0|[1-9]\d*)(\.\d+)?$/.test(t) ? t : "0";
 }
@@ -66,7 +69,7 @@ function money(v: string) {
 function unwrap(body: unknown): Record<string, unknown> {
   if (!isRec(body)) return {};
   let cur: Record<string, unknown> = body;
-  for (let i = 0; i < 2; i += 1) {
+  for (let i = 0; i < 3; i += 1) {
     if (isRec(cur.data)) {
       cur = cur.data as Record<string, unknown>;
     } else if (isRec(cur.result)) {
@@ -78,19 +81,19 @@ function unwrap(body: unknown): Record<string, unknown> {
   return cur;
 }
 
-function isDone(s: string) {
+function isDone(s: string): boolean {
   return ["completed", "complete", "success", "successful", "delivered", "done", "finished", "1"].includes(s);
 }
 
-function isFail(s: string) {
+function isFail(s: string): boolean {
   return ["failed", "fail", "cancelled", "canceled", "rejected", "error", "refunded"].includes(s);
 }
 
-function isErr(body: unknown) {
+function isErr(body: unknown): boolean {
   return isRec(body) && (body.success === false || body.ok === false || body.err_code != null);
 }
 
-function cardsOf(r: Record<string, unknown>) {
+function cardsOf(r: Record<string, unknown>): string[] {
   const d = pick(r, ["card", "cards", "code", "codes", "serial", "delivery", "voucher", "pin"]);
   return d
     ? d
@@ -107,16 +110,21 @@ function listItems(body: unknown): unknown[] {
   for (const key of ["data", "products", "list", "result", "items"]) {
     const v = body[key];
     if (Array.isArray(v)) return v;
+    if (isRec(v)) {
+      for (const innerKey of ["products", "list", "items", "data"]) {
+        if (Array.isArray(v[innerKey])) return v[innerKey] as unknown[];
+      }
+    }
   }
   return [];
 }
 
 /**
- * MooGold Partner API — shapes from https://doc.moogold.com/api-doc.yaml
+ * MooGold Partner API Adapter
  *
- * list_product → [{ ID, post_title }]
- * product_detail → { Product_Name, Image_URL, Variation: [{ variation_id, variation_name, variation_price, stock_status }] }
- * create_order product-id = variation_id
+ * list_product -> [{ ID, post_title }]
+ * product_detail -> { Product_Name, Image_URL, Variation: [{ variation_id, variation_name, variation_price, stock_status }] }
+ * create_order -> product-id = variation_id
  */
 export class MoogoldAdapter implements SupplierAdapter {
   private cache?: { at: number; products: SupplierProduct[] };
@@ -163,20 +171,28 @@ export class MoogoldAdapter implements SupplierAdapter {
     const all = await this.catalog(Boolean(input.forceRefresh));
     const filtered = input.includeInactive ? all : all.filter((p) => p.active);
     const start = Math.max(0, (input.page - 1) * input.pageSize);
-    return { products: filtered.slice(start, start + input.pageSize), total: filtered.length };
+    return {
+      products: filtered.slice(start, start + input.pageSize),
+      total: filtered.length,
+    };
   }
 
   async getSku(productId: string, skuId: string): Promise<SupplierSku> {
     const detail = await this.detail(productId);
     const sku = detail.skus.find((s) => s.id === skuId);
-    if (!sku) throw new SupplierDomainError("supplier_sku_not_found", 404, "Supplier SKU was not found");
+    if (!sku) {
+      throw new SupplierDomainError("supplier_sku_not_found", 404, "Supplier SKU was not found");
+    }
     return sku;
   }
 
   async validateAccount(input: {
     productId: string;
     fields: Record<string, string>;
-  }): Promise<{ ok: true; username: string | null; message: string } | { ok: false; message: string; code?: string }> {
+  }): Promise<
+    | { ok: true; username: string | null; message: string }
+    | { ok: false; message: string; code?: string }
+  > {
     const data: Record<string, string | number> = {
       "product-id": /^\d+$/.test(input.productId) ? Number(input.productId) : input.productId,
     };
@@ -190,7 +206,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
     try {
       const body = await this.reqNested("product/validate", data);
-      const rec = body && typeof body === "object" ? (body as Record<string, unknown>) : ({} as Record<string, unknown>);
+      const rec = isRec(body) ? body : {};
       const statusRaw = rec.status;
       const statusTrue =
         statusRaw === true ||
@@ -203,8 +219,8 @@ export class MoogoldAdapter implements SupplierAdapter {
       const username =
         typeof rec.username === "string" && rec.username.trim()
           ? rec.username.trim()
-          : typeof rec.Username === "string" && String(rec.Username).trim()
-            ? String(rec.Username).trim()
+          : typeof rec.Username === "string" && rec.Username.trim()
+            ? rec.Username.trim()
             : null;
       if (statusTrue) return { ok: true, username, message };
       return {
@@ -253,12 +269,15 @@ export class MoogoldAdapter implements SupplierAdapter {
         pick(r, ["order_id", "orderId", "id", "order_number", "order_no"]) ??
         pick(isRec(body) ? body : {}, ["order_id", "orderId", "id"]);
       const status = (pick(r, ["status", "order_status", "state"]) ?? "processing").toLowerCase();
-      if (isFail(status) || isErr(body))
+      if (isFail(status) || isErr(body)) {
         return {
           status: "definitively_failed",
           errorCode: pick(r, ["error_code", "code", "message", "err_message"]) ?? "moogold_order_rejected",
         };
-      if (!orderId) return { status: "uncertain", upstreamOrderId: null, errorCode: "moogold_order_id_missing" };
+      }
+      if (!orderId) {
+        return { status: "uncertain", upstreamOrderId: null, errorCode: "moogold_order_id_missing" };
+      }
       if (isDone(status)) {
         const cards = cardsOf(r);
         return {
@@ -269,8 +288,9 @@ export class MoogoldAdapter implements SupplierAdapter {
       }
       return { status: "processing", upstreamOrderId: orderId };
     } catch (cause) {
-      if (cause instanceof SupplierDomainError && cause.status >= 400 && cause.status < 500)
+      if (cause instanceof SupplierDomainError && cause.status >= 400 && cause.status < 500) {
         return { status: "definitively_failed", errorCode: cause.code };
+      }
       return {
         status: "uncertain",
         upstreamOrderId: null,
@@ -288,8 +308,9 @@ export class MoogoldAdapter implements SupplierAdapter {
     traceId: string;
     purchaseContext?: SupplierPurchaseContext;
   }): Promise<SupplierPurchaseResult> {
-    if (!input.upstreamOrderId)
+    if (!input.upstreamOrderId) {
       return { status: "uncertain", upstreamOrderId: null, errorCode: "supplier_order_id_missing" };
+    }
     try {
       const orderIdNum = /^\d+$/.test(input.upstreamOrderId)
         ? Number(input.upstreamOrderId)
@@ -298,11 +319,12 @@ export class MoogoldAdapter implements SupplierAdapter {
       const r = unwrap(body);
       const status = (pick(r, ["status", "order_status", "state"]) ?? "processing").toLowerCase();
       const orderId = pick(r, ["order_id", "orderId", "id"]) ?? input.upstreamOrderId;
-      if (isFail(status))
+      if (isFail(status)) {
         return {
           status: "definitively_failed",
           errorCode: pick(r, ["error_code", "code", "message"]) ?? "moogold_order_failed",
         };
+      }
       if (isDone(status)) {
         const cards = cardsOf(r);
         return {
@@ -321,11 +343,15 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
   }
 
-  private async catalog(force: boolean) {
+  private async catalog(force: boolean): Promise<SupplierProduct[]> {
     const now = this.input.now?.() ?? Date.now();
-    if (!force && this.cache && now - this.cache.at < 300_000) return this.cache.products;
+    if (!force && this.cache && now - this.cache.at < 300_000) {
+      return this.cache.products;
+    }
 
-    const ids = (this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]).map(Number);
+    const ids = (
+      this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]
+    ).map(Number);
     const products: SupplierProduct[] = [];
     const seen = new Set<string>();
 
@@ -344,7 +370,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           shells.push({ id, name, categoryId });
         }
       } catch {
-        /* empty / invalid category — skip */
+        // Skip invalid or empty categories
       }
     }
 
@@ -356,7 +382,6 @@ export class MoogoldAdapter implements SupplierAdapter {
           try {
             return await this.detail(shell.id, shell.categoryId, shell.name);
           } catch {
-            // Do not synthesize a fake costMinor="0" SKU when detail fails
             return {
               id: shell.id,
               name: shell.name,
@@ -376,83 +401,129 @@ export class MoogoldAdapter implements SupplierAdapter {
     return products;
   }
 
+  private extractVariations(raw: Record<string, unknown>): Record<string, unknown>[] {
+    const candidates: unknown[] = [
+      raw.Variation,
+      raw.variation,
+      raw.variations,
+      raw.Variations,
+      raw.product_variation,
+      raw.Product_Variation,
+      raw.skus,
+      raw.offers,
+      raw.items,
+    ];
+
+    if (isRec(raw.product)) {
+      candidates.push(
+        raw.product.Variation,
+        raw.product.variation,
+        raw.product.variations,
+        raw.product.skus,
+      );
+    }
+
+    for (const v of candidates) {
+      if (Array.isArray(v)) {
+        return v.filter(isRec);
+      }
+      if (isRec(v)) {
+        const values = Object.values(v).filter(isRec);
+        if (values.length > 0) return values;
+      }
+    }
+
+    return [];
+  }
+
+  private parsePriceText(v: Record<string, unknown>): string {
+    const rawPrice =
+      pick(v, [
+        "variation_price",
+        "variationPrice",
+        "Variation_Price",
+        "price",
+        "sale_price",
+        "regular_price",
+        "partner_price",
+        "unit_price",
+        "cost",
+        "amount",
+      ]) ?? "";
+    const cleaned = rawPrice.replace(/[^0-9.]/g, "").trim();
+    if (!cleaned) return "0";
+    const match = cleaned.match(/^(0|[1-9]\d*)(\.\d+)?$/);
+    return match ? match[0] : "0";
+  }
+
   private async detail(productId: string, categoryHint = 50, nameHint?: string): Promise<SupplierProduct> {
     const body = await this.reqFlat("product/product_detail", {
       product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
     });
     const raw = unwrap(body);
-    if (productId === "14661836" || productId === "5016") {
-      console.log(
-        "[moogold:detail:raw]",
-        JSON.stringify({
-          productId,
-          categoryHint,
-          rawKeys: Object.keys(raw),
-          raw,
-        }).slice(0, 4000),
-      );
-    }
     const mapped = this.mapDetail(raw, productId, categoryHint, nameHint);
-    if (!mapped) throw new SupplierDomainError("supplier_product_not_found", 404, "Supplier product was not found");
+    if (!mapped) {
+      throw new SupplierDomainError("supplier_product_not_found", 404, "Supplier product was not found");
+    }
     return mapped;
   }
 
-  /** Map product_detail response (Product_Name, Image_URL, Variation[]). */
   private mapDetail(
     raw: Record<string, unknown>,
     productId: string,
     categoryId: number,
     nameHint?: string,
   ): SupplierProduct | null {
+    const productRec = isRec(raw.product) ? raw.product : raw;
     const name =
-      pick(raw, ["Product_Name", "product_name", "name", "post_title", "title"]) ?? nameHint ?? `MooGold #${productId}`;
-    const image = pick(raw, ["Image_URL", "image_url", "image", "img", "thumbnail"]);
-    const description = pick(raw, ["description", "detail", "product_description"]) ?? "";
+      pick(productRec, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
+      pick(raw, ["Product_Name", "product_name", "name", "post_title", "title"]) ??
+      nameHint ??
+      `MooGold #${productId}`;
+    const image =
+      pick(productRec, ["Image_URL", "image_url", "image", "img", "thumbnail"]) ??
+      pick(raw, ["Image_URL", "image_url", "image", "img", "thumbnail"]);
+    const description =
+      pick(productRec, ["description", "detail", "product_description"]) ??
+      pick(raw, ["description", "detail", "product_description"]) ??
+      "";
 
-    const varsRaw =
-      raw.Variation ??
-      raw.variation ??
-      raw.variations ??
-      raw.Variations ??
-      raw.product_variation ??
-      raw.Product_Variation ??
-      raw.skus ??
-      raw.offers;
-    const vars = Array.isArray(varsRaw) ? varsRaw.filter(isRec) : [];
+    const vars = this.extractVariations(raw);
 
-    const skus: SupplierSku[] = vars
-      .map((v, idx) => {
-        const skuId =
-          pick(v, ["variation_id", "variationId", "Variation_ID", "product_id", "product-id", "id", "ID"]) ??
-          `${productId}:${idx}`;
-        const stockStatus = (pick(v, ["stock_status", "stockStatus", "status"]) ?? "instock").toLowerCase();
-        const inStock = !["outofstock", "out_of_stock", "0", "false", "inactive", "disabled"].includes(stockStatus);
-        const priceRaw =
-          pick(v, [
-            "variation_price",
-            "variationPrice",
-            "Variation_Price",
-            "price",
-            "sale_price",
-            "partner_price",
-            "unit_price",
-            "cost",
-          ]) ?? "0";
-        const costMinor = decimalToMinor(money(priceRaw), this.input.currencyDecimals);
-        const hasValidPrice = BigInt(costMinor) > 0n;
-        return {
-          id: skuId,
-          name: pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ?? name,
-          costMinor,
-          stockQuantity: inStock && hasValidPrice ? 999 : 0,
-          active: inStock && hasValidPrice,
-          purchaseContext: {
-            code: String(categoryId),
-            widget: { category: String(categoryId) },
-          },
-        };
-      })
-      .filter((s) => BigInt(s.costMinor) > 0n);
+    const skus: SupplierSku[] = vars.map((v, idx) => {
+      const skuId =
+        pick(v, [
+          "variation_id",
+          "variationId",
+          "Variation_ID",
+          "id",
+          "ID",
+          "sku_id",
+          "product_id",
+          "product-id",
+        ]) ?? `${productId}:${idx}`;
+      const stockStatus = (
+        pick(v, ["stock_status", "stockStatus", "status", "availability"]) ?? "instock"
+      ).toLowerCase();
+      const inStock = !["outofstock", "out_of_stock", "0", "false", "inactive", "disabled"].includes(stockStatus);
+      const priceStr = this.parsePriceText(v);
+      const costMinor = decimalToMinor(money(priceStr), this.input.currencyDecimals);
+      const hasValidPrice = BigInt(costMinor) > 0n;
+
+      return {
+        id: skuId,
+        name:
+          pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ??
+          `${name} #${idx + 1}`,
+        costMinor,
+        stockQuantity: inStock ? 999 : 0,
+        active: inStock && hasValidPrice,
+        purchaseContext: {
+          code: String(categoryId),
+          widget: { category: String(categoryId) },
+        },
+      };
+    });
 
     return {
       id: productId,
@@ -495,23 +566,28 @@ export class MoogoldAdapter implements SupplierAdapter {
       },
       body: payload,
     });
-    if (status === 401 || status === 403)
+    if (status === 401 || status === 403) {
       throw new SupplierDomainError("supplier_account_auth_failed", status, "MooGold authentication failed");
-    if (status >= 500)
+    }
+    if (status >= 500) {
       throw new SupplierDomainError("supplier_request_uncertain", 502, "MooGold request outcome is uncertain");
-    if (status >= 400)
+    }
+    if (status >= 400) {
       throw new SupplierDomainError(
         "moogold_request_failed",
         status,
         (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
           "MooGold request was rejected",
       );
-    if (isErr(body))
+    }
+    if (isErr(body)) {
       throw new SupplierDomainError(
         "moogold_request_failed",
         400,
-        (isRec(body) && pick(body, ["message", "error", "err_message"])) || "MooGold request was rejected",
+        (isRec(body) && pick(body, ["message", "error", "err_msg", "err_message"])) ||
+          "MooGold request was rejected",
       );
+    }
     return body;
   }
 }
