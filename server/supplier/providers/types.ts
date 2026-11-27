@@ -38,6 +38,8 @@ export type SupplierProduct = {
 	categoryNames: string[];
 	active: boolean;
 	updatedAt?: string | null;
+	/** Why the supplier detail endpoint could not return this product's SKUs. */
+	detailError?: string;
 	skus: SupplierSku[];
 };
 
