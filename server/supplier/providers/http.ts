@@ -59,13 +59,22 @@ export async function supplierFetchJson(
     return { status: response.status, body: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {
     const contentType = response.headers.get("content-type")?.split(";")[0]?.trim() || "unknown content type";
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 429) {
       throw new SupplierDomainError(
-        "supplier_account_auth_failed",
-        response.status,
-        `${context} authentication failed (HTTP ${response.status}; ${contentType})`,
+        "supplier_rate_limited",
+        429,
+        `${context} was rate limited (HTTP 429; ${contentType})`,
       );
     }
+    if (response.status >= 500) {
+      throw new SupplierDomainError(
+        "supplier_request_uncertain",
+        502,
+        `${context} returned a server error (HTTP ${response.status}; ${contentType})`,
+      );
+    }
+    // A non-JSON 401/403 may be a WAF or edge block page, not rejected API
+    // credentials. Only classify structured JSON auth errors as account failures.
     throw new SupplierDomainError(
       "supplier_response_not_json",
       502,
