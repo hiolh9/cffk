@@ -2,7 +2,14 @@
  * server/accounting/supplier-wallet.ts
  *
  * Prepaid supplier wallet (e.g. MooGold):
- *   Opening + Top-ups - API COGS - Platform fees = Closing
+ *   Opening + Top-ups + Refunds - API COGS - Platform fees = Closing
+ *
+ * Top-ups:
+ *   Prepayment                  — company bank funds the wallet
+ *   Prepayment_Personal_Advance — owner personal funds the wallet (+ Owner Advance liability)
+ * Refunds:
+ *   Prepayment_Refund           — supplier credits the prepaid account (not bank cash)
+ *
  * Invoices are downloaded by operator from email — system only stores GL refs.
  */
 import { and, eq, gte, lt, sql } from "drizzle-orm";
@@ -36,8 +43,23 @@ function supplierMatchSql(supplierKey: string) {
   return sql`(lower(${acctGeneralLedger.description}) like ${"%" + key + "%"})`;
 }
 
-export type GlWalletType = "Prepayment" | "Expense" | "Platform_Fee" | "Prepayment_Topup";
+export type GlWalletType =
+  | "Prepayment"
+  | "Prepayment_Personal_Advance"
+  | "Prepayment_Refund"
+  | "Expense"
+  | "Platform_Fee"
+  | "Prepayment_Topup";
 
+export type PrepayFundedBy = "company" | "owner";
+
+/**
+ * Record a top-up into the supplier prepaid wallet.
+ *
+ * fundedBy:
+ *   "company" → type Prepayment (asset only)
+ *   "owner"   → type Prepayment_Personal_Advance (asset + Owner Advance liability; never P&L)
+ */
 export async function recordPrepaymentTopup(
   database: D1Database,
   input: {
@@ -48,6 +70,8 @@ export async function recordPrepaymentTopup(
     description?: string;
     processingFeeMyr?: number;
     paymentChannel?: string;
+    /** Who paid the supplier. Default company. */
+    fundedBy?: PrepayFundedBy;
     createdBy?: string | null;
   },
 ) {
@@ -56,20 +80,26 @@ export async function recordPrepaymentTopup(
   const signed = amount > 0 ? -amount : amount;
   const feeRaw = round2(Number(input.processingFeeMyr) || 0);
   const feeSigned = feeRaw === 0 ? 0 : feeRaw > 0 ? -feeRaw : feeRaw;
+  const fundedBy: PrepayFundedBy = input.fundedBy === "owner" ? "owner" : "company";
+  const glType = fundedBy === "owner" ? "Prepayment_Personal_Advance" : "Prepayment";
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
   const channelTag = input.paymentChannel?.trim()
     ? ` [channel:${input.paymentChannel.trim().toLowerCase()}]`
     : "";
+  const fundTag = fundedBy === "owner" ? " [funded:owner]" : " [funded:company]";
   const desc =
     (input.description?.trim() ||
-      `Prepayment top-up Invoice ${input.invoiceRef.trim()}`) +
+      (fundedBy === "owner"
+        ? `Owner-funded prepayment top-up Invoice ${input.invoiceRef.trim()}`
+        : `Prepayment top-up Invoice ${input.invoiceRef.trim()}`)) +
     ` [supplier:${input.supplierKey.trim().toLowerCase()}]` +
+    fundTag +
     channelTag;
   await db.insert(acctGeneralLedger).values({
     entryId,
     entryDate: input.entryDate,
-    type: "Prepayment",
+    type: glType,
     description: desc.slice(0, 500),
     amountMyr: signed,
     isTaxDeductible: false,
@@ -80,14 +110,17 @@ export async function recordPrepaymentTopup(
   let feeEntryId: string | null = null;
   if (feeSigned !== 0) {
     feeEntryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // Processing fee: if owner paid fee too, still Expense_Personal_Advance; else Expense
+    const feeType = fundedBy === "owner" ? "Expense_Personal_Advance" : "Expense";
     await db.insert(acctGeneralLedger).values({
       entryId: feeEntryId,
       entryDate: input.entryDate,
-      type: "Expense",
+      type: feeType,
       description: (
         `Top-up processing fee Invoice ${input.invoiceRef.trim()}` +
         ` [supplier:${input.supplierKey.trim().toLowerCase()}]` +
         ` [Topup_Processing_Fee]` +
+        fundTag +
         channelTag
       ).slice(0, 500),
       amountMyr: feeSigned,
@@ -99,11 +132,55 @@ export async function recordPrepaymentTopup(
   }
   return {
     entryId,
+    type: glType,
+    fundedBy,
     amountMyr: signed,
     feeEntryId,
     processingFeeMyr: feeSigned,
-    bankOutflowMyr: round2(Math.abs(signed) + Math.abs(feeSigned)),
+    bankOutflowMyr: fundedBy === "company" ? round2(Math.abs(signed) + Math.abs(feeSigned)) : 0,
+    ownerAdvanceIncreaseMyr: fundedBy === "owner" ? round2(Math.abs(signed) + Math.abs(feeSigned)) : 0,
   };
+}
+
+/**
+ * Supplier refund / credit back into the prepaid wallet (not into company bank).
+ * Never hits P&L. Increases wallet closing balance.
+ */
+export async function recordSupplierWalletRefund(
+  database: D1Database,
+  input: {
+    entryDate: Date;
+    amountMyr: number;
+    supplierKey: string;
+    /** Upstream order / ticket / credit note id */
+    refundRef?: string;
+    description?: string;
+    createdBy?: string | null;
+  },
+) {
+  const db = createDrizzleDb(database);
+  const amount = round2(input.amountMyr);
+  if (!Number.isFinite(amount) || amount === 0) throw new Error("GL_AMOUNT_INVALID");
+  // Positive = credit into prepaid asset (wallet ↑)
+  const signed = amount > 0 ? amount : -amount;
+  const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const now = new Date();
+  const refTag = input.refundRef?.trim() ? ` ref ${input.refundRef.trim()}` : "";
+  const desc =
+    (input.description?.trim() || `Supplier prepaid wallet refund${refTag}`) +
+    ` [supplier:${input.supplierKey.trim().toLowerCase()}] [Prepayment_Refund]`;
+  await db.insert(acctGeneralLedger).values({
+    entryId,
+    entryDate: input.entryDate,
+    type: "Prepayment_Refund",
+    description: desc.slice(0, 500),
+    amountMyr: signed,
+    isTaxDeductible: false,
+    createdAt: now,
+    createdBy: input.createdBy ?? null,
+    updatedAt: now,
+  });
+  return { entryId, type: "Prepayment_Refund" as const, amountMyr: signed };
 }
 
 export async function recordPlatformFeeFromWallet(
@@ -142,7 +219,7 @@ async function sumGl(
   database: D1Database,
   yearMonth: string,
   supplierKey: string,
-  kind: "topup" | "platform_fee" | "all_prepay",
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
 ): Promise<number> {
   const db = createDrizzleDb(database);
   const { from, to } = monthBounds(yearMonth);
@@ -153,18 +230,37 @@ async function sumGl(
       description: acctGeneralLedger.description,
     })
     .from(acctGeneralLedger)
-    .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to), supplierMatchSql(supplierKey)));
+    .where(
+      and(
+        gte(acctGeneralLedger.entryDate, from),
+        lt(acctGeneralLedger.entryDate, to),
+        supplierMatchSql(supplierKey),
+      ),
+    );
 
   let sum = 0;
   for (const r of rows) {
     const d = (r.description || "").toLowerCase();
     const isPlatform = d.includes("[platform_fee]") || d.includes("membership") || d.includes("platform fee");
     if (kind === "topup") {
-      if (r.type === "Prepayment" && !isPlatform) sum += Math.abs(Number(r.amountMyr) || 0);
+      if (
+        (r.type === "Prepayment" || r.type === "Prepayment_Personal_Advance") &&
+        !isPlatform
+      ) {
+        sum += Math.abs(Number(r.amountMyr) || 0);
+      }
+    } else if (kind === "refund") {
+      if (r.type === "Prepayment_Refund") sum += Math.abs(Number(r.amountMyr) || 0);
     } else if (kind === "platform_fee") {
       if (r.type === "Expense" && isPlatform) sum += Math.abs(Number(r.amountMyr) || 0);
     } else if (kind === "all_prepay") {
-      if (r.type === "Prepayment") sum += Math.abs(Number(r.amountMyr) || 0);
+      if (
+        r.type === "Prepayment" ||
+        r.type === "Prepayment_Personal_Advance" ||
+        r.type === "Prepayment_Refund"
+      ) {
+        sum += Math.abs(Number(r.amountMyr) || 0);
+      }
     }
   }
   return round2(sum);
@@ -183,7 +279,13 @@ async function sumApiCogsMyr(database: D1Database, yearMonth: string, supplierKe
       productDesc: acctSale.productDesc,
     })
     .from(acctSale)
-    .where(and(gte(acctSale.transactionDate, from), lt(acctSale.transactionDate, to), eq(acctSale.status, "Success")));
+    .where(
+      and(
+        gte(acctSale.transactionDate, from),
+        lt(acctSale.transactionDate, to),
+        eq(acctSale.status, "Success"),
+      ),
+    );
 
   const orders = await db
     .select({
@@ -222,6 +324,7 @@ export type WalletStatement = {
   supplierKey: string;
   openingBalanceMyr: number;
   topupMyr: number;
+  refundsMyr: number;
   apiDeductionsMyr: number;
   platformFeesMyr: number;
   closingBalanceMyr: number;
@@ -249,19 +352,21 @@ export async function buildSupplierWalletStatement(
   }
 
   const topupMyr = await sumGl(database, yearMonth, supplierKey, "topup");
+  const refundsMyr = await sumGl(database, yearMonth, supplierKey, "refund");
   const platformFeesMyr = await sumGl(database, yearMonth, supplierKey, "platform_fee");
   const apiDeductionsMyr = await sumApiCogsMyr(database, yearMonth, supplierKey);
-  const closingBalanceMyr = round2(opening + topupMyr - apiDeductionsMyr - platformFeesMyr);
+  const closingBalanceMyr = round2(opening + topupMyr + refundsMyr - apiDeductionsMyr - platformFeesMyr);
 
   return {
     yearMonth,
     supplierKey,
     openingBalanceMyr: opening,
     topupMyr,
+    refundsMyr,
     apiDeductionsMyr,
     platformFeesMyr,
     closingBalanceMyr,
-    formula: "Closing = Opening + Top-ups - API COGS - Platform fees",
+    formula: "Closing = Opening + Top-ups + Refunds - API COGS - Platform fees",
   };
 }
 
@@ -313,6 +418,7 @@ export function formatWalletStatementText(s: WalletStatement): string {
     `${label} Wallet Statement (Month: ${s.yearMonth})`,
     `Opening Balance,${s.openingBalanceMyr.toFixed(2)}`,
     `(+) Top-up,${s.topupMyr.toFixed(2)}`,
+    `(+) Refunds,${s.refundsMyr.toFixed(2)}`,
     `(-) API Deductions (COGS),${s.apiDeductionsMyr.toFixed(2)}`,
     `(-) Platform / Membership Fees,${s.platformFeesMyr.toFixed(2)}`,
     `Closing Balance,${s.closingBalanceMyr.toFixed(2)}`,

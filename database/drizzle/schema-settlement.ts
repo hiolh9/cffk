@@ -102,9 +102,12 @@ export const acctAdjustment = sqliteTable(
 /**
  * Non-order cash movements (drawings, expenses, prepayments, owner advances, etc.)
  *
- * Expense_Personal_Advance — personal pay for opex → P&L expense + Owner Advance liability
- * Cogs_Personal_Advance    — personal pay for inventory/COGS → P&L COGS + Owner Advance liability
- * Reimburse_Owner          — company repays owner → clear liability only (never P&L)
+ * Expense_Personal_Advance     — personal pay for opex → P&L expense + Owner Advance
+ * Cogs_Personal_Advance        — personal pay for inventory/COGS → P&L COGS + Owner Advance
+ * Prepayment                   — company funds supplier prepaid wallet (asset only, never P&L)
+ * Prepayment_Personal_Advance  — owner funds supplier prepaid → asset + Owner Advance (never P&L)
+ * Prepayment_Refund            — supplier credits prepaid wallet (asset ↑, never P&L)
+ * Reimburse_Owner              — company repays owner → clear liability only (never P&L)
  */
 export const acctGeneralLedger = sqliteTable(
   "acctGeneralLedger",
@@ -122,6 +125,8 @@ export const acctGeneralLedger = sqliteTable(
         "Expense_Personal_Advance",
         "Cogs_Personal_Advance",
         "Reimburse_Owner",
+        "Prepayment_Personal_Advance",
+        "Prepayment_Refund",
       ],
     }).notNull(),
     description: text("description").notNull(),

@@ -15,13 +15,21 @@ import { round2 } from "./fx";
  *   · 进 P&L 费用（当 isTaxDeductible=true）
  *   · 同时增加 Owner Advance 负债
  *
+ * Cogs_Personal_Advance — 个人垫付的进货/COGS：
+ *   · 进 P&L 的 COGS（不进 Operating Expense）
+ *   · 同时增加 Owner Advance 负债
+ *
+ * Prepayment — 公司资金充供应商预存（资产，不进 P&L）
+ *
+ * Prepayment_Personal_Advance — 个人资金充供应商预存：
+ *   · 预存资产 ↑ + Owner Advance 负债 ↑
+ *   · 永远不进 P&L（与费用垫付区分）
+ *
+ * Prepayment_Refund — 供应商退款回到预存钱包（资产 ↑，不进 P&L）
+ *
  * Reimburse_Owner — 公司账户还款给老板：
  *   · 清偿 Owner Advance 负债
  *   · 永远不进 P&L
- *
- * Cogs_Personal_Advance — 个人垫付的进货/COGS（淘宝补录等）：
- *   · 进 P&L 的 COGS（不进 Operating Expense）
- *   · 同时增加 Owner Advance 负债
  */
 export type GlType =
   | "Owner_Drawing"
@@ -32,7 +40,9 @@ export type GlType =
   | "Asset_Transfer"
   | "Expense_Personal_Advance"
   | "Cogs_Personal_Advance"
-  | "Reimburse_Owner";
+  | "Reimburse_Owner"
+  | "Prepayment_Personal_Advance"
+  | "Prepayment_Refund";
 
 export const GL_TYPES: readonly GlType[] = [
   "Owner_Drawing",
@@ -44,6 +54,8 @@ export const GL_TYPES: readonly GlType[] = [
   "Expense_Personal_Advance",
   "Cogs_Personal_Advance",
   "Reimburse_Owner",
+  "Prepayment_Personal_Advance",
+  "Prepayment_Refund",
 ] as const;
 
 function monthBoundsKL(yearMonth: string): { from: Date; to: Date } {
@@ -78,10 +90,12 @@ export type MonthlyPnL = {
     assetTransferMyr: number;
     /**
      * Net Owner Advance change this month (positive = company still owes owner more).
-     * + from Expense_Personal_Advance / Cogs_Personal_Advance
+     * + from Expense_Personal_Advance / Cogs_Personal_Advance / Prepayment_Personal_Advance
      * − from Reimburse_Owner
      */
     ownerAdvanceMyr: number;
+    /** Supplier wallet refunds credited this month (not P&L). */
+    prepaymentRefundsMyr: number;
   };
   /** COGS from personal advance (included in cogsMyr). */
   cogsPersonalAdvanceMyr: number;
@@ -94,7 +108,7 @@ export type MonthlyPnL = {
  * GL Expense (tax-deductible): Expense + Expense_Personal_Advance when isTaxDeductible
  * Other_Income: SUM(amountMyr) signed
  * Gateway fees from settlements
- * Reimburse_Owner / Owner_Drawing / Prepayment / Capital / Asset_Transfer never enter P&L
+ * Reimburse_Owner / Owner_Drawing / Prepayment* / Capital / Asset_Transfer never enter P&L
  */
 export async function computeMonthlyPnL(database: D1Database, yearMonth: string): Promise<MonthlyPnL> {
   const db = createDrizzleDb(database);
@@ -141,28 +155,24 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   let assetTransferMyr = 0;
   let ownerAdvanceMyr = 0;
   let cogsPersonalAdvanceMyr = 0;
+  let prepaymentRefundsMyr = 0;
 
   for (const row of glRows) {
     const amt = Number(row.amountMyr);
     if (!Number.isFinite(amt)) continue;
     switch (row.type) {
       case "Expense":
-        // Only tax-deductible expenses hit P&L; keep sign (usually negative)
         if (row.isTaxDeductible) glExpenseSumSigned += amt;
         break;
       case "Expense_Personal_Advance":
-        // Personal pay for operating expense → P&L expense (if deductible) + Owner Advance liability ↑
         if (row.isTaxDeductible) glExpenseSumSigned += amt;
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Cogs_Personal_Advance":
-        // Personal pay for inventory/COGS → P&L COGS + Owner Advance liability ↑
-        // amount is typically negative outflow; COGS magnitude is abs
         cogsPersonalAdvanceMyr += Math.abs(amt);
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
-        // Company repays owner → clear liability only; NEVER P&L
         ownerAdvanceMyr -= Math.abs(amt);
         break;
       case "Other_Income":
@@ -172,7 +182,17 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         ownerDrawingsMyr += Math.abs(amt);
         break;
       case "Prepayment":
+        // Company-funded prepaid asset — never P&L
         prepaymentsMyr += Math.abs(amt);
+        break;
+      case "Prepayment_Personal_Advance":
+        // Owner-funded prepaid: asset + liability — never P&L
+        prepaymentsMyr += Math.abs(amt);
+        ownerAdvanceMyr += Math.abs(amt);
+        break;
+      case "Prepayment_Refund":
+        // Supplier credits wallet — asset up, never P&L
+        prepaymentRefundsMyr += Math.abs(amt);
         break;
       case "Capital_Injection":
         capitalInjectionMyr += Math.abs(amt);
@@ -217,6 +237,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       capitalInjectionMyr: round2(capitalInjectionMyr),
       assetTransferMyr: round2(assetTransferMyr),
       ownerAdvanceMyr: round2(ownerAdvanceMyr),
+      prepaymentRefundsMyr: round2(prepaymentRefundsMyr),
     },
   };
 }
@@ -270,7 +291,8 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     "",
     "Excluded from P&L,Amount_MYR,Note",
     `Owner Drawings,${-pnl.excluded.ownerDrawingsMyr},Not deductible`,
-    `Prepayments,${-pnl.excluded.prepaymentsMyr},Asset not expense`,
+    `Prepayments (company + personal),${-pnl.excluded.prepaymentsMyr},Asset not expense`,
+    `Prepayment Refunds,${pnl.excluded.prepaymentRefundsMyr},Supplier wallet credit`,
     `Capital Injection,${pnl.excluded.capitalInjectionMyr},Equity`,
     `Asset Transfer,${pnl.excluded.assetTransferMyr},Balance sheet only`,
     `Owner Advance (net change),${pnl.excluded.ownerAdvanceMyr},Liability; Reimburse_Owner never hits P&L`,
@@ -297,7 +319,6 @@ export async function createGlEntry(
   if (!desc) throw new Error("GL_DESCRIPTION_REQUIRED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) throw new Error("GL_AMOUNT_INVALID");
 
-  // Defaults for tax deductibility
   let deductible = Boolean(input.isTaxDeductible);
   if (input.isTaxDeductible === undefined) {
     deductible =
@@ -309,6 +330,8 @@ export async function createGlEntry(
   if (
     type === "Owner_Drawing" ||
     type === "Prepayment" ||
+    type === "Prepayment_Personal_Advance" ||
+    type === "Prepayment_Refund" ||
     type === "Other_Income" ||
     type === "Capital_Injection" ||
     type === "Asset_Transfer" ||
@@ -336,6 +359,29 @@ export async function createGlEntry(
   });
   return { entryId, type, amountMyr: round2(input.amountMyr), isTaxDeductible: deductible };
 }
+
+export type AnnualPnL = {
+  year: number;
+  months: MonthlyPnL[];
+  salesRevenueMyr: number;
+  cogsMyr: number;
+  grossProfitMyr: number;
+  gatewayFeesMyr: number;
+  operatingExpensesMyr: number;
+  glExpensesMyr: number;
+  otherIncomeMyr: number;
+  realisedFxGainLossMyr: number;
+  netProfitMyr: number;
+  excluded: {
+    ownerDrawingsMyr: number;
+    prepaymentsMyr: number;
+    capitalInjectionMyr: number;
+    assetTransferMyr: number;
+    ownerAdvanceMyr: number;
+    prepaymentRefundsMyr: number;
+  };
+};
+
 /** Sum of 12 monthly P&Ls for calendar year (YYYY). */
 export async function computeAnnualPnL(database: D1Database, year: number): Promise<AnnualPnL> {
   if (!Number.isInteger(year) || year < 2000 || year > 2100) throw new Error("YEAR_INVALID");
@@ -362,6 +408,8 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
       prepaymentsMyr: sum((p) => p.excluded.prepaymentsMyr),
       capitalInjectionMyr: sum((p) => p.excluded.capitalInjectionMyr),
       assetTransferMyr: sum((p) => p.excluded.assetTransferMyr),
+      ownerAdvanceMyr: sum((p) => p.excluded.ownerAdvanceMyr),
+      prepaymentRefundsMyr: sum((p) => p.excluded.prepaymentRefundsMyr),
     },
   };
 }
