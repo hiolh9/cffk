@@ -7,12 +7,24 @@ export const acgProtocolVersionSchema = z.enum(["acg_v3.1.2_plus", "acg_v3.1.1"]
 export type AcgProtocolVersion = z.infer<typeof acgProtocolVersionSchema>;
 export const dujiaoNextProtocolVersion = "dujiao_next_v1" as const;
 export const moogoldProtocolVersion = "moogold_v1" as const;
-export const supplierProtocolVersionSchema = z.union([acgProtocolVersionSchema, z.literal(dujiaoNextProtocolVersion), z.literal(moogoldProtocolVersion)]);
+export const supplierProtocolVersionSchema = z.union([
+  acgProtocolVersionSchema,
+  z.literal(dujiaoNextProtocolVersion),
+  z.literal(moogoldProtocolVersion),
+]);
 
-export function protocolVersionForProvider(provider: SupplierProvider, protocolVersion: string) {
-  if (provider === "acg" && acgProtocolVersionSchema.safeParse(protocolVersion).success) return protocolVersion as AcgProtocolVersion;
-  if (provider === "dujiao_next" && protocolVersion === dujiaoNextProtocolVersion) return dujiaoNextProtocolVersion;
-  if (provider === "moogold" && protocolVersion === moogoldProtocolVersion) return moogoldProtocolVersion;
+/** Default protocol version when the admin UI does not send one. */
+export function defaultProtocolVersionForProvider(provider: SupplierProvider) {
+  if (provider === "moogold") return moogoldProtocolVersion;
+  if (provider === "dujiao_next") return dujiaoNextProtocolVersion;
+  return "acg_v3.1.2_plus" as const;
+}
+
+export function protocolVersionForProvider(provider: SupplierProvider, protocolVersion?: string | null) {
+  const version = (protocolVersion && String(protocolVersion).trim()) || defaultProtocolVersionForProvider(provider);
+  if (provider === "acg" && acgProtocolVersionSchema.safeParse(version).success) return version as AcgProtocolVersion;
+  if (provider === "dujiao_next" && version === dujiaoNextProtocolVersion) return dujiaoNextProtocolVersion;
+  if (provider === "moogold" && version === moogoldProtocolVersion) return moogoldProtocolVersion;
   throw new Error("supplier_protocol_version_invalid");
 }
 
@@ -22,14 +34,16 @@ export function normalizeLegacyProtocolVersion(provider: SupplierProvider, proto
   return protocolVersionForProvider(provider, protocolVersion);
 }
 
-export const supplierPurchaseContextSchema = z.object({
-  code: z.string().max(512).optional(),
-  race: z.string().max(512).optional(),
-  sku: z.record(z.string().max(256), z.string().max(2048)).optional(),
-  cardId: z.number().int().positive().optional(),
-  widget: z.record(z.string().max(256), z.string().max(2048)).optional(),
-  deliveryWay: z.number().int().optional(),
-}).strict();
+export const supplierPurchaseContextSchema = z
+  .object({
+    code: z.string().max(512).optional(),
+    race: z.string().max(512).optional(),
+    sku: z.record(z.string().max(256), z.string().max(2048)).optional(),
+    cardId: z.number().int().positive().optional(),
+    widget: z.record(z.string().max(256), z.string().max(2048)).optional(),
+    deliveryWay: z.number().int().optional(),
+  })
+  .strict();
 export type SupplierPurchaseContext = z.infer<typeof supplierPurchaseContextSchema>;
 
 export const supplierOrderStateSchema = z.enum([
@@ -44,32 +58,53 @@ export const supplierOrderStateSchema = z.enum([
 ]);
 export type SupplierOrderState = z.infer<typeof supplierOrderStateSchema>;
 
-export const supplierHealthStatusSchema = z.enum([
-  "unknown",
-  "healthy",
-  "degraded",
-  "unavailable",
-]);
+export const supplierHealthStatusSchema = z.enum(["unknown", "healthy", "degraded", "unavailable"]);
 
-const minorAmountSchema = z.string().regex(/^(0|[1-9]\d*)$/).max(64);
+const minorAmountSchema = z
+  .string()
+  .regex(/^(0|[1-9]\d*)$/)
+  .max(64);
 const baseUrlSchema = z.string().trim().min(1).max(2048);
 
-export const supplierAccountEditSchema = z.object({
-  id: z.string().min(1).max(128),
-  name: z.string().trim().min(1).max(120),
-  baseUrl: baseUrlSchema,
-  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
-  currencyDecimals: z.number().int().min(0).max(8),
-  credentials: z.union([z.object({ apiId: z.string().trim().min(1).max(256), appKey: z.string().min(1).max(1024) }).strict(), z.object({ apiKey: z.string().trim().min(1).max(512), apiSecret: z.string().min(1).max(1024) }).strict(), z.object({ partnerId: z.string().trim().min(1).max(256), secretKey: z.string().min(1).max(1024), categoryIds: z.array(z.number().int().positive()).max(50).optional() }).strict()]).optional(),
-}).strict();
+export const supplierAccountEditSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    name: z.string().trim().min(1).max(120),
+    baseUrl: baseUrlSchema,
+    currency: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{3}$/),
+    currencyDecimals: z.number().int().min(0).max(8),
+    credentials: z
+      .union([
+        z.object({ apiId: z.string().trim().min(1).max(256), appKey: z.string().min(1).max(1024) }).strict(),
+        z.object({ apiKey: z.string().trim().min(1).max(512), apiSecret: z.string().min(1).max(1024) }).strict(),
+        z
+          .object({
+            partnerId: z.string().trim().min(1).max(256),
+            secretKey: z.string().min(1).max(1024),
+            categoryIds: z.array(z.number().int().positive()).max(50).optional(),
+          })
+          .strict(),
+      ])
+      .optional(),
+  })
+  .strict();
 
 export const supplierAccountInputSchema = z.object({
   id: z.string().optional(),
   provider: supplierProviderSchema,
-  protocolVersion: supplierProtocolVersionSchema,
+  /** Optional — defaults per provider (moogold_v1, dujiao_next_v1, acg_v3.1.2_plus). */
+  protocolVersion: supplierProtocolVersionSchema.optional(),
   baseUrl: baseUrlSchema,
   name: z.string().trim().min(1).max(120),
-  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/),
   currencyDecimals: z.number().int().min(0).max(8),
   reserveBalanceMinor: minorAmountSchema,
   lowBalanceMinor: minorAmountSchema,
@@ -79,8 +114,17 @@ export const supplierAccountInputSchema = z.object({
 });
 
 export const supplierAccountIdSchema = z.object({ id: z.string().min(1).max(128) });
-export const supplierListQuerySchema = z.object({ search: z.string().trim().max(120).optional(), page: z.number().int().positive().optional(), pageSize: z.number().int().positive().max(100).optional() });
-export const supplierOrderListQuerySchema = z.object({ query: z.string().trim().max(120).optional(), state: supplierOrderStateSchema.optional(), page: z.number().int().positive().optional(), pageSize: z.number().int().positive().max(100).optional() });
+export const supplierListQuerySchema = z.object({
+  search: z.string().trim().max(120).optional(),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+});
+export const supplierOrderListQuerySchema = z.object({
+  query: z.string().trim().max(120).optional(),
+  state: supplierOrderStateSchema.optional(),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().max(100).optional(),
+});
 export const supplierAccountEnabledSchema = supplierAccountIdSchema.extend({ enabled: z.boolean() });
 export const supplierSourceInputSchema = z.object({ provider: supplierProviderSchema, baseUrl: baseUrlSchema });
 export const supplierOrderActionSchema = z.object({ id: z.number().int().positive() });
@@ -113,9 +157,17 @@ export const supplierCredentialsSchema = z.discriminatedUnion("provider", [
 ]);
 
 export const supplierPurchaseResultSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("supplied"), upstreamOrderId: z.string().min(1), cards: z.array(z.string().min(1)).min(1) }),
+  z.object({
+    status: z.literal("supplied"),
+    upstreamOrderId: z.string().min(1),
+    cards: z.array(z.string().min(1)).min(1),
+  }),
   z.object({ status: z.literal("processing"), upstreamOrderId: z.string().min(1) }),
   z.object({ status: z.literal("definitively_failed"), errorCode: z.string().min(1) }),
-  z.object({ status: z.literal("uncertain"), upstreamOrderId: z.string().nullable(), errorCode: z.string().min(1) }),
+  z.object({
+    status: z.literal("uncertain"),
+    upstreamOrderId: z.string().nullable(),
+    errorCode: z.string().min(1),
+  }),
 ]);
 export type SupplierPurchaseResult = z.infer<typeof supplierPurchaseResultSchema>;
