@@ -52,7 +52,7 @@ export interface SupplierAdapter {
 		includeInactive?: boolean;
 		/** Bypass any provider catalog snapshot and fetch the latest upstream directory. */
 		forceRefresh?: boolean;
-	}): Promise<{ products: SupplierProduct[]; total: number }>;
+	}): Promise<{ products: SupplierProduct[]; total: number; warnings?: string[] }>;
 	getSku(productId: string, skuId: string): Promise<SupplierSku>;
 	quote?(input: {
 		skuId: string;

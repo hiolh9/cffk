@@ -188,7 +188,7 @@ test("supplier responses above the default 1 MiB limit are rejected", async () =
     async () => new Response(payload, { headers: { "content-type": "application/json" } }),
     "https://supplier.example/catalog",
     {},
-  )).rejects.toThrow("Supplier returned an invalid response");
+  )).rejects.toMatchObject({ code: "supplier_response_too_large" });
 });
 
 test("ACG v3.1.1 catalog accepts a bounded full catalog and returns one page", async () => {
