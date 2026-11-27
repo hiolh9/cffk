@@ -40,6 +40,7 @@ const MOOGOLD_CATALOG_CACHE_TTL_MS = 5 * 60_000;
 const MOOGOLD_DETAIL_CACHE_TTL_MS = 2 * 60_000;
 const MOOGOLD_REQUEST_START_INTERVAL_MS = 650;
 const MOOGOLD_MAX_CONCURRENT_REQUESTS = 2;
+const MOOGOLD_RATE_LIMIT_COOLDOWN_MS = 5_000;
 
 type CatalogShell = { id: string; name: string; categoryId: number };
 type CatalogSnapshot = { at: number; shells: CatalogShell[]; warnings: string[] };
@@ -448,7 +449,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     const failedCategories = new Set<number>();
     let firstCategoryError: unknown = null;
 
-    for (const categoryId of ids) {
+    for (const [index, categoryId] of ids.entries()) {
       try {
         const body = await this.listCategoryWithRetry(categoryId);
         for (const item of listItems(body)) {
@@ -466,6 +467,21 @@ export class MoogoldAdapter implements SupplierAdapter {
         failedCategories.add(categoryId);
         const message = cause instanceof Error ? cause.message : "Unknown upstream error";
         warnings.push(`MooGold category ${categoryId} could not be loaded: ${message}`);
+        const transientUpstreamFailure = cause instanceof SupplierDomainError && (
+          cause.status === 429 ||
+          cause.status >= 500 ||
+          cause.code === "supplier_request_timeout" ||
+          cause.code === "supplier_network_error" ||
+          cause.code === "supplier_response_read_failed" ||
+          cause.code === "supplier_request_uncertain"
+        );
+        if (transientUpstreamFailure) {
+          // A rate-limit or transport failure is likely to affect the next
+          // categories too. Stop the refresh and reuse stale IDs where possible.
+          for (const pendingCategoryId of ids.slice(index + 1)) failedCategories.add(pendingCategoryId);
+          warnings.push("Stopped the remaining category requests after a temporary MooGold upstream failure.");
+          break;
+        }
       }
     }
 
@@ -841,6 +857,14 @@ export class MoogoldAdapter implements SupplierAdapter {
         );
       }
       return body;
+    } catch (cause) {
+      if (cause instanceof SupplierDomainError && cause.status === 429) {
+        this.requestState.nextRequestAt = Math.max(
+          this.requestState.nextRequestAt,
+          Date.now() + MOOGOLD_RATE_LIMIT_COOLDOWN_MS,
+        );
+      }
+      throw cause;
     } finally {
       release();
     }
