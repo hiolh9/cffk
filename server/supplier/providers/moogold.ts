@@ -178,7 +178,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     includeInactive?: boolean;
     forceRefresh?: boolean;
   }) {
-    const shells = await this.catalog(Boolean(input.forceRefresh));
+    const { shells, warnings } = await this.catalog(Boolean(input.forceRefresh));
     const start = Math.max(0, (input.page - 1) * input.pageSize);
     const end = start + input.pageSize;
 
@@ -189,6 +189,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       return {
         products: await this.loadDetails(shells.slice(start, end)),
         total: shells.length,
+        warnings,
       };
     }
 
@@ -197,6 +198,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     return {
       products: filtered.slice(start, end),
       total: filtered.length,
+      warnings,
     };
   }
 
@@ -369,13 +371,17 @@ export class MoogoldAdapter implements SupplierAdapter {
   private catalogCache?: {
     at: number;
     shells: { id: string; name: string; categoryId: number }[];
+    warnings: string[];
   };
   private readonly detailCache = new Map<string, SupplierProduct>();
 
-  private async catalog(force: boolean): Promise<{ id: string; name: string; categoryId: number }[]> {
+  private async catalog(force: boolean): Promise<{
+    shells: { id: string; name: string; categoryId: number }[];
+    warnings: string[];
+  }> {
     const now = this.input.now?.() ?? Date.now();
     if (!force && this.catalogCache && now - this.catalogCache.at < 300_000) {
-      return this.catalogCache.shells;
+      return { shells: this.catalogCache.shells, warnings: this.catalogCache.warnings };
     }
     // A refreshed product directory must not be combined with stale details.
     this.detailCache.clear();
@@ -385,23 +391,35 @@ export class MoogoldAdapter implements SupplierAdapter {
     ).map(Number);
     const seen = new Set<string>();
     const shells: { id: string; name: string; categoryId: number }[] = [];
+    const warnings: string[] = [];
+    let firstCategoryError: unknown = null;
 
     for (const categoryId of ids) {
-      const body = await this.reqFlat("product/list_product", { category_id: categoryId });
-      for (const item of listItems(body)) {
-        if (!isRec(item)) continue;
-        const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        const name =
-          pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
-          `MooGold #${id}`;
-        shells.push({ id, name, categoryId });
+      try {
+        const body = await this.reqFlat("product/list_product", { category_id: categoryId });
+        for (const item of listItems(body)) {
+          if (!isRec(item)) continue;
+          const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          const name =
+            pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
+            `MooGold #${id}`;
+          shells.push({ id, name, categoryId });
+        }
+      } catch (cause) {
+        firstCategoryError ??= cause;
+        const message = cause instanceof Error ? cause.message : "Unknown upstream error";
+        warnings.push(`MooGold category ${categoryId} could not be loaded: ${message}`);
       }
     }
 
-    this.catalogCache = { at: now, shells };
-    return shells;
+    // Return partial results when some categories are still available, but do
+    // not cache or disguise a total catalog failure as an empty catalog.
+    if (shells.length === 0 && firstCategoryError) throw firstCategoryError;
+
+    this.catalogCache = { at: now, shells, warnings };
+    return { shells, warnings };
   }
 
   private async loadDetails(
@@ -652,16 +670,23 @@ export class MoogoldAdapter implements SupplierAdapter {
       .update(payload + timestamp + path)
       .digest("hex");
     const authBasic = btoa(`${this.input.partnerId}:${this.input.secretKey}`);
-    const { status, body } = await supplierFetchJson(this.input.fetcher ?? fetch, url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        timestamp,
-        auth,
-        Authorization: `Basic ${authBasic}`,
+    const { status, body } = await supplierFetchJson(
+      this.input.fetcher ?? fetch,
+      url,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          timestamp,
+          auth,
+          Authorization: `Basic ${authBasic}`,
+        },
+        body: payload,
       },
-      body: payload,
-    });
+      path === "product/list_product"
+        ? { maxResponseBytes: 10 * 1024 * 1024, context: "MooGold product list" }
+        : { context: `MooGold ${path}` },
+    );
     if (status === 401 || status === 403) {
       throw new SupplierDomainError("supplier_account_auth_failed", status, "MooGold authentication failed");
     }
