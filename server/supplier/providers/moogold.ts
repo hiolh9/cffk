@@ -377,6 +377,8 @@ export class MoogoldAdapter implements SupplierAdapter {
     if (!force && this.catalogCache && now - this.catalogCache.at < 300_000) {
       return this.catalogCache.shells;
     }
+    // A refreshed product directory must not be combined with stale details.
+    this.detailCache.clear();
 
     const ids = (
       this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]
