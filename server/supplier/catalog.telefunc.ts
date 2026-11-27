@@ -16,8 +16,8 @@ import { supplierSyncSettings } from "@/database/drizzle/schema";
 
 /** Read-only catalog views only need basic admin (2FA not required to browse). */
 export const onListSupplierSources = telefuncAction(async () => {
-  requireAdmin();
-  return listSupplierSources();
+  const { db } = requireAdmin();
+  return listSupplierSources(db);
 });
 
 function parseSupplierSourceInput(input: unknown, withSearch = false) {
@@ -48,37 +48,37 @@ function parseSupplierSourceInput(input: unknown, withSearch = false) {
 }
 
 export const onListSupplierProducts = telefuncAction(async (input: unknown) => {
-  requireAdmin();
+  const { db } = requireAdmin();
   const source = parseSupplierSourceInput(input, true);
-  return fetchSupplierCatalog(source, source.search, source.page, 50, source.forceRefresh);
+  return fetchSupplierCatalog(db, source, source.search, source.page, 50, source.forceRefresh);
 });
 
 export const onGetSupplierSourceBindingCount = telefuncAction(async (input: unknown) => {
-  requireAdmin();
+  const { db } = requireAdmin();
   const source = parseSupplierSourceInput(input);
-  return getSupplierSourceBindingCount(source);
+  return getSupplierSourceBindingCount(db, source);
 });
 
 export const onSyncSupplierSource = telefuncAction(async (input: unknown) => {
-  await requireAdminSecure();
+  const { db } = await requireAdminSecure();
   const source = parseSupplierSourceInput(input);
-  return syncSupplierSource(source);
+  return syncSupplierSource(db, source);
 });
 
 export const onListSupplierBindingTargets = telefuncAction(async () => {
-  requireAdmin();
-  return loadSupplierBindingTargets();
+  const { db } = requireAdmin();
+  return loadSupplierBindingTargets(db);
 });
 
 export const onListSupplierBindings = telefuncAction(
   async (input: { provider?: string; normalizedApiOrigin?: string; search?: string } = {}) => {
-    requireAdmin();
+    const { db } = requireAdmin();
     const provider = input.provider === undefined ? undefined : supplierProviderSchema.safeParse(input.provider);
     if (provider && !provider.success) appError("SUPPLIER_SOURCE_INPUT_INVALID");
     if (input.normalizedApiOrigin !== undefined && typeof input.normalizedApiOrigin !== "string")
       appError("SUPPLIER_SOURCE_INPUT_INVALID");
     if (input.search !== undefined && typeof input.search !== "string") appError("SUPPLIER_SOURCE_INPUT_INVALID");
-    return loadSupplierBindings({
+    return loadSupplierBindings(db, {
       provider: provider?.success ? provider.data : undefined,
       normalizedApiOrigin: input.normalizedApiOrigin?.trim(),
       search: input.search?.trim(),
@@ -107,6 +107,7 @@ export const onSwitchSupplierBinding = telefuncAction(async (input: unknown) => 
   )
     appError("SUPPLIER_SOURCE_INPUT_INVALID");
   const result = await fetchSupplierCatalog(
+    db,
     { provider: provider.data, normalizedApiOrigin, protocolVersion: protocolVersion.data },
     "",
     1,

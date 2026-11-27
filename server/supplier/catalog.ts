@@ -1,16 +1,24 @@
-import { and, asc, eq, like, or, inArray } from "drizzle-orm";
-import { requireAdmin } from "@/server/telefunc-context";
+import { and, asc, eq, like, inArray } from "drizzle-orm";
 import { appError } from "@/lib/app-error";
-import { productSku, productV2, supplierAccount, supplierBinding, supplierSyncSettings } from "@/database/drizzle/schema";
+import {
+  productSku,
+  productV2,
+  supplierAccount,
+  supplierBinding,
+  supplierSyncSettings,
+} from "@/database/drizzle/schema";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import type { SupplierProvider } from "./schema";
 import type { SupplierProduct } from "./providers/types";
+import type { requireAdmin } from "@/server/telefunc-context";
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 
+export type SupplierDb = ReturnType<typeof requireAdmin>["db"];
+
 async function ensureSyncSettings(
-  db: ReturnType<typeof requireAdmin>["db"],
+  db: SupplierDb,
   patch: {
     lastStartedAt?: Date;
     lastCompletedAt?: Date | null;
@@ -41,8 +49,8 @@ async function ensureSyncSettings(
   }
 }
 
-export async function listSupplierSources() {
-  const { db } = requireAdmin();
+/** Call only from a telefunc after requireAdmin / requireAdminSecure — pass `db`, never call getContext here. */
+export async function listSupplierSources(db: SupplierDb) {
   const accounts = await db
     .select({
       provider: supplierAccount.provider,
@@ -65,13 +73,13 @@ export async function listSupplierSources() {
 }
 
 export async function fetchSupplierCatalog(
+  db: SupplierDb,
   source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
   search = "",
   page = 1,
   pageSize = DEFAULT_PAGE_SIZE,
   forceRefresh = false,
 ) {
-  const { db } = requireAdmin();
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
   const [account] = await db
     .select()
@@ -95,7 +103,6 @@ export async function fetchSupplierCatalog(
     includeInactive: false,
   });
 
-  // Adapter contract: { products: SupplierProduct[]; total: number }
   let products: SupplierProduct[] = Array.isArray(listed?.products)
     ? listed.products
     : Array.isArray(listed)
@@ -114,7 +121,6 @@ export async function fetchSupplierCatalog(
     total = products.length;
   }
 
-  // Attach local product names for already-imported SKUs
   const upstreamIds = products.map((p) => p.id);
   const localNameBySku = new Map<string, string>();
   if (upstreamIds.length) {
@@ -123,7 +129,6 @@ export async function fetchSupplierCatalog(
         upstreamProductId: supplierBinding.upstreamProductId,
         upstreamSkuId: supplierBinding.upstreamSkuId,
         productName: productV2.name,
-        enabled: supplierBinding.enabled,
       })
       .from(supplierBinding)
       .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
@@ -153,12 +158,10 @@ export async function fetchSupplierCatalog(
   return { products: enriched, total, page: Math.max(1, page), pageSize: size };
 }
 
-export async function getSupplierSourceBindingCount(source: {
-  provider: SupplierProvider;
-  normalizedApiOrigin: string;
-  protocolVersion: string;
-}) {
-  const { db } = requireAdmin();
+export async function getSupplierSourceBindingCount(
+  db: SupplierDb,
+  source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
+) {
   const rows = await db
     .select({ id: supplierBinding.id })
     .from(supplierBinding)
@@ -170,16 +173,13 @@ export async function getSupplierSourceBindingCount(source: {
         eq(supplierBinding.enabled, true),
       ),
     );
-  // Admin UI expects `bindingCount`
   return { bindingCount: rows.length, count: rows.length };
 }
 
-export async function syncSupplierSource(source: {
-  provider: SupplierProvider;
-  normalizedApiOrigin: string;
-  protocolVersion: string;
-}) {
-  const { db } = requireAdmin();
+export async function syncSupplierSource(
+  db: SupplierDb,
+  source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
+) {
   await ensureSyncSettings(db, { lastStartedAt: new Date(), lastStatus: "running", lastError: null });
   try {
     const [account] = await db
@@ -244,9 +244,9 @@ export async function syncSupplierSource(source: {
 }
 
 export async function loadSupplierBindings(
+  db: SupplierDb,
   input: { provider?: SupplierProvider; normalizedApiOrigin?: string; search?: string } = {},
 ) {
-  const { db } = requireAdmin();
   const conditions = [];
   if (input.provider) conditions.push(eq(supplierBinding.provider, input.provider));
   if (input.normalizedApiOrigin) conditions.push(eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin));
@@ -255,8 +255,7 @@ export async function loadSupplierBindings(
   return db.select().from(supplierBinding).where(where).orderBy(asc(supplierBinding.id)).limit(200);
 }
 
-export async function loadSupplierBindingTargets() {
-  const { db } = requireAdmin();
+export async function loadSupplierBindingTargets(db: SupplierDb) {
   return db
     .select({ id: productSku.id, productId: productSku.productId, productName: productV2.name })
     .from(productSku)
