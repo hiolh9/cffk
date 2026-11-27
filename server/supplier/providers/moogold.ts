@@ -704,8 +704,8 @@ export class MoogoldAdapter implements SupplierAdapter {
   private async send(path: string, payloadObject: Record<string, unknown>) {
     const release = await this.acquireRequestSlot();
     try {
-      const origin = (this.input.baseUrl || "https://moogold.com").replace(/\\/+$/, "");
-      const base = origin.replace(/\\/wp-json\\/v1\\/api\\/?$/i, "");
+      const origin = (this.input.baseUrl || "https://moogold.com").replace(/\/+$/, "");
+      const base = origin.replace(/\/wp-json\/v1\/api\/?$/i, "");
       const url = `${base}/wp-json/v1/api/${path}`;
       const payload = JSON.stringify(payloadObject);
       const timestamp = String(Math.floor((this.input.now?.() ?? Date.now()) / 1000));
