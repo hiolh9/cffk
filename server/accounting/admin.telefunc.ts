@@ -23,6 +23,7 @@ import {
 } from "./supplier-wallet";
 import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
 import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
+import { parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 
 export const onListAccountingLedger = telefuncAction(async (input?: {
   startDate?: string;
@@ -84,6 +85,21 @@ export const onListAuditLog = telefuncAction(async (input?: {
   return { items, page, pageSize };
 });
 
+export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { productSkuId: number }) => {
+  const { db } = await requireAdminSecure();
+  if (!Number.isInteger(input?.productSkuId) || input.productSkuId <= 0) appError("PRODUCT_SKU_NOT_FOUND");
+  const [record] = await db.select({
+    productName: productV2.name,
+    skuName: productSku.name,
+    fulfillmentSource: productSku.fulfillmentSource,
+    buyerFormJson: productV2.buyerFormJson,
+  }).from(productSku)
+    .innerJoin(productV2, eq(productV2.id, productSku.productId))
+    .where(eq(productSku.id, input.productSkuId))
+    .limit(1);
+  if (!record) appError("PRODUCT_SKU_NOT_FOUND");
+  return { productName: record.productName, skuName: record.skuName, fulfillmentSource: record.fulfillmentSource ?? "LOCAL", fields: parseBuyerFormJson(record.buyerFormJson).fields };
+});
 export const onCreateManualBankOrder = telefuncAction(async (input: {
   productSkuId: number;
   quantity: number;
@@ -110,14 +126,22 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       fixedDeliveryContent: productSku.fixedDeliveryContent,
       productName: productV2.name,
       taxCategory: productV2.taxCategory,
+      buyerFormJson: productV2.buyerFormJson,
     })
     .from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
     .where(eq(productSku.id, input.productSkuId))
     .limit(1);
   if (!sku) appError("PRODUCT_SKU_NOT_FOUND");
+  const buyerFormDefinition = parseBuyerFormJson(sku.buyerFormJson);
+  let buyerFormValues: Record<string, string>;
+  try {
+    buyerFormValues = validateBuyerFormValues(buyerFormDefinition, input.validateFields ?? {});
+  } catch {
+    appError("BUYER_FORM_REQUIRED");
+  }
   if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER" && input.skipValidate !== true) {
-    await assertAdminSupplierValidate(database, sku.id, input.validateFields ?? {});
+    await assertAdminSupplierValidate(database, sku.id, buyerFormValues);
   }
   const unitPrice = sku.price;
   const quantity = input.quantity;
@@ -150,6 +174,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       contactValue: email,
       contactEmailNormalized: email,
       buyerNote: input.buyerNote ?? null,
+      buyerFormValuesJson: Object.keys(buyerFormValues).length ? JSON.stringify(buyerFormValues) : null,
       paymentProvider: "MANUAL_BANK",
       paymentChannel: "DIRECT_TRANSFER",
       paymentMethodKind: "DIRECT_TRANSFER",

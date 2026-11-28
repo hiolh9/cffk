@@ -44,8 +44,18 @@
         <div class="grid gap-3">
           <div class="grid gap-1">
             <Label>SKU ID</Label>
-            <Input v-model.number="manual.productSkuId" type="number" min="1" />
+            <Input v-model.number="manual.productSkuId" type="number" min="1" @blur="loadManualBuyerFields" />
+            <Button type="button" variant="outline" size="sm" :disabled="loadingManualFields || !manual.productSkuId" @click="loadManualBuyerFields">
+              {{ loadingManualFields ? "读取字段中..." : "读取商品 Field" }}
+            </Button>
+            <p v-if="manualSkuLabel" class="text-xs text-muted-foreground">{{ manualSkuLabel }}</p>
           </div>
+          <BuyerFormFields
+            v-if="manualBuyerFields.length"
+            v-model:model-value="manual.validateFields"
+            :fields="manualBuyerFields"
+          />
+          <div v-if="manualFieldsError" class="text-sm text-destructive">{{ manualFieldsError }}</div>
           <div class="grid gap-1">
             <Label>数量</Label>
             <Input v-model.number="manual.quantity" type="number" min="1" max="100" />
@@ -84,6 +94,8 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
+import BuyerFormFields from "@/components/storefront/BuyerFormFields.vue";
+import type { BuyerFormField } from "@/lib/buyer-form";
 import AdminDataTable, { type AdminTableColumn } from "@/components/admin/AdminDataTable.vue";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
@@ -92,7 +104,7 @@ import { Label } from "@/components/ui/label";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { runTelefunc } from "@/lib/telefunc-client";
-import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger } from "@/server/accounting/admin.telefunc";
+import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields } from "@/server/accounting/admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
 
@@ -127,7 +139,37 @@ const manual = reactive({
   grossAmount: undefined as number | undefined,
   currency: "MYR",
   note: "",
+  validateFields: {} as Record<string, string>,
 });
+const manualBuyerFields = ref<BuyerFormField[]>([]);
+const manualSkuLabel = ref("");
+const manualFieldsError = ref("");
+const loadingManualFields = ref(false);
+
+async function loadManualBuyerFields() {
+  if (!manual.productSkuId || !Number.isInteger(manual.productSkuId)) {
+    manualBuyerFields.value = [];
+    manualSkuLabel.value = "";
+    return;
+  }
+  loadingManualFields.value = true;
+  manualFieldsError.value = "";
+  try {
+    const result = await runTelefunc(
+      () => onGetManualBankOrderBuyerFields({ productSkuId: manual.productSkuId }),
+      { errorMessage: "读取商品 Field 失败" },
+    );
+    manualBuyerFields.value = result.fields;
+    manualSkuLabel.value = result.productName + " · " + result.skuName + " · " + result.fulfillmentSource;
+    manual.validateFields = {};
+  } catch {
+    manualBuyerFields.value = [];
+    manualSkuLabel.value = "";
+    manualFieldsError.value = "无法读取该 SKU 的商品 Field，请检查 SKU ID。";
+  } finally {
+    loadingManualFields.value = false;
+  }
+}
 
 function money(cents: number) {
   return (cents / 100).toFixed(2);
@@ -203,6 +245,7 @@ async function createManual() {
               : undefined,
           buyerNote: manual.note || undefined,
           currency: manual.currency || "MYR",
+          validateFields: manual.validateFields,
         }),
       { successMessage: "手动开单成功，已触发履约" },
     );
