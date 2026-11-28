@@ -265,6 +265,13 @@ export class MoogoldAdapter implements SupplierAdapter {
     };
   }
 
+  listProductCategories() {
+    const allowedCategoryIds = this.input.categoryIds?.length
+      ? this.input.categoryIds.map(Number)
+      : [...MOOGOLD_CATEGORY_IDS];
+    return MOOGOLD_CATEGORY_OPTIONS.filter((category) => allowedCategoryIds.includes(category.id));
+  }
+
   async listProductDirectory(input: {
     categoryId: number;
     forceRefresh?: boolean;
