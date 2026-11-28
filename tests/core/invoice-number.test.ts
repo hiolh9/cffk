@@ -13,7 +13,7 @@ afterEach(() => {
 
 function createPaidOrder(sqlite: ReturnType<typeof createTestDatabase>["sqlite"], id: number, paidAt: number) {
   sqlite.query(`
-    INSERT INTO `order` (
+    INSERT INTO "order" (
       orderNo, productNameSnapshot, unitPrice, quantity, amount, contactType,
       paymentProvider, deliveryTypeSnapshot, physicalStockReserved,
       status, paymentStatus, deliveryStatus, paidAt, createdAt, updatedAt
@@ -60,7 +60,7 @@ test("unpaid orders do not consume invoice numbers", async () => {
   const context = createTestDatabase();
   databases.push(context);
   context.sqlite.query(`
-    INSERT INTO `order` (
+    INSERT INTO "order" (
       orderNo, productNameSnapshot, unitPrice, quantity, amount, contactType,
       paymentProvider, deliveryTypeSnapshot, physicalStockReserved,
       status, paymentStatus, deliveryStatus, createdAt, updatedAt
