@@ -16,6 +16,7 @@ import { ledgerToCsv, listLedgerRows } from "./ledger";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
 import {
   recordPrepaymentTopup,
+  recordSupplierWalletRefund,
   recordPlatformFeeFromWallet,
   buildStatementWithOpening,
   exportMonthlySupplierCogsCsv,
@@ -338,24 +339,73 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   description?: string;
   processingFeeMyr?: number;
   paymentChannel?: string;
+  fundedBy?: "company" | "owner";
 }) => {
   const { database, user } = await requireAdminSecure();
   if (!input?.invoiceRef?.trim()) appError("VALIDATION_FAILED");
-  if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) appError("VALIDATION_FAILED");
+  if (!Number.isFinite(input.amountMyr) || input.amountMyr <= 0) appError("VALIDATION_FAILED");
+  const supplierKey = (input.supplierKey || "moogold").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey)) appError("VALIDATION_FAILED");
+  if (input.fundedBy !== undefined && input.fundedBy !== "company" && input.fundedBy !== "owner") {
+    appError("VALIDATION_FAILED");
+  }
   const fee = Number(input.processingFeeMyr) || 0;
   if (fee < 0) appError("VALIDATION_FAILED");
   const entryDate = input.entryDate ? new Date(input.entryDate) : new Date();
   if (Number.isNaN(entryDate.getTime())) appError("DATE_INVALID");
-  return recordPrepaymentTopup(database, {
+  const result = await recordPrepaymentTopup(database, {
     entryDate,
     amountMyr: input.amountMyr,
     invoiceRef: input.invoiceRef.trim(),
-    supplierKey: (input.supplierKey || "moogold").trim(),
+    supplierKey,
     description: input.description,
     processingFeeMyr: fee > 0 ? fee : undefined,
     paymentChannel: input.paymentChannel?.trim() || undefined,
+    fundedBy: input.fundedBy ?? "company",
     createdBy: user.id,
   });
+  await writeAuditLog(database, {
+    actorUserId: user.id,
+    action: "SUPPLIER_PREPAYMENT_TOPUP",
+    entityType: "acctGeneralLedger",
+    entityId: result.entryId,
+    after: result,
+  });
+  return result;
+});
+
+export const onRecordSupplierWalletRefund = telefuncAction(async (input: {
+  entryDate?: string;
+  amountMyr: number;
+  supplierKey?: string;
+  refundRef?: string;
+  description?: string;
+}) => {
+  const { database, user } = await requireAdminSecure();
+  if (!Number.isFinite(input?.amountMyr) || input.amountMyr <= 0) appError("VALIDATION_FAILED");
+  const supplierKey = (input.supplierKey || "moogold").trim().toLowerCase();
+  if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey)) appError("VALIDATION_FAILED");
+  if ((input.refundRef?.length ?? 0) > 160 || (input.description?.length ?? 0) > 400) {
+    appError("VALIDATION_FAILED");
+  }
+  const entryDate = input.entryDate ? new Date(input.entryDate) : new Date();
+  if (Number.isNaN(entryDate.getTime())) appError("DATE_INVALID");
+  const result = await recordSupplierWalletRefund(database, {
+    entryDate,
+    amountMyr: input.amountMyr,
+    supplierKey,
+    refundRef: input.refundRef?.trim() || undefined,
+    description: input.description?.trim() || undefined,
+    createdBy: user.id,
+  });
+  await writeAuditLog(database, {
+    actorUserId: user.id,
+    action: "SUPPLIER_PREPAYMENT_REFUND",
+    entityType: "acctGeneralLedger",
+    entityId: result.entryId,
+    after: result,
+  });
+  return result;
 });
 
 export const onRecordSupplierPlatformFee = telefuncAction(async (input: {
