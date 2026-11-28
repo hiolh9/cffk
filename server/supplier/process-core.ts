@@ -282,9 +282,8 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     const switches = await getOpsKillSwitches(database);
     if (!switches.autoFulfillEnabled) {
       await db.update(supplierOrder).set({
-        state: "pending",
+        ...(task.state === "pending" ? { lastErrorCode: "auto_fulfill_paused" } : {}),
         nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
-        lastErrorCode: "auto_fulfill_paused",
         updatedAt: new Date(),
       }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
       return { status: "pending" as const, errorCode: "auto_fulfill_paused" };
