@@ -14,7 +14,7 @@
  */
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, supplierAccount, supplierOrder } from "@/database/drizzle/schema";
+import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { acctGeneralLedger } from "@/database/drizzle/schema-settlement";
 import { round2 } from "@/server/accounting/fx";
 
@@ -159,10 +159,14 @@ export async function recordSupplierWalletRefund(
   const signed = amount > 0 ? amount : -amount;
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
-  const refTag = input.refundRef?.trim() ? ` ref ${input.refundRef.trim()}` : "";
+  const refundRef = input.refundRef?.trim().replace(/[\[\]]/g, "").slice(0, 160);
+  const refTag = refundRef ? ` [refund-ref:${refundRef.toLowerCase()}]` : "";
   const desc =
-    (input.description?.trim() || `Supplier prepaid wallet refund${refTag}`) +
-    ` [supplier:${input.supplierKey.trim().toLowerCase()}] [Prepayment_Refund]`;
+    (input.description?.trim() || "Supplier prepaid wallet refund") +
+    (refundRef ? ` ref ${refundRef}` : "") +
+    ` [supplier:${input.supplierKey.trim().toLowerCase()}]` +
+    refTag +
+    " [Prepayment_Refund]";
   await db.insert(acctGeneralLedger).values({
     entryId,
     entryDate: input.entryDate,
@@ -313,11 +317,11 @@ async function sumApiCogsMyr(
     .select({
       cogsAmountMyrCents: order.cogsAmountMyrCents,
       cogsSource: order.cogsSource,
-      provider: supplierAccount.provider,
+      provider: supplierBinding.provider,
     })
     .from(supplierOrder)
     .innerJoin(order, eq(order.id, supplierOrder.orderId))
-    .innerJoin(supplierAccount, eq(supplierAccount.id, supplierOrder.selectedAccountId))
+    .innerJoin(supplierBinding, eq(supplierBinding.id, supplierOrder.supplierBindingId))
     .where(and(...conditions));
 
   let sum = 0;
