@@ -25,12 +25,14 @@ export async function refundAdminOrder(
     appError("ORDER_NOT_PAID");
   }
 
+  let supplierTask: { state: string; upstreamOrderId: string | null } | undefined;
   if (record.fulfillmentSourceSnapshot === "SUPPLIER") {
     const [task] = await db.select({
       state: supplierOrder.state,
       upstreamOrderId: supplierOrder.upstreamOrderId,
     }).from(supplierOrder).where(eq(supplierOrder.orderId, record.id)).limit(1);
-    if (task && !["supplied", "failed", "refunded"].includes(task.state)) {
+    supplierTask = task;
+    if (task && ["submitting", "processing", "uncertain"].includes(task.state)) {
       appError("SUPPLIER_ORDER_RECONCILIATION_REQUIRED");
     }
   }
@@ -47,6 +49,9 @@ export async function refundAdminOrder(
   if (refundMajor <= 0 || refundMajor > remaining + 1e-6) appError("ACCT_REFUND_AMOUNT_INVALID");
 
   const isFull = refundMajor >= remaining - 1e-6;
+  if (supplierTask?.state === "pending" && !isFull) {
+    appError("SUPPLIER_ORDER_FULL_REFUND_REQUIRED");
+  }
   const type = input.type === "VOID" ? "VOID" : "REFUND";
   const refundCents = currency === "JPY" ? Math.round(refundMajor) : Math.round(refundMajor * 100);
   const newRefundCents = Number(record.refundAmountCents ?? 0) + refundCents;
@@ -65,9 +70,13 @@ export async function refundAdminOrder(
     })
     .where(eq(order.id, record.id));
 
-  if (isFull && record.fulfillmentSourceSnapshot === "SUPPLIER") {
+  if (
+    isFull
+    && supplierTask
+    && ["pending", "supplied", "failed"].includes(supplierTask.state)
+  ) {
     await db.update(supplierOrder).set({ state: "refunded", nextRetryAt: null, updatedAt: now })
-      .where(and(eq(supplierOrder.orderId, record.id), eq(supplierOrder.state, "supplied")));
+      .where(and(eq(supplierOrder.orderId, record.id), eq(supplierOrder.state, supplierTask.state)));
   }
 
   let accounting: unknown = null;
