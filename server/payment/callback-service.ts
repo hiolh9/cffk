@@ -6,7 +6,7 @@ import { PaymentLogService } from "./log-service";
 import { paymentRepository } from "./repository";
 import { getProviderDefinition } from "./registry";
 import type { PaymentProviderKind } from "./registry";
-import { claimPaymentWebhookEvent } from "./webhook-events";
+import { claimPaymentWebhookEvent, releasePaymentWebhookEvent } from "./webhook-events";
 
 export function paymentCallbackResponse(ok: boolean) {
   return { body: ok ? "success" : "fail", contentType: "text/plain", status: ok ? 200 : 400 };
@@ -58,7 +58,7 @@ export class PaymentCallbackService {
     const orderNo = result.orderNo;
 
     // Event-level idempotency: duplicate webhooks ack success without re-confirming.
-    const isFirstEvent = await claimPaymentWebhookEvent(this.database, {
+    const webhookEvent = {
       provider,
       orderNo,
       orderId: record.id,
@@ -66,7 +66,8 @@ export class PaymentCallbackService {
       status: result.status,
       amount: result.amount,
       headers: input.headers,
-    });
+    };
+    const isFirstEvent = await claimPaymentWebhookEvent(this.database, webhookEvent);
     if (!isFirstEvent) {
       await logs.writeBestEffort({
         orderId: record.id,
@@ -84,12 +85,14 @@ export class PaymentCallbackService {
     try {
       const outcome = await new PaymentFlowService(this.database, this.runtime).confirm(orderNo, "CALLBACK", result.amount, attempt!.id);
       if (outcome === "NOT_PAYABLE") {
+        await releasePaymentWebhookEvent(this.database, webhookEvent);
         await logs.writeBestEffort({ orderId: record.id, provider, orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CALLBACK_NOT_PAYABLE", payload: input.payload });
         return this.response(provider, false, input);
       }
       await logs.writeBestEffort({ orderId: record.id, provider, orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "VERIFIED", message: outcome, payload: input.payload });
       return this.response(provider, outcome === "CONFIRMED" || outcome === "DELIVERY_PENDING" || outcome === "DELIVERY_FAILED" || outcome === "ALREADY_PAID" || outcome === "PAYMENT_EXCEPTION", input);
     } catch (cause) {
+      await releasePaymentWebhookEvent(this.database, webhookEvent);
       reportUnexpectedServerError("payment-callback-confirm", cause, { provider, orderNo });
       await logs.writeBestEffort({ orderId: record.id, provider, orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CONFIRM_FAILED", payload: input.payload });
       return this.response(provider, false, input);
