@@ -7,6 +7,7 @@ import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push
 import { parseTelegramProviderConfig, sendTelegramPush } from "@/server/push/telegram-provider";
 import { buildSmtpMessage, buildSmtpTransport, parseEmailApiSuccessResponse, PUSH_MAX_ATTEMPTS, pushRetryDelayMs, renderPushTemplate, smtpSendError } from "@/lib/push-utils";
 import { sanitizeDatabaseLogText } from "@/server/database-log-sanitizer";
+import { ensureOrderInvoiceNo } from "@/server/accounting/invoice";
 
 import type { PushChannel, PushDispatchInput, PushDispatchResult, PushRecipient } from "./types";
 
@@ -487,6 +488,8 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
     db
       .select({
         orderNo: order.orderNo,
+        invoiceNo: order.invoiceNo,
+        paymentStatus: order.paymentStatus,
         ownerUserId: order.ownerUserId,
         contactEmail: order.contactValue,
         productName: order.productNameSnapshot,
@@ -517,6 +520,18 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   ]);
   if (!record) return null;
 
+  let invoiceNo = record.invoiceNo || "";
+  if (record.paymentStatus === "PAID" && !invoiceNo) {
+    try {
+      invoiceNo = (await ensureOrderInvoiceNo(database, orderId)) || "";
+    } catch (cause) {
+      console.error("order-email-invoice-number", {
+        orderId,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+  }
+
   const currency = (record.currency || "MYR").toUpperCase();
   const amountFormatted = formatMoneyMinor(record.amount, currency);
   const snapshots = deliveries.flatMap((item) =>
@@ -540,6 +555,7 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   return {
     siteName: settings?.siteName || "Sparkpay",
     orderNo: record.orderNo,
+    invoiceNo,
     contactEmail: record.contactEmail || "未提供",
     productName: record.productName,
     quantity: record.quantity,
