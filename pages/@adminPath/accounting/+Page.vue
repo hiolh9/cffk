@@ -36,12 +36,13 @@
     </AdminDataTable>
 
     <Dialog v-model:open="manualOpen">
-      <DialogContent class="max-w-md">
+      <DialogContent class="max-w-md max-h-[calc(100dvh-2rem)] overflow-hidden grid-rows-[auto_minmax(0,1fr)_auto]">
         <DialogHeader>
           <DialogTitle>手动开单（银行直转）</DialogTitle>
           <DialogDescription>手续费强制为 0。保存后标记已支付并自动履约（含供应商 API）。</DialogDescription>
         </DialogHeader>
-        <div class="grid gap-3">
+        <div class="min-h-0 overflow-y-auto overscroll-contain pr-1">
+          <div class="grid gap-3">
           <div class="grid gap-2">
             <Label>查找商品 / SKU / SKU ID</Label>
             <div class="flex gap-2">
@@ -50,7 +51,7 @@
                 {{ loadingManualSkuOptions ? "搜索中..." : "搜索" }}
               </Button>
             </div>
-            <div class="max-h-52 overflow-y-auto rounded-md border">
+            <div class="max-h-40 overflow-y-auto overscroll-contain rounded-md border">
               <button
                 v-for="sku in manualSkuOptions"
                 :key="sku.id"
@@ -96,12 +97,13 @@
               <option value="JPY">JPY</option>
             </select>
           </div>
-          <div class="grid gap-1">
-            <Label>备注</Label>
-            <Input v-model="manual.note" />
+            <div class="grid gap-1">
+              <Label>备注</Label>
+              <Input v-model="manual.note" />
+            </div>
           </div>
         </div>
-        <DialogFooter>
+        <DialogFooter class="shrink-0 border-t pt-3">
           <Button variant="outline" @click="manualOpen = false">取消</Button>
           <Button :disabled="saving || !manual.productSkuId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
         </DialogFooter>
