@@ -62,7 +62,8 @@
                 <span class="font-medium">{{ sku.productName }} · {{ sku.skuName }}</span>
                 <span class="text-xs text-muted-foreground">SKU #{{ sku.id }} · {{ sku.fulfillmentSource }} · RM {{ (sku.price / 100).toFixed(2) }} · 数量 {{ sku.minBuy }}–{{ sku.maxBuy }}</span>
               </button>
-              <p v-if="!manualSkuOptions.length && manualSkuSearchDone && !loadingManualSkuOptions" class="px-3 py-4 text-center text-sm text-muted-foreground">没有找到可开单的启用 SKU。</p>
+              <p v-if="manualSkuSearchError" class="px-3 py-4 text-center text-sm text-destructive">{{ manualSkuSearchError }}</p>
+              <p v-else-if="!manualSkuOptions.length && manualSkuSearchDone && !loadingManualSkuOptions" class="px-3 py-4 text-center text-sm text-muted-foreground">没有找到可开单的启用 SKU。</p>
               <p v-else-if="!manualSkuOptions.length && loadingManualSkuOptions" class="px-3 py-4 text-center text-sm text-muted-foreground">正在读取 SKU…</p>
             </div>
             <p v-if="manualSkuLabel" class="text-xs text-muted-foreground">已选择：{{ manualSkuLabel }}</p>
@@ -164,6 +165,7 @@ const manualSkuLabel = ref("");
 const manualSkuSearch = ref("");
 const manualSkuOptions = ref<ManualSkuOption[]>([]);
 const manualSkuSearchDone = ref(false);
+const manualSkuSearchError = ref("");
 const loadingManualSkuOptions = ref(false);
 const manualFieldsError = ref("");
 const loadingManualFields = ref(false);
@@ -173,6 +175,12 @@ async function openManualOrder() {
   manualSkuSearch.value = "";
   manualSkuOptions.value = [];
   manualSkuSearchDone.value = false;
+  manualSkuSearchError.value = "";
+  manual.productSkuId = 0;
+  manualSkuLabel.value = "";
+  manualBuyerFields.value = [];
+  manual.validateFields = {};
+  manualFieldsError.value = "";
   void searchManualSkus();
 }
 
@@ -185,6 +193,11 @@ async function searchManualSkus() {
     );
     manualSkuOptions.value = result.items;
     manualSkuSearchDone.value = true;
+    manualSkuSearchError.value = "";
+  } catch {
+    manualSkuOptions.value = [];
+    manualSkuSearchDone.value = true;
+    manualSkuSearchError.value = "搜索 SKU 失败，请重试。";
   } finally {
     loadingManualSkuOptions.value = false;
   }
