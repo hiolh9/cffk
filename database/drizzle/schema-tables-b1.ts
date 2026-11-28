@@ -24,12 +24,18 @@ export const orderDelivery = sqliteTable(
   "orderDelivery",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
-    orderId: integer("orderId").notNull().references(() => order.id, { onDelete: "cascade" }),
-    content: text("content").notNull(),
-    deliveredAt: integer("deliveredAt", { mode: "timestamp_ms" }),
+    orderId: integer("orderId").notNull().references(() => order.id),
+    deliveryType: text("deliveryType").notNull(),
+    attemptToken: text("attemptToken").notNull(),
+    contentSnapshot: text("contentSnapshot"),
+    errorCode: text("errorCode"),
+    status: text("status", { enum: ["SUCCESS", "FAILED"] }).notNull().default("SUCCESS"),
     createdAt,
   },
-  (table) => [index("orderDelivery_orderId_idx").on(table.orderId)],
+  (table) => [
+    uniqueIndex("orderDelivery_attemptToken_unique").on(table.attemptToken),
+    index("orderDelivery_orderId_createdAt_idx").on(table.orderId, table.createdAt),
+  ],
 );
 
 export const paymentAttempt = sqliteTable(
