@@ -19,6 +19,10 @@ export type BuyerFormField = {
   required?: boolean;
   placeholder?: string;
   options?: BuyerFormFieldOption[];
+  /** Exact upstream parameter name, e.g. MooGold's `User ID`. */
+  supplierKey?: string;
+  /** Whether this value is forwarded to the fulfillment provider. */
+  passToSupplier?: boolean;
 };
 
 export type BuyerFormDefinition = {
@@ -95,6 +99,8 @@ function normalizeFieldsList(list: unknown[]): BuyerFormField[] {
       required: Boolean(f.required),
       placeholder: asString(f.placeholder) || undefined,
       options: options?.length ? options : undefined,
+      supplierKey: asString(f.supplierKey) || undefined,
+      passToSupplier: f.passToSupplier !== false,
     });
   });
 
@@ -163,4 +169,20 @@ export function validateBuyerFormValues(
     if (v) out[f.key] = v;
   }
   return out;
+}
+
+/** Convert internal buyer field keys into provider parameter names. */
+export function mapBuyerFormValuesToSupplier(
+  def: BuyerFormDefinition,
+  values: Record<string, string> | null | undefined,
+): Record<string, string> {
+  const mapped: Record<string, string> = {};
+  for (const field of def.fields) {
+    if (field.passToSupplier === false) continue;
+    const value = asString(values?.[field.key]);
+    if (!value) continue;
+    const supplierKey = asString(field.supplierKey) || field.key;
+    if (supplierKey) mapped[supplierKey] = value;
+  }
+  return mapped;
 }
