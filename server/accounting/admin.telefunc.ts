@@ -282,12 +282,14 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch (e) {
     console.error("tax-category-manual", e);
   }
+  let supplierFulfillmentException = false;
   try {
     if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, created.id);
       if (supplierTask?.id) {
         await processSupplierOrder(database, supplierTask.id, runtime);
       } else {
+        supplierFulfillmentException = true;
         await db.update(order).set({
           status: "CLOSED",
           deliveryStatus: "FAILED",
@@ -314,11 +316,13 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     console.error("manual bank fulfill", cause);
   }
   try {
-    await enqueueOrderEvent(database, {
-      eventKey: `manual-bank-order-paid:${created.id}`,
-      orderId: created.id,
-      scene: "ORDER_PAID",
-    });
+    if (!supplierFulfillmentException) {
+      await enqueueOrderEvent(database, {
+        eventKey: `manual-bank-order-paid:${created.id}`,
+        orderId: created.id,
+        scene: "ORDER_PAID",
+      });
+    }
     await notifyOrderEmailEvents(database, runtime);
   } catch {
     /* non-fatal */
