@@ -337,7 +337,7 @@ async function internalOnSaveProduct(input: {
       : null,
     taxCategory:
       input.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods",
-    status: input.status,
+    status: savedProductStatus,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
     updatedAt: new Date(),
   };
@@ -430,7 +430,7 @@ async function internalOnSetProductStatus(input: { id: number; status: ProductSt
     // older import. Only enabled bindings are publishable; inactive legacy
     // rows must not block re-publishing the valid SKU set.
     const publishableSkus = isSupplierProduct
-      ? skus.filter((sku) => boundSupplierSkuIds.has(sku.id))
+      ? skus.filter((sku) => sku.status === "ACTIVE" && boundSupplierSkuIds.has(sku.id))
       : skus.filter((sku) => sku.status === "ACTIVE");
     if (!current.categoryId || !current.slug || !publishableSkus.length) appError("PRODUCT_PUBLISH_REJECTED");
     for (const sku of publishableSkus) {
@@ -439,10 +439,6 @@ async function internalOnSetProductStatus(input: { id: number; status: ProductSt
         if (sku.deliveryType !== "SUPPLIER") appError("SUPPLIER_FULFILLMENT_INVALID");
         await assertSupplierSkuPublishable(db, sku.id);
       } else if (sku.deliveryType === "FIXED_CARD" && !sku.fixedDeliveryContent?.trim()) appError("PRODUCT_PUBLISH_REJECTED");
-    }
-    if (isSupplierProduct) {
-      const now = new Date();
-      for (const sku of publishableSkus) await db.update(productSku).set({ status: "ACTIVE", updatedAt: now }).where(eq(productSku.id, sku.id));
     }
   }
   const result = await db.update(productV2).set({ status: input.status, updatedAt: new Date() }).where(and(eq(productV2.id, input.id), eq(productV2.status, current.status))).returning();
@@ -502,15 +498,17 @@ async function internalOnSaveSupplierProductPresentation(input: {
   const now = new Date();
   const enabledBindingRows = await db.select({ productSkuId: supplierBinding.productSkuId }).from(supplierBinding).where(and(inArray(supplierBinding.productSkuId, currentSkus.map((sku) => sku.id)), eq(supplierBinding.enabled, true)));
   const boundSkuIds = new Set(enabledBindingRows.map((row) => row.productSkuId));
-  if (input.status === "ACTIVE") {
-    // Older supplier imports created their bound SKUs as INACTIVE. A valid
-    // enabled binding is the source of truth when publishing such products.
-    const activeSkus = normalizedSkus.filter((sku) => boundSkuIds.has(sku.id));
-    if (!activeSkus.length) appError("PRODUCT_PUBLISH_REJECTED");
+  const activeSkus = normalizedSkus.filter((sku) => sku.status === "ACTIVE" && boundSkuIds.has(sku.id));
+  // Disabling the last active SKU also takes the parent product offline.
+  const savedProductStatus: ProductStatus = input.status === "ACTIVE" && activeSkus.length === 0
+    ? "INACTIVE"
+    : input.status;
+  if (savedProductStatus === "ACTIVE") {
     for (const sku of activeSkus) await assertSupplierSkuPublishable(db, sku.id);
   }
   for (const sku of normalizedSkus) {
-    const status = input.status === "ACTIVE" && boundSkuIds.has(sku.id) ? "ACTIVE" : sku.status;
+    // An unbound supplier SKU cannot be sold, regardless of its draft status.
+    const status = boundSkuIds.has(sku.id) ? sku.status : "INACTIVE";
     await db.update(productSku).set({ name: sku.name, price: sku.price, status, sort: sku.sort, updatedAt: now }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
   }
   const [saved] = await db.update(productV2).set({
