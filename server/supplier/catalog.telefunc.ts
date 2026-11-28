@@ -50,7 +50,7 @@ function parseSupplierSourceInput(input: unknown, withSearch = false) {
 export const onListSupplierProducts = telefuncAction(async (input: unknown) => {
   const { db } = requireAdmin();
   const source = parseSupplierSourceInput(input, true);
-  return fetchSupplierCatalog(db, source, source.search, source.page, 50, source.forceRefresh);
+  return fetchSupplierCatalog(db, source, source.search, source.page, 20, source.forceRefresh);
 });
 
 export const onGetSupplierSourceBindingCount = telefuncAction(async (input: unknown) => {
