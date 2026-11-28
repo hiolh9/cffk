@@ -170,14 +170,10 @@ export async function applySupplierCostToOrder(
 
   let cogsMyr = major;
   if (ccy !== "MYR") {
-    try {
-      const { rate } = await resolveTransactionFxRate(database, ccy, transactionTime);
-      cogsMyr = major * rate;
-    } catch {
-      // Do not incorrectly treat foreign currency as MYR. Keep the original
-      // amount below and leave MYR COGS at zero until an FX rate is available.
-      cogsMyr = 0;
-    }
+    // Missing FX must stay retryable. Recording zero MYR COGS would make a
+    // completed supplier order look fully accounted when it is not.
+    const { rate } = await resolveTransactionFxRate(database, ccy, transactionTime);
+    cogsMyr = major * rate;
   }
 
   const cogsSource = ccy === "MYR" ? "LOCAL_PREPAID" as const : "CROSS_BORDER" as const;
