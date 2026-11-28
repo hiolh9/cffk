@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { order } from "@/database/drizzle/schema";
+import { order, supplierOrder } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
 import { appError } from "@/lib/app-error";
 import { markAcctSaleRefundOrVoid } from "@/server/accounting/settlement";
@@ -23,6 +23,16 @@ export async function refundAdminOrder(
   if (!record) appError("ORDER_NOT_FOUND");
   if (record.paymentStatus !== "PAID" && record.paymentStatus !== "PARTIAL_REFUNDED") {
     appError("ORDER_NOT_PAID");
+  }
+
+  if (record.fulfillmentSourceSnapshot === "SUPPLIER") {
+    const [task] = await db.select({
+      state: supplierOrder.state,
+      upstreamOrderId: supplierOrder.upstreamOrderId,
+    }).from(supplierOrder).where(eq(supplierOrder.orderId, record.id)).limit(1);
+    if (task && !["supplied", "failed", "refunded"].includes(task.state)) {
+      appError("SUPPLIER_ORDER_RECONCILIATION_REQUIRED");
+    }
   }
 
   const currency = (record.currency || "MYR").toUpperCase();
@@ -54,6 +64,11 @@ export async function refundAdminOrder(
       updatedAt: now,
     })
     .where(eq(order.id, record.id));
+
+  if (isFull && record.fulfillmentSourceSnapshot === "SUPPLIER") {
+    await db.update(supplierOrder).set({ state: "refunded", nextRetryAt: null, updatedAt: now })
+      .where(and(eq(supplierOrder.orderId, record.id), eq(supplierOrder.state, "supplied")));
+  }
 
   let accounting: unknown = null;
   // Full refund/void: close accounting sale. Partial: order-only until final close.
