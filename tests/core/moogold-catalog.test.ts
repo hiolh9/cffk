@@ -105,6 +105,40 @@ describe("MooGold catalog", () => {
     expect(detailIds).toHaveLength(20);
   });
 
+  test("briefly reuses transient detail failures across adapter instances", async () => {
+    let detailRequests = 0;
+    const now = () => 1_800_000_000_000;
+    const fetcher: typeof fetch = async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/product/list_product")) {
+        return jsonResponse([{ ID: "network-fail-1", post_title: "Network failure product" }]);
+      }
+      if (path.endsWith("/product/product_detail")) {
+        detailRequests += 1;
+        throw new TypeError("socket hang up");
+      }
+      throw new Error(`Unexpected MooGold endpoint: ${path}`);
+    };
+    const makeAdapter = () => new MoogoldAdapter({
+      baseUrl: "https://moogold-negative-cache.example",
+      partnerId: "partner-negative-cache",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      now,
+      fetcher,
+    });
+
+    const first = await makeAdapter().listProducts({ page: 1, pageSize: 10, includeInactive: true });
+    expect(detailRequests).toBe(3);
+    expect(first.products[0]?.detailError).toContain("network request failed");
+
+    const second = await makeAdapter().listProducts({ page: 1, pageSize: 10, includeInactive: true });
+    expect(detailRequests).toBe(3);
+    expect(second.products[0]?.detailError).toBe(first.products[0]?.detailError);
+  });
+
   test("preserves the product in the catalog and exposes MooGold authorization errors", async () => {
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",

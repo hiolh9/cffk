@@ -3,6 +3,47 @@ import { SupplierDomainError } from "../error";
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
 
+function describeFetchCause(cause: unknown): { name: string; detail: string; timedOut: boolean } {
+  const name = cause instanceof Error && cause.name ? cause.name : "UnknownError";
+  const parts: string[] = [];
+  let timedOut = name === "TimeoutError" || name === "AbortError";
+  let current: unknown = cause;
+
+  for (let depth = 0; depth < 3 && current != null; depth += 1) {
+    if (typeof current === "string") {
+      parts.push(current);
+      break;
+    }
+    if (typeof current !== "object") break;
+
+    const record = current as Record<string, unknown>;
+    const code =
+      typeof record.code === "string" || typeof record.code === "number"
+        ? String(record.code)
+        : "";
+    const message = typeof record.message === "string" ? record.message.trim() : "";
+    const nestedName = typeof record.name === "string" ? record.name : "";
+    if (
+      nestedName === "TimeoutError" ||
+      nestedName === "AbortError" ||
+      /timeout|timed out|deadline exceeded/i.test(code) ||
+      /timeout|timed out|deadline exceeded/i.test(message)
+    ) timedOut = true;
+    const part = [code, message].filter(Boolean).join(": ");
+    if (part && !parts.includes(part)) parts.push(part);
+    current = record.cause;
+  }
+
+  const detail = parts
+    .join(" <- ")
+    .replace(/https?:\/\/[^\s"']+/gi, "[url]")
+    .replace(/\b(authorization|auth|secret|partner_?id|api[_-]?key)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]")
+    .replace(/\s+/g, " ")
+    .slice(0, 240);
+
+  return { name, detail, timedOut };
+}
+
 type SupplierFetchOptions = {
   validateDestination?: boolean;
   maxResponseBytes?: number;
@@ -29,14 +70,14 @@ export async function supplierFetchJson(
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   } catch (cause) {
-    const causeName = cause instanceof Error && cause.name ? cause.name : "UnknownError";
-    const timedOut = causeName === "TimeoutError" || causeName === "AbortError";
+    const fetchCause = describeFetchCause(cause);
+    const timedOut = fetchCause.timedOut;
     throw new SupplierDomainError(
       timedOut ? "supplier_request_timeout" : "supplier_network_error",
       timedOut ? 504 : 502,
       timedOut
         ? `${context} timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds`
-        : `${context} network request failed (${causeName})`,
+        : `${context} network request failed (${fetchCause.name}${fetchCause.detail ? `: ${fetchCause.detail}` : ""})`,
     );
   }
   if (response.status >= 300 && response.status < 400) {
