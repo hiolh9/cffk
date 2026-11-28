@@ -32,10 +32,36 @@ async function parseAction(input: unknown) {
 export const onRetrySupplierOrder = telefuncAction(async (input: unknown) => {
   const { id } = await parseAction(input);
   const { database, db, runtime } = await requireAdminSecure();
-  const [task] = await db.select({ id: supplierOrder.id, state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
+  const [task] = await db.select({
+    id: supplierOrder.id,
+    state: supplierOrder.state,
+    upstreamOrderId: supplierOrder.upstreamOrderId,
+  }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
   if (!task) appError("SUPPLIER_ORDER_NOT_FOUND");
   if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
-  await db.update(supplierOrder).set({ nextRetryAt: new Date(), updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
+  if (task.state === "uncertain" && !task.upstreamOrderId) appError("SUPPLIER_REQUEST_UNCERTAIN");
+  if (task.upstreamOrderId) {
+    await db.update(supplierOrder).set({
+      state: "uncertain",
+      nextRetryAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(supplierOrder.id, task.id));
+  } else if (task.state === "failed") {
+    await db.update(supplierOrder).set({
+      state: "pending",
+      selectedAccountId: null,
+      selectedCredentialsRevision: null,
+      accountLockedAt: null,
+      providerRequestNo: null,
+      attemptCount: 0,
+      lastErrorCode: null,
+      lastErrorMessage: null,
+      nextRetryAt: new Date(),
+      updatedAt: new Date(),
+    }).where(eq(supplierOrder.id, task.id));
+  } else {
+    await db.update(supplierOrder).set({ nextRetryAt: new Date(), updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
+  }
   return processSupplierOrder(database, task.id, runtime);
 });
 
