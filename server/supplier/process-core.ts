@@ -218,6 +218,7 @@ async function persistSupplierDelivery(
       orderId: task.orderId,
       selectedAccountId: task.selectedAccountId,
       totalCostMinor: task.totalCostMinor,
+      currency: task.currency,
     });
   } catch (cause) {
     // Delivery is already complete; leave a detailed server log for COGS repair.
