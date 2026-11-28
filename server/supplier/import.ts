@@ -40,8 +40,15 @@ export async function importSupplierProduct(
   if (catalogProduct.id !== input.productId) appError("SUPPLIER_PRODUCT_NOT_FOUND");
   const selected = catalogProduct.skus.filter((sku) => input.skuIds.includes(sku.id));
   if (!selected.length) appError("SUPPLIER_SKU_REQUIRED");
+  if (new Set(selected.map((sku) => sku.name)).size !== selected.length) appError("PRODUCT_SKU_NAME_CONFLICT");
   if (!/^(0|[1-9]\d*)$/.test(input.fixedMarkupMinor) || input.markupBps < 0 || input.markupBps > 1_000_000)
     appError("SUPPLIER_MARKUP_INVALID");
+  const preparedSelected = selected.map((sku, sort) => {
+    const priceMinor = BigInt(markupMinor(sku.costMinor, input.fixedMarkupMinor, input.markupBps));
+    if (priceMinor < 1n || priceMinor > BigInt(Number.MAX_SAFE_INTEGER)) appError("SUPPLIER_MARKUP_INVALID");
+    const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
+    return { sku, sort, price: Number(priceMinor), priceMinor: priceMinor.toString(), purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null };
+  });
 
   const [account] = await db
     .select({ currency: supplierAccount.currency })
@@ -110,11 +117,12 @@ export async function importSupplierProduct(
   }
   if (!localProduct) appError("SUPPLIER_IMPORT_FAILED");
 
-  const currentBindings = await db
+  const productBindings = await db
     .select({
       id: supplierBinding.id,
       upstreamSkuId: supplierBinding.upstreamSkuId,
       productSkuId: supplierBinding.productSkuId,
+      enabled: supplierBinding.enabled,
     })
     .from(supplierBinding)
     .where(
@@ -123,157 +131,140 @@ export async function importSupplierProduct(
         eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
         eq(supplierBinding.protocolVersion, input.protocolVersion),
         eq(supplierBinding.upstreamProductId, input.productId),
-        eq(supplierBinding.enabled, true),
       ),
     );
+
   const selectedSkuIds = new Set(selected.map((sku) => sku.id));
-  const nowForStale = new Date();
-  for (const binding of currentBindings) {
-    if (selectedSkuIds.has(binding.upstreamSkuId)) continue;
-    await db
-      .update(supplierBinding)
-      .set({ enabled: false, updatedAt: nowForStale })
-      .where(eq(supplierBinding.id, binding.id));
-    await db
-      .update(productSku)
-      .set({ status: "INACTIVE", updatedAt: nowForStale })
-      .where(eq(productSku.id, binding.productSkuId));
+  const existingBindingBySku = new Map<string, typeof productBindings[number]>();
+  for (const binding of productBindings) {
+    const previous = existingBindingBySku.get(binding.upstreamSkuId);
+    if (
+      !previous ||
+      (binding.enabled && !previous.enabled) ||
+      (binding.enabled === previous.enabled && binding.id > previous.id)
+    ) {
+      existingBindingBySku.set(binding.upstreamSkuId, binding);
+    }
+  }
+
+  const staleBindings = productBindings.filter(
+    (binding) => binding.enabled && !selectedSkuIds.has(binding.upstreamSkuId),
+  );
+  const writeStatements: Array<Parameters<typeof db.batch>[0][number]> = [];
+
+  if (staleBindings.length) {
+    const staleBindingIds = staleBindings.map((binding) => binding.id);
+    const staleProductSkuIds = staleBindings.map((binding) => binding.productSkuId);
+    writeStatements.push(
+      db
+        .update(supplierBinding)
+        .set({ enabled: false, updatedAt: now })
+        .where(inArray(supplierBinding.id, staleBindingIds)),
+      db
+        .update(productSku)
+        .set({ status: "INACTIVE", updatedAt: now })
+        .where(inArray(productSku.id, staleProductSkuIds)),
+    );
+  }
+
+  const existingSelected = preparedSelected.filter((item) => existingBindingBySku.has(item.sku.id));
+  const newSelected = preparedSelected.filter((item) => !existingBindingBySku.has(item.sku.id));
+
+  for (const item of existingSelected) {
+    const binding = existingBindingBySku.get(item.sku.id)!;
+    writeStatements.push(
+      db
+        .update(productSku)
+        .set({ name: item.sku.name, price: item.price, status: "INACTIVE", updatedAt: now })
+        .where(eq(productSku.id, binding.productSkuId)),
+      db
+        .update(supplierBinding)
+        .set({
+          upstreamProductName: catalogProduct.name,
+          upstreamSkuName: item.sku.name,
+          purchaseContextJson: item.purchaseContextJson,
+          referenceCostMinor: item.sku.costMinor,
+          maxCostMinor: item.priceMinor,
+          stockQuantity: item.sku.stockQuantity,
+          remoteStatus: catalogProduct.active && item.sku.active ? "active" : "inactive",
+          lastSyncedAt: now,
+          lastErrorCode: null,
+          enabled: true,
+          updatedAt: now,
+        })
+        .where(eq(supplierBinding.id, binding.id)),
+    );
   }
 
   const coverImage = catalogProduct.imageUrls[0] ?? null;
   if (!localProduct.coverImage && coverImage) {
-    await db
-      .update(productV2)
-      .set({ coverImage, updatedAt: now })
-      .where(eq(productV2.id, localProduct.id));
+    writeStatements.push(
+      db
+        .update(productV2)
+        .set({ coverImage, updatedAt: now })
+        .where(eq(productV2.id, localProduct.id)),
+    );
   }
 
-  let imported = 0;
-  for (const sku of selected) {
-    try {
-      const priceMinor = BigInt(markupMinor(sku.costMinor, input.fixedMarkupMinor, input.markupBps));
-      if (priceMinor < 1n || priceMinor > BigInt(Number.MAX_SAFE_INTEGER)) appError("SUPPLIER_MARKUP_INVALID");
-      const price = Number(priceMinor);
-      const purchaseContext = sku.purchaseContext ? supplierPurchaseContextSchema.parse(sku.purchaseContext) : undefined;
+  // Keep batches bounded for D1 while collapsing per-SKU updates into a few round trips.
+  const WRITE_BATCH_SIZE = 80;
+  for (let offset = 0; offset < writeStatements.length; offset += WRITE_BATCH_SIZE) {
+    const chunk = writeStatements.slice(offset, offset + WRITE_BATCH_SIZE);
+    await db.batch(chunk as Parameters<typeof db.batch>[0]);
+  }
 
-      const [existingBinding] = await db
-        .select()
-        .from(supplierBinding)
-        .where(
-          and(
-            eq(supplierBinding.provider, input.provider),
-            eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
-            eq(supplierBinding.protocolVersion, input.protocolVersion),
-            eq(supplierBinding.upstreamProductId, input.productId),
-            eq(supplierBinding.upstreamSkuId, sku.id),
-          ),
-        )
-        .limit(1);
-
-      if (existingBinding) {
-        await db
-          .update(productSku)
-          .set({ name: sku.name, price, status: "INACTIVE", updatedAt: now })
-          .where(eq(productSku.id, existingBinding.productSkuId));
-        await db
-          .update(supplierBinding)
-          .set({
-            upstreamProductName: catalogProduct.name,
-            upstreamSkuName: sku.name,
-            purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
-            referenceCostMinor: sku.costMinor,
-            maxCostMinor: priceMinor.toString(),
-            stockQuantity: sku.stockQuantity,
-            remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive",
-            lastSyncedAt: now,
-            lastErrorCode: null,
-            enabled: true,
-            updatedAt: now,
-          })
-          .where(eq(supplierBinding.id, existingBinding.id));
-        imported += 1;
-        continue;
-      }
-
-      const [localSku] = await db
-        .insert(productSku)
-        .values({
+  // New SKUs are inserted in bulk, then their supplier bindings are inserted
+  // in one statement per chunk instead of two database round trips per SKU.
+  const INSERT_CHUNK_SIZE = 30;
+  let imported = existingSelected.length;
+  for (let offset = 0; offset < newSelected.length; offset += INSERT_CHUNK_SIZE) {
+    const chunk = newSelected.slice(offset, offset + INSERT_CHUNK_SIZE);
+    const createdSkus = await db
+      .insert(productSku)
+      .values(
+        chunk.map((item) => ({
           productId: localProduct.id,
-          name: sku.name,
-          price,
-          status: "INACTIVE",
-          fulfillmentSource: "SUPPLIER",
-          deliveryType: "SUPPLIER",
+          name: item.sku.name,
+          price: item.price,
+          status: "INACTIVE" as const,
+          fulfillmentSource: "SUPPLIER" as const,
+          deliveryType: "SUPPLIER" as const,
           physicalStock: null,
           minBuy: 1,
           maxBuy: 1,
-          sort: imported,
+          sort: item.sort,
           createdAt: now,
           updatedAt: now,
-        })
-        .returning();
-      if (!localSku) appError("SUPPLIER_IMPORT_FAILED");
+        })),
+      )
+      .returning({ id: productSku.id, name: productSku.name });
 
-      await db.insert(supplierBinding).values({
-        productSkuId: localSku.id,
+    const createdIdByName = new Map(createdSkus.map((sku) => [sku.name, sku.id]));
+    const bindingValues = chunk.map((item) => {
+      const productSkuId = createdIdByName.get(item.sku.name);
+      if (!productSkuId) appError("SUPPLIER_IMPORT_FAILED");
+      return {
+        productSkuId,
         provider: input.provider,
         normalizedApiOrigin: input.normalizedApiOrigin,
         protocolVersion: input.protocolVersion,
         upstreamProductId: input.productId,
-        upstreamSkuId: sku.id,
+        upstreamSkuId: item.sku.id,
         upstreamProductName: catalogProduct.name,
-        upstreamSkuName: sku.name,
-        purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
-        referenceCostMinor: sku.costMinor,
-        maxCostMinor: priceMinor.toString(),
-        stockQuantity: sku.stockQuantity,
-        remoteStatus: catalogProduct.active && sku.active ? "active" : "inactive",
+        upstreamSkuName: item.sku.name,
+        purchaseContextJson: item.purchaseContextJson,
+        referenceCostMinor: item.sku.costMinor,
+        maxCostMinor: item.priceMinor,
+        stockQuantity: item.sku.stockQuantity,
+        remoteStatus: catalogProduct.active && item.sku.active ? "active" as const : "inactive" as const,
         lastSyncedAt: now,
         enabled: true,
         createdAt: now,
         updatedAt: now,
-      });
-      imported += 1;
-    } catch (err: any) {
-      console.error("[importSupplierProduct sku step failed]", {
-        localProductId: localProduct.id,
-        skuId: sku.id,
-        costMinor: sku.costMinor,
-        purchaseContext: sku.purchaseContext,
-        message: err?.message,
-        causeMessage: err?.cause?.message,
-      });
-      throw err;
-    }
-  }
-
-  const refreshedBindings = await db
-    .select({
-      id: supplierBinding.id,
-      productSkuId: supplierBinding.productSkuId,
-      upstreamSkuId: supplierBinding.upstreamSkuId,
-    })
-    .from(supplierBinding)
-    .where(
-      and(
-        eq(supplierBinding.provider, input.provider),
-        eq(supplierBinding.normalizedApiOrigin, input.normalizedApiOrigin),
-        eq(supplierBinding.protocolVersion, input.protocolVersion),
-        eq(supplierBinding.upstreamProductId, input.productId),
-        eq(supplierBinding.enabled, true),
-      ),
-    );
-  for (const binding of refreshedBindings) {
-    if (!selectedSkuIds.has(binding.upstreamSkuId)) {
-      await db
-        .update(supplierBinding)
-        .set({ enabled: false, updatedAt: now })
-        .where(eq(supplierBinding.id, binding.id));
-      await db
-        .update(productSku)
-        .set({ status: "INACTIVE", updatedAt: now })
-        .where(eq(productSku.id, binding.productSkuId));
-    }
+      };
+    });
+    await db.insert(supplierBinding).values(bindingValues);
+    imported += chunk.length;
   }
 
   if (input.publish) {
