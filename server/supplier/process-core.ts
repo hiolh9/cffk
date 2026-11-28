@@ -62,7 +62,15 @@ async function markAccountFailure(db: ReturnType<typeof createDrizzleDb>, accoun
 }
 
 async function failTask(db: ReturnType<typeof createDrizzleDb>, id: number, code: string, terminal: boolean) {
-  await db.update(supplierOrder).set({ state: terminal ? "failed" : "uncertain", lastErrorCode: code, nextRetryAt: terminal ? null : new Date(Date.now() + RETRY_DELAY_MS), updatedAt: new Date() }).where(eq(supplierOrder.id, id));
+  await db.update(supplierOrder).set({
+    state: terminal ? "failed" : "uncertain",
+    lastErrorCode: code,
+    nextRetryAt: terminal ? null : new Date(Date.now() + RETRY_DELAY_MS),
+    updatedAt: new Date(),
+  }).where(and(eq(supplierOrder.id, id), ne(supplierOrder.state, "supplied")));
+  const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+    .where(eq(supplierOrder.id, id)).limit(1);
+  if (latest?.state === "supplied") return { status: "supplied" as const };
   return { status: terminal ? "failed" as const : "uncertain" as const, errorCode: code };
 }
 
