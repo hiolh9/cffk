@@ -97,7 +97,7 @@ INSERT INTO `emailTemplate` (
   (
     'ORDER_PAID',
     '支付成功通知',
-    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 支付成功","body":"您的订单已支付成功。\n\n订单号：{{orderNo}}\n发票号码：{{invoiceNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n金额：{{amount}}\n备注：{{buyerNote}}\n查询地址：{{queryUrl}}\n\n{{footerText}}","format":"text","variables":["siteName","orderNo","invoiceNo","contactEmail","productName","amount","buyerNote","queryUrl","footerText"]}',
+    '{"subject":"[{{siteName}}] 订单 {{orderNo}} 支付成功","body":"您的订单已支付成功。\n\n订单号：{{orderNo}}\n发票号码：{{invoiceNo}}\n顾客邮箱：{{contactEmail}}\n商品：{{productName}}\n金额：{{amount}}\n备注：{{buyerNote}}\n查询地址：{{queryUrl}}\n\n{{footerText}}","format":"text","variables":["siteName","orderNo","invoiceNo","contactEmail","productName","amount","buyerNote","queryUrl","footerText","sellerName","siteUrl","invoiceDate","productSku","unitPrice","invoiceItems","subtotal","discountTotal","taxSummary","totalAmount","currency","paymentMethod","paymentStatus","buyerNoteSection","orderCustomFields"]}',
     unixepoch('now') * 1000,
     unixepoch('now') * 1000
   ),
@@ -106,7 +106,8 @@ INSERT INTO `emailTemplate` (
     '发票与订单完成通知',
     '{"subject":"[{{sellerName}}] Order {{orderNo}} completed — {{invoiceNo}}","body":"Your order has been completed successfully.\n\nINVOICE DETAILS\nInvoice No: {{invoiceNo}}\nInvoice Date: {{invoiceDate}}\nOrder Number: {{orderNo}}\n\nSELLER DETAILS\nSparkpay Digital Services (202603310655) (PG0596685-T)\nWebsite: {{siteUrl}}\nCustomer Support: {{supportContact}}\n\nCUSTOMER DETAILS\nCustomer Email: {{contactEmail}}\n\nPURCHASE DETAILS\n{{invoiceItems}}\nSubtotal: {{subtotal}}\nDiscount: {{discountTotal}}\nTax: {{taxSummary}}\nTOTAL PAID: {{totalAmount}}\nCurrency: {{currency}}\nPayment Method: {{paymentMethod}}\nPayment Status: {{paymentStatus}}\n\nCUSTOMER-PROVIDED DETAILS\n{{orderCustomFields}}\n\nAdditional Note:\n{{buyerNoteSection}}\n\nDIGITAL FULFILLMENT\n{{fulfillmentSummary}}\n\nOrder Query URL: {{queryUrl}}\n\nThis is an auto-generated email.\n{{footerText}}","format":"text","variables":["siteName","sellerName","siteUrl","orderNo","invoiceNo","invoiceDate","contactEmail","productName","productSku","quantity","unitPrice","invoiceItems","subtotal","discountTotal","taxSummary","totalAmount","currency","paymentMethod","paymentStatus","buyerNote","buyerNoteSection","orderCustomFields","deliveryItems","fulfillmentSummary","queryUrl","footerText","supportContact"]}',
     unixepoch('now') * 1000,
-    unixepoch('now') * 1000  ),
+    unixepoch('now') * 1000
+  ),
   (
     'DELIVERY_FAILED',
     '发货失败通知',
