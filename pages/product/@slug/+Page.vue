@@ -6,7 +6,8 @@
         <PublicNav />
       </div>
     </header>
-    <div class="mt-12 flex min-h-0 flex-1 flex-col overflow-y-auto sm:mt-14">
+    <!-- 手机端：底部留出固定结算栏的高度，避免挡住页脚 -->
+    <div class="mt-12 flex min-h-0 flex-1 flex-col overflow-y-auto max-lg:pb-[calc(5rem_+_env(safe-area-inset-bottom))] sm:mt-14">
       <section class="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-x-6 gap-y-4 px-3 pb-8 pt-3 sm:px-5 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
         <div class="min-w-0 lg:col-start-1 lg:row-start-1">
           <div class="flex items-start gap-3 rounded-xl border border-black/[0.05] bg-white p-3 sm:gap-4 sm:p-4 dark:border-border dark:bg-card">
@@ -42,11 +43,12 @@
         </div>
         <aside class="min-w-0 self-start lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card">
-            <CardHeader class="gap-1 px-5">
+            <!-- 手机端价格已在商品头部和底部按钮显示，这里隐藏以缩短页面 -->
+            <CardHeader class="gap-1 px-5 max-lg:hidden">
               <CardDescription>{{ messages.productCheckout.currentPrice }}</CardDescription>
               <CardTitle class="text-xl font-bold tabular-nums text-brand">{{ priceSymbol }}{{ selectedSku.price }}</CardTitle>
             </CardHeader>
-            <form class="grid min-w-0 gap-3.5" novalidate @submit.prevent="submit">
+            <form id="product-checkout-form" class="grid min-w-0 gap-3.5" novalidate @submit.prevent="submit">
               <CardContent class="grid min-w-0 gap-3.5 px-5">
                 <div v-if="!user" class="rounded-lg border border-brand/20 bg-brand-soft p-3 text-sm leading-6">
                   <a :href="loginHref" class="font-semibold text-brand underline underline-offset-2">{{ messages.productCheckout.signInLink || 'Sign in' }}</a>
@@ -54,12 +56,14 @@
                 </div>
                 <div v-if="data.skus.length > 1" class="grid gap-2 text-sm font-medium">
                   <span>{{ messages.productCheckout.selectSku || 'Select option' }}</span>
-                  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1" role="group">
-                    <Button v-for="sku in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ skuPriceSymbol(sku) }}{{ sku.price }}</Button>
+                  <!-- 手机端两列显示；超过 SKU_COLLAPSED_COUNT 个时默认折叠，桌面端不变 -->
+                  <div class="grid grid-cols-2 gap-2 lg:grid-cols-1" role="group">
+                    <Button v-for="(sku, index) in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :class="isSkuCollapsed(sku, index) ? 'max-lg:hidden' : ''" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ skuPriceSymbol(sku) }}{{ sku.price }}</Button>
                   </div>
+                  <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="h-9 w-full text-xs text-muted-foreground shadow-none lg:hidden" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}</Button>
                 </div>
                 <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
-                <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-10 shadow-none" /></label>
+                <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input id="checkout-contactEmail" v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-10 shadow-none" /></label>
                 <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
                   <FieldLegend>{{ messages.productCheckout.shippingAddress }}</FieldLegend>
                   <Field v-if="addresses.length" class="min-w-0">
@@ -112,12 +116,15 @@
                   <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-destructive">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
                   <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>{{ messages.productCheckout.amountDue }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.finalAmount }}</span></div>
                 </div>
-                <BuyerFormFields v-if="buyerFormFields.length" v-model="formValues" :fields="buyerFormFields" />
+                <div v-if="buyerFormFields.length" ref="buyerFormRef">
+                  <BuyerFormFields v-model="formValues" :fields="buyerFormFields" />
+                </div>
                 <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" class="shadow-none" /></label>
                 <p v-if="eligibilityMessage" class="text-sm text-destructive">{{ eligibilityMessage }}</p>
               </CardContent>
               <CardFooter class="flex-col items-stretch gap-3 px-5">
-                <Button type="submit" class="h-11 w-full rounded-lg bg-primary text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90" :disabled="!user || loading || isOutOfStock || (requiresPayment && !methods.length)">{{ !user ? (messages.productCheckout.loginRequired || 'Sign in first') : loading ? messages.productCheckout.processingOrder : isOutOfStock ? messages.storefront.outOfStock : requiresPayment ? messages.productCheckout.submitAndPay : messages.productCheckout.createFreeOrder }}</Button>
+                <!-- 桌面端：原来的提交按钮；手机端由底部固定栏代替 -->
+                <Button type="submit" class="h-11 w-full rounded-lg bg-primary text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 max-lg:hidden" :disabled="submitDisabled">{{ submitLabel }}</Button>
                 <p class="text-xs leading-5 text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p>
               </CardFooter>
             </form>
@@ -140,6 +147,10 @@
         </div>
       </section>
       <StorefrontFooter />
+    </div>
+    <!-- 手机端底部固定结算栏：按钮内含价格，通过 form 属性提交上面的表单 -->
+    <div class="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white px-3 pt-2.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom))] shadow-[0_-4px_16px_rgba(0,0,0,0.06)] lg:hidden dark:border-border dark:bg-background">
+      <Button type="submit" form="product-checkout-form" class="h-12 w-full rounded-lg bg-primary text-[15px] font-semibold tabular-nums text-primary-foreground shadow-sm hover:bg-primary/90" :disabled="submitDisabled">{{ mobileSubmitLabel }}</Button>
     </div>
     <Dialog :open="Boolean(previewImage)" @update:open="(open) => { if (!open) previewImage = null; }">
       <DialogContent :show-close-button="false" class="w-fit! max-w-[calc(100vw-2rem)]! border-0 bg-transparent p-0 shadow-none sm:max-w-[calc(100vw-4rem)]!" @interact-outside="previewImage = null">
@@ -249,6 +260,20 @@ function skuPriceSymbol(sku: Data["skus"][number]): string {
   return priceSymbol.value;
 }
 
+// 手机端 SKU 折叠：超过这个数量时默认只显示前几个（已选中的始终显示），桌面端不受影响
+const SKU_COLLAPSED_COUNT = 6;
+const skuExpanded = ref(false);
+
+function isSkuCollapsed(sku: Data["skus"][number], index: number): boolean {
+  if (skuExpanded.value || data.skus.length <= SKU_COLLAPSED_COUNT) return false;
+  return index >= SKU_COLLAPSED_COUNT && String(sku.id) !== selectedSkuId.value;
+}
+
+const skuToggleLabel = computed(() => {
+  if (skuExpanded.value) return preferEn.value ? "Show less" : "收起";
+  return preferEn.value ? `Show all ${data.skus.length} options` : `展开全部 ${data.skus.length} 个选项`;
+});
+
 function buyerFormStorageKey(productId: number | string, skuId: number | string) {
   return `cffk:buyer-form:${productId}:${skuId}`;
 }
@@ -328,6 +353,26 @@ const discountApplying = ref(false);
 const discountPreview = ref<{ code: string; originalAmount: number; discountAmount: number; finalAmount: number } | null>(null);
 const eligibilityMessage = ref("");
 
+// 切换 SKU 后旧的优惠预览已不适用，清掉，避免底部按钮显示过期金额
+watch(selectedSkuId, () => { discountPreview.value = null; });
+
+const submitDisabled = computed(
+  () => !user || loading.value || isOutOfStock.value || (requiresPayment.value && !methods.value.length),
+);
+const submitLabel = computed(() => {
+  const m = messages.value.productCheckout;
+  if (!user) return m.loginRequired || "Sign in first";
+  if (loading.value) return m.processingOrder;
+  if (isOutOfStock.value) return messages.value.storefront.outOfStock;
+  return requiresPayment.value ? m.submitAndPay : m.createFreeOrder;
+});
+// 手机端按钮：正常可下单时在文字后面附上应付金额（有优惠则显示优惠后金额）
+const mobileSubmitLabel = computed(() => {
+  if (!user || loading.value || isOutOfStock.value || !requiresPayment.value) return submitLabel.value;
+  const amount = discountPreview.value?.finalAmount ?? selectedSku.value?.price;
+  return `${submitLabel.value} · ${priceSymbol.value}${amount}`;
+});
+
 type SavedAddress = LocalAddress & { id: string | number; isDefault?: boolean };
 const addresses = ref<SavedAddress[]>([]);
 const addressesLoading = ref(false);
@@ -337,6 +382,7 @@ const clearAddressesDialogOpen = ref(false);
 const savingAddress = ref(false);
 const previewImage = ref<{ src: string; alt: string } | null>(null);
 const descriptionRef = ref<HTMLElement | null>(null);
+const buyerFormRef = ref<HTMLElement | null>(null);
 
 const addressSchema = z.object({
   recipientName: z.string().min(1),
@@ -349,7 +395,7 @@ const addressSchema = z.object({
   postalCode: z.string().optional(),
 });
 type AddressForm = z.infer<typeof addressSchema>;
-const { handleSubmit, defineField } = useForm({ validationSchema: toTypedSchema(addressSchema), initialValues: { recipientName: "", phone: "", country: "", province: "", city: "", district: "", addressLine: "", postalCode: "" } });
+const { handleSubmit, defineField, validate: validateAddress } = useForm({ validationSchema: toTypedSchema(addressSchema), initialValues: { recipientName: "", phone: "", country: "", province: "", city: "", district: "", addressLine: "", postalCode: "" } });
 const addressFieldsWithoutPostalCode = [
   { name: "recipientName" as const, label: messages.value.productCheckout.address.recipientName, required: true, autocomplete: "name" },
   { name: "phone" as const, label: messages.value.productCheckout.address.phone, required: true, autocomplete: "tel" },
@@ -383,6 +429,35 @@ function previewDescriptionImage(e: MouseEvent) {
   if (target.tagName === "IMG") previewImage.value = { src: (target as HTMLImageElement).src, alt: (target as HTMLImageElement).alt || data.name };
 }
 
+// 按页面从上到下的顺序，找出第一个没填的必填项（邮箱 → 收货地址 → 买家表单）
+async function findFirstInvalidField(): Promise<HTMLElement | null> {
+  if (!contactValue.value.trim()) return document.getElementById("checkout-contactEmail");
+
+  if (selectedSku.value?.deliveryType === "EXPRESS" && (selectedAddress.value === "new" || !addresses.value.length)) {
+    const { valid, errors } = await validateAddress();
+    if (!valid) {
+      const first = addressFieldsWithoutPostalCode.find((f) => errors[f.name]);
+      return document.getElementById(`checkout-${first?.name ?? "postalCode"}`);
+    }
+  }
+
+  const hasMissingBuyerField = buyerFormFields.value.some(
+    (f) => (f as { required?: boolean }).required && !String(formValues.value[f.key] ?? "").trim(),
+  );
+  if (hasMissingBuyerField) {
+    const root = buyerFormRef.value;
+    const inputs = Array.from(root?.querySelectorAll<HTMLElement>("input:not([type=hidden]), textarea, select") ?? []);
+    return inputs.find((el) => !(el as HTMLInputElement).value) ?? root;
+  }
+  return null;
+}
+
+function scrollToField(el: HTMLElement) {
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  // 等滚动动画走完再聚焦，避免手机键盘弹出时打断滚动
+  window.setTimeout(() => el.focus({ preventScroll: true }), 300);
+}
+
 async function onApplyDiscount() {
   const code = discountCode.value.trim();
   if (!code) return;
@@ -406,6 +481,12 @@ async function submit() {
   }
   if (isOutOfStock.value) {
     toast.error(messages.value.productCheckout.insufficientStock);
+    return;
+  }
+  const invalidField = await findFirstInvalidField();
+  if (invalidField) {
+    toast.error(preferEn.value ? "Please fill in the required fields" : "请先填写必填项");
+    scrollToField(invalidField);
     return;
   }
   loading.value = true;
