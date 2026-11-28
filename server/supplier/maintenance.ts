@@ -2,6 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { supplierAccount, supplierBinding, supplierSyncSettings } from "@/database/drizzle/schema";
 import { createSupplierAdapter } from "./providers/factory";
+import { loadSupplierCredentials } from "./credentials";
 import { normalizeLegacyProtocolVersion } from "./schema";
 
 
@@ -30,7 +31,7 @@ export async function runSupplierMaintenance(database: D1Database, now = new Dat
     try {
       const sourceAccounts = accounts.filter((account) => account.provider === source.provider && account.normalizedApiOrigin === source.normalizedApiOrigin && normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) === source.protocolVersion);
       const account = sourceAccounts[0]!;
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: source.protocolVersion, baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: source.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const bindings = await db.select().from(supplierBinding).where(and(eq(supplierBinding.provider, source.provider), eq(supplierBinding.normalizedApiOrigin, source.normalizedApiOrigin), eq(supplierBinding.protocolVersion, source.protocolVersion), eq(supplierBinding.enabled, true)));
       for (const binding of bindings) {
         const remote = await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);

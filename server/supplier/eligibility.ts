@@ -3,6 +3,7 @@ import { supplierAccount, supplierBinding } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { isSupplierAccountFailure } from "./error";
 import { createSupplierAdapter } from "./providers/factory";
+import { loadSupplierCredentials } from "./credentials";
 import { supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
 import { createDrizzleDb } from "@/database/drizzle";
@@ -45,7 +46,7 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
   let remoteSku: Awaited<ReturnType<ReturnType<typeof createSupplierAdapter>["getSku"]>> | undefined;
   for (const account of accounts) {
     try {
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const connection = await adapter.testConnection();
       await db.update(supplierAccount).set({ balanceMinor: connection.balance.amountMinor, balanceSyncedAt: now, healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
       refreshedAccountIds.push(account.id);
