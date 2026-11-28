@@ -31,13 +31,6 @@ function monthBounds(yearMonth: string): { from: Date; to: Date } {
   return { from, to };
 }
 
-function prevYearMonth(yearMonth: string): string {
-  const { from } = monthBounds(yearMonth);
-  const p = new Date(from);
-  p.setUTCMonth(p.getUTCMonth() - 1);
-  return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
 function supplierMatchSql(supplierKey: string) {
   const key = supplierKey.trim().toLowerCase();
   // Match the explicit supplier tag, not arbitrary text (and avoid LIKE wildcards in keys).
@@ -369,7 +362,7 @@ export async function buildSupplierWalletStatement(
   supplierKey: string,
   openingBalanceOverride?: number | null,
 ): Promise<WalletStatement> {
-  const { from } = monthBounds(yearMonth);
+  const { from, to } = monthBounds(yearMonth);
   const opening =
     openingBalanceOverride != null && Number.isFinite(openingBalanceOverride)
       ? round2(openingBalanceOverride)
@@ -378,7 +371,6 @@ export async function buildSupplierWalletStatement(
   const topupMyr = await sumGl(database, yearMonth, supplierKey, "topup");
   const refundsMyr = await sumGl(database, yearMonth, supplierKey, "refund");
   const platformFeesMyr = await sumGl(database, yearMonth, supplierKey, "platform_fee");
-  const { from, to } = monthBounds(yearMonth);
   const apiDeductionsMyr = await sumApiCogsMyr(database, supplierKey, { from, to });
   const closingBalanceMyr = round2(opening + topupMyr + refundsMyr - apiDeductionsMyr - platformFeesMyr);
 
