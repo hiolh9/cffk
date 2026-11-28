@@ -194,6 +194,69 @@ describe("supplier import", () => {
     }
   });
 
+  test("bulk import reuses disabled bindings and deactivates SKUs that were not selected", async () => {
+    const { database, close } = createTestDatabase();
+    try {
+      const db = createDrizzleDb(database);
+      const now = new Date();
+      await createDefaultCategory(db, now);
+      await db.insert(supplierAccount).values({
+        id: "account-bulk-reimport",
+        ...source,
+        baseUrl: source.normalizedApiOrigin,
+        name: "Primary account",
+        credentialsJson: "{}",
+        enabled: true,
+        balanceMinor: "1000",
+        healthStatus: "healthy",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const multiSkuProduct = {
+        ...catalogProduct,
+        skus: [
+          { id: "sku-a", name: "SKU A", costMinor: "100", stockQuantity: 5, active: true },
+          { id: "sku-b", name: "SKU B", costMinor: "200", stockQuantity: 5, active: true },
+          { id: "sku-c", name: "SKU C", costMinor: "300", stockQuantity: 5, active: true },
+        ],
+      };
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-a", "sku-b", "sku-c"], fixedMarkupMinor: "0", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+      const before = await db.select().from(supplierBinding);
+
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-b"], fixedMarkupMinor: "10", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+
+      let bindings = await db.select().from(supplierBinding);
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-a")).toMatchObject({ enabled: false });
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-b")).toMatchObject({ enabled: true, maxCostMinor: "210" });
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-c")).toMatchObject({ enabled: false });
+
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-c"], fixedMarkupMinor: "20", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+
+      bindings = await db.select().from(supplierBinding);
+      expect(bindings).toHaveLength(3);
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-c")).toMatchObject({
+        id: before.find((binding) => binding.upstreamSkuId === "sku-c")?.id,
+        enabled: true,
+        maxCostMinor: "320",
+      });
+    } finally {
+      close();
+    }
+  });
+
   test("rejects an import when the supplier source has no enabled account", async () => {
     const { database, close } = createTestDatabase();
     try {
