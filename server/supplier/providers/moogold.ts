@@ -37,8 +37,9 @@ export const MOOGOLD_CATEGORY_IDS = [
 ] as const;
 
 const MOOGOLD_CATALOG_CACHE_TTL_MS = 5 * 60_000;
-const MOOGOLD_DETAIL_CACHE_TTL_MS = 2 * 60_000;
-const MOOGOLD_REQUEST_START_INTERVAL_MS = 650;
+const MOOGOLD_DETAIL_CACHE_TTL_MS = 3 * 60_000;
+const MOOGOLD_DETAIL_FAILURE_CACHE_TTL_MS = 20_000;
+const MOOGOLD_REQUEST_START_INTERVAL_MS = 600;
 const MOOGOLD_MAX_CONCURRENT_REQUESTS = 2;
 const MOOGOLD_RATE_LIMIT_COOLDOWN_MS = 5_000;
 
@@ -55,6 +56,7 @@ type RequestState = {
 // Worker isolate; it is not a substitute for durable KV/DB caching across isolates.
 const sharedCatalogCache = new Map<string, CatalogSnapshot>();
 const sharedDetailCache = new Map<string, { at: number; product: SupplierProduct }>();
+const sharedDetailFailureCache = new Map<string, { at: number; product: SupplierProduct }>();
 const sharedRequestStates = new Map<string, RequestState>();
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -163,7 +165,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
   /**
    * Reserve a request slot with a maximum of two in-flight calls and a
-   * conservative 650ms minimum between request starts.
+   * conservative 600ms minimum between request starts.
    */
   private async acquireRequestSlot(): Promise<() => void> {
     const state = this.requestState;
@@ -506,11 +508,8 @@ export class MoogoldAdapter implements SupplierAdapter {
       throw firstCategoryError;
     }
 
-    // A successful directory refresh invalidates detail snapshots for this account.
-    const detailPrefix = `${this.cacheScope}|`;
-    for (const key of sharedDetailCache.keys()) {
-      if (key.startsWith(detailPrefix)) sharedDetailCache.delete(key);
-    }
+    // Product details have their own short TTL. Keep still-fresh details when
+    // the product-ID directory refreshes to avoid an unnecessary detail burst.
     sharedCatalogCache.set(this.cacheScope, { at: now, shells, warnings });
     return { shells, warnings };
   }
@@ -556,8 +555,16 @@ export class MoogoldAdapter implements SupplierAdapter {
         const cached = sharedDetailCache.get(cacheKey);
         if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
         if (cached) sharedDetailCache.delete(cacheKey);
+
+        const failedCached = sharedDetailFailureCache.get(cacheKey);
+        if (failedCached && now - failedCached.at < MOOGOLD_DETAIL_FAILURE_CACHE_TTL_MS) {
+          return failedCached.product;
+        }
+        if (failedCached) sharedDetailFailureCache.delete(cacheKey);
+
         try {
           const product = await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
+          sharedDetailFailureCache.delete(cacheKey);
           sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
           if (sharedDetailCache.size > 5_000) {
             const oldestKey = sharedDetailCache.keys().next().value;
@@ -567,7 +574,7 @@ export class MoogoldAdapter implements SupplierAdapter {
         } catch (cause) {
           // Preserve the product shell and the supplier error so that the admin
           // catalog can explain why this product has no importable SKU.
-          return {
+          const failedProduct = {
             id: shell.id,
             name: shell.name,
             description: "",
@@ -577,6 +584,30 @@ export class MoogoldAdapter implements SupplierAdapter {
             skus: [],
             detailError: cause instanceof Error ? cause.message : "Unable to load MooGold product details",
           } satisfies SupplierProduct;
+
+          const transientFailure =
+            cause instanceof SupplierDomainError &&
+            [
+              "supplier_network_error",
+              "supplier_request_timeout",
+              "supplier_response_read_failed",
+              "supplier_rate_limited",
+              "supplier_upstream_error",
+              "supplier_request_uncertain",
+            ].includes(cause.code);
+          if (transientFailure) {
+            // Avoid repeating the same three-attempt failure burst on every
+            // immediate admin refresh. Successful details are cached separately.
+            sharedDetailFailureCache.set(cacheKey, {
+              at: this.input.now?.() ?? Date.now(),
+              product: failedProduct,
+            });
+            if (sharedDetailFailureCache.size > 1_000) {
+              const oldestKey = sharedDetailFailureCache.keys().next().value;
+              if (oldestKey) sharedDetailFailureCache.delete(oldestKey);
+            }
+          }
+          return failedProduct;
         }
       }));
       results.splice(offset, details.length, ...details);
