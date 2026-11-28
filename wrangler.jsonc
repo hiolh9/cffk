@@ -3,6 +3,9 @@
   "name": "cffk",
   "compatibility_date": "2026-03-12",
   "main": "vike:server-entry",
+  "vars": {
+    "TURNSTILE_SITE_KEY": "你的_真实_Turnstile_Site_Key"
+  },
   "send_email": [
     {
       "name": "EMAIL"
@@ -22,13 +25,13 @@
   ],
   "compatibility_flags": [
     "nodejs_compat",
-     "global_fetch_strictly_public"
+    "global_fetch_strictly_public"
   ],
   "triggers": {
     "crons": ["* * * * *"]
   },
   "observability": {
-		"enabled": true,
-		"head_sampling_rate": 0.1
-	},
+    "enabled": true,
+    "head_sampling_rate": 0.1
+  }
 }
