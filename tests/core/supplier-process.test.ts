@@ -14,16 +14,16 @@ describe("supplier fulfillment", () => {
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
       sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
       sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
-      sqlite.query("INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, credentialsJson, createdAt, updatedAt) VALUES ('account-1', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', '1.3.1-upstream-v1', 'Account', '{}', ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, currency, credentialsJson, createdAt, updatedAt) VALUES ('account-1', 'dujiao_next', 'https://supplier.example', 'https://supplier.example', '1.3.1-upstream-v1', 'Account', 'MYR', '{}', ?, ?)").run(now, now);
       sqlite.query("INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'dujiao_next', 'https://supplier.example', '1.3.1-upstream-v1', 'product-1', 'sku-1', 'Supplier product', 'SKU', '10', '20', 'active', ?, ?)").run(now, now);
-      sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, selectedAccountId, providerRequestNo, upstreamOrderId, quantity, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 'account-1', 'request-1', NULL, 1, '{\"upstreamSkuId\":\"sku-1\"}', 'processing', ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, deliveryRecordId, selectedAccountId, providerRequestNo, upstreamOrderId, quantity, totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, NULL, 'account-1', 'request-1', NULL, 1, '1000', 'MYR', '{\"upstreamSkuId\":\"sku-1\"}', 'processing', ?, ?)").run(now, now);
 
       const first = await completeSupplierOrderFromCallback(database, 1, "upstream-1", ["CARD-1"]);
       const second = await completeSupplierOrderFromCallback(database, 1, "upstream-1", ["CARD-1"]);
       const db = createDrizzleDb(database);
       const [task] = await db.select({ state: supplierOrder.state, deliveryRecordId: supplierOrder.deliveryRecordId }).from(supplierOrder).where(eq(supplierOrder.id, 1));
       const deliveries = await db.select({ id: orderDelivery.id, content: orderDelivery.contentSnapshot }).from(orderDelivery);
-      const [localOrder] = await db.select({ status: order.status, deliveryStatus: order.deliveryStatus }).from(order);
+      const [localOrder] = await db.select({ status: order.status, deliveryStatus: order.deliveryStatus, cogsAmountMyrCents: order.cogsAmountMyrCents }).from(order);
       const events = await db.select({ eventKey: orderEvent.eventKey, scene: orderEvent.scene, status: orderEvent.status }).from(orderEvent);
 
       expect(first).toEqual({ status: "supplied", duplicate: false });
@@ -32,7 +32,7 @@ describe("supplier fulfillment", () => {
       expect(task?.deliveryRecordId).toBe(deliveries[0]?.id);
       expect(deliveries).toHaveLength(1);
       expect(deliveries[0]?.content).toBe(JSON.stringify(["CARD-1"]));
-      expect(localOrder).toEqual({ status: "DELIVERED", deliveryStatus: "DELIVERED" });
+      expect(localOrder).toEqual({ status: "DELIVERED", deliveryStatus: "DELIVERED", cogsAmountMyrCents: 1000 });
       expect(events).toEqual([{ eventKey: "delivery-success:supplier:1", scene: "DELIVERY_SUCCESS", status: "PENDING" }]);
     } finally {
       close();
