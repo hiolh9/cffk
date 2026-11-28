@@ -69,9 +69,21 @@ async function failTask(db: ReturnType<typeof createDrizzleDb>, id: number, code
     nextRetryAt: terminal ? null : new Date(Date.now() + RETRY_DELAY_MS),
     updatedAt: new Date(),
   }).where(and(eq(supplierOrder.id, id), ne(supplierOrder.state, "supplied")));
-  const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+  const [latest] = await db.select({ state: supplierOrder.state, orderId: supplierOrder.orderId }).from(supplierOrder)
     .where(eq(supplierOrder.id, id)).limit(1);
   if (latest?.state === "supplied") return { status: "supplied" as const };
+  if (terminal && latest?.orderId != null) {
+    await db.update(order).set({
+      status: "FAILED",
+      deliveryStatus: "FAILED",
+      updatedAt: new Date(),
+    }).where(and(
+      eq(order.id, latest.orderId),
+      eq(order.paymentStatus, "PAID"),
+      eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
+      ne(order.status, "CLOSED"),
+    ));
+  }
   return { status: terminal ? "failed" as const : "uncertain" as const, errorCode: code };
 }
 
