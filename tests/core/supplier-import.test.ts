@@ -56,6 +56,27 @@ function mockSupplierPublicationRefresh(balance: string, stock: number) {
 }
 
 describe("supplier import", () => {
+  test("blocks customer checkout when an admin-disabled SKU is opened directly", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'Disabled SKU', 100, 'INACTIVE', 'LOCAL', 'MANUAL', 1, 1, 10, 0, ?, ?)").run(now, now);
+
+      await expect(createOrder(database, {
+        productId: 1,
+        productSkuId: 1,
+        quantity: 1,
+        paymentProvider: "ALIPAY",
+        contactType: "EMAIL",
+        contactValue: "buyer@example.com",
+        allowPendingPayment: true,
+      }, null)).rejects.toMatchObject({ code: "PRODUCT_SKU_NOT_AVAILABLE" });
+    } finally {
+      close();
+    }
+  });
+
   test("records a verified late payment as a closed exception after SKU deactivation", async () => {
     const { database, sqlite, close } = createTestDatabase();
     try {
