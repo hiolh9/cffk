@@ -99,7 +99,7 @@ export const onSearchManualBankOrderSkus = telefuncAction(async (input: { query?
       like(productV2.name, `%${query}%`),
       like(productSku.name, `%${query}%`),
     ];
-    if (/^\\d+$/.test(query)) {
+    if (/^\d+$/.test(query)) {
       const id = Number(query);
       if (Number.isSafeInteger(id) && id > 0) matches.push(eq(productSku.id, id));
     }
@@ -158,6 +158,8 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       productId: productSku.productId,
       name: productSku.name,
       price: productSku.price,
+      minBuy: productSku.minBuy,
+      maxBuy: productSku.maxBuy,
       deliveryType: productSku.deliveryType,
       fulfillmentSource: productSku.fulfillmentSource,
       fixedDeliveryContent: productSku.fixedDeliveryContent,
