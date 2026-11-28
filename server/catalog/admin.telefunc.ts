@@ -526,7 +526,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
     seoTitleEn: optionalText(input.seoTitleEn, 120, "PRODUCT_SEO_TITLE_EN_INVALID"),
     seoDescriptionEn: optionalText(input.seoDescriptionEn, 320, "PRODUCT_SEO_DESCRIPTION_EN_INVALID"),
     purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
-    status: input.status,
+    status: savedProductStatus,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
     updatedAt: now,
   }).where(eq(productV2.id, input.id)).returning();
