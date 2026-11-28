@@ -391,7 +391,7 @@ export async function buildStatementWithOpening(
   database: D1Database,
   yearMonth: string,
   supplierKey: string,
-  openingBalanceMyr: number,
+  openingBalanceMyr?: number | null,
 ) {
   return buildSupplierWalletStatement(database, yearMonth, supplierKey, openingBalanceMyr);
 }
