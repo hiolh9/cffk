@@ -39,7 +39,7 @@ export const MOOGOLD_CATEGORY_IDS = [
 
 const MOOGOLD_CATALOG_CACHE_TTL_MS = 5 * 60_000;
 const MOOGOLD_DETAIL_CACHE_TTL_MS = 2 * 60_000;
-const MOOGOLD_REQUEST_START_INTERVAL_MS = 650;
+const MOOGOLD_REQUEST_START_INTERVAL_MS = 900;
 const MOOGOLD_MAX_CONCURRENT_REQUESTS = 2;
 const MOOGOLD_RATE_LIMIT_COOLDOWN_MS = 5_000;
 
@@ -56,6 +56,7 @@ type RequestState = {
 // Worker isolate; it is not a substitute for durable KV/DB caching across isolates.
 const sharedCatalogCache = new Map<string, CatalogSnapshot>();
 const sharedDetailCache = new Map<string, { at: number; product: SupplierProduct }>();
+const sharedDetailInflight = new Map<string, Promise<SupplierProduct>>();
 const sharedRequestStates = new Map<string, RequestState>();
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -581,11 +582,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       throw firstCategoryError;
     }
 
-    // A successful directory refresh invalidates detail snapshots for this account.
-    const detailPrefix = `${this.cacheScope}|`;
-    for (const key of sharedDetailCache.keys()) {
-      if (key.startsWith(detailPrefix)) sharedDetailCache.delete(key);
-    }
+    // Product detail snapshots are independent of the product-ID directory; keep them cached.
     sharedCatalogCache.set(this.cacheScope, { at: now, shells, warnings });
     return { shells, warnings };
   }
@@ -618,6 +615,32 @@ export class MoogoldAdapter implements SupplierAdapter {
       : new SupplierDomainError("moogold_catalog_failed", 502, "MooGold catalog request failed");
   }
 
+  private async loadCachedDetail(shell: CatalogShell): Promise<SupplierProduct> {
+    const cacheKey = `${this.cacheScope}|${shell.categoryId}:${shell.id}`;
+    const now = this.input.now?.() ?? Date.now();
+    const cached = sharedDetailCache.get(cacheKey);
+    if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
+    if (cached) sharedDetailCache.delete(cacheKey);
+
+    const existing = sharedDetailInflight.get(cacheKey);
+    if (existing) return existing;
+
+    const request = this.detailWithRetry(shell.id, shell.categoryId, shell.name)
+      .then((product) => {
+        sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
+        if (sharedDetailCache.size > 5_000) {
+          const oldestKey = sharedDetailCache.keys().next().value;
+          if (oldestKey) sharedDetailCache.delete(oldestKey);
+        }
+        return product;
+      })
+      .finally(() => {
+        sharedDetailInflight.delete(cacheKey);
+      });
+    sharedDetailInflight.set(cacheKey, request);
+    return request;
+  }
+
   private async loadDetails(
     shells: { id: string; name: string; categoryId: number }[],
   ): Promise<SupplierProduct[]> {
@@ -626,19 +649,8 @@ export class MoogoldAdapter implements SupplierAdapter {
     for (let offset = 0; offset < shells.length; offset += concurrency) {
       const chunk = shells.slice(offset, offset + concurrency);
       const details = await Promise.all(chunk.map(async (shell) => {
-        const cacheKey = `${this.cacheScope}|${shell.categoryId}:${shell.id}`;
-        const now = this.input.now?.() ?? Date.now();
-        const cached = sharedDetailCache.get(cacheKey);
-        if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
-        if (cached) sharedDetailCache.delete(cacheKey);
         try {
-          const product = await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
-          sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
-          if (sharedDetailCache.size > 5_000) {
-            const oldestKey = sharedDetailCache.keys().next().value;
-            if (oldestKey) sharedDetailCache.delete(oldestKey);
-          }
-          return product;
+          return await this.loadCachedDetail(shell);
         } catch (cause) {
           // Preserve the product shell and the supplier error so that the admin
           // catalog can explain why this product has no importable SKU.

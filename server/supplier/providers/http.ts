@@ -30,13 +30,16 @@ export async function supplierFetchJson(
     });
   } catch (cause) {
     const causeName = cause instanceof Error && cause.name ? cause.name : "UnknownError";
+    const causeMessage = cause instanceof Error && cause.message
+      ? cause.message.replace(/[\\r\\n\\t]+/g, " ").slice(0, 180)
+      : "No additional error details";
     const timedOut = causeName === "TimeoutError" || causeName === "AbortError";
     throw new SupplierDomainError(
       timedOut ? "supplier_request_timeout" : "supplier_network_error",
       timedOut ? 504 : 502,
       timedOut
-        ? `${context} timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds`
-        : `${context} network request failed (${causeName})`,
+        ? `${context} timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds (${causeName}: ${causeMessage})`
+        : `${context} network request failed (${causeName}: ${causeMessage})`,
     );
   }
   if (response.status >= 300 && response.status < 400) {
