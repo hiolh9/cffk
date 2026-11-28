@@ -499,6 +499,16 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
       .where(eq(supplierOrder.id, task.id)).limit(1);
     if (latest?.state === "supplied") return { status: "supplied" as const };
+    // A supplier order ID confirms that the upstream purchase was accepted.
+    // Record its COGS even while delivery is still processing; the helper is
+    // idempotent so repeated reconciliation does not duplicate the accounting entry.
+    if (result.upstreamOrderId) {
+      await applySupplierOrderCogs(database, {
+        orderId: task.orderId,
+        selectedAccountId: account.id,
+        totalCostMinor: task.totalCostMinor,
+      });
+    }
     return result.status === "uncertain"
       ? { status: "uncertain" as const, errorCode: result.errorCode }
       : { status: "processing" as const };
