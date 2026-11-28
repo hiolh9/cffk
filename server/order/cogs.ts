@@ -147,7 +147,7 @@ export async function applySupplierCostToOrder(
   input: {
     orderId: number;
     totalCostMinor: string;
-    currency: string;
+    currency?: string;
     currencyDecimals: number;
     provider?: string;
   },
@@ -161,7 +161,7 @@ export async function applySupplierCostToOrder(
 
   const db = createDrizzleDb(database);
   const [paidOrder] = await db
-    .select({ paidAt: order.paidAt, createdAt: order.createdAt })
+    .select({ paidAt: order.paidAt, createdAt: order.createdAt, invoiceNo: order.invoiceNo, orderNo: order.orderNo })
     .from(order)
     .where(eq(order.id, input.orderId))
     .limit(1);
@@ -196,6 +196,12 @@ export async function applySupplierCostToOrder(
     && existing.cogsOriginalCurrency === (ccy === "CNY" ? "CNY" : null)
     && existing.cogsOriginalAmountMinor === expectedOriginalCnyMinor
   ) {
+    const orderIdKey = (paidOrder.invoiceNo || paidOrder.orderNo || "").trim();
+    if (orderIdKey) {
+      await db.update(acctSale)
+        .set({ cogsMyr: round2(expectedCogsCents / 100), updatedAt: new Date() })
+        .where(eq(acctSale.orderId, orderIdKey));
+    }
     return {
       orderId: input.orderId,
       cogsAmountMyrCents: expectedCogsCents,
