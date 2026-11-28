@@ -48,7 +48,8 @@ WHERE `scene` = 'DELIVERY_SUCCESS'
   AND json_type(`templateJson`, '$.variables') = 'array';
 
 UPDATE `emailTemplate`
-SET `templateJson` = json_set(
+SET `name` = '发票与订单完成通知',
+    `templateJson` = json_set(
   `templateJson`,
   '$.subject', '[{{sellerName}}] Order {{orderNo}} completed — {{invoiceNo}}',
   '$.body', 'Your order has been completed successfully.
