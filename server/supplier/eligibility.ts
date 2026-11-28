@@ -46,7 +46,7 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
   for (const account of accounts) {
     try {
       const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
-      const connection = await adapter.testConnection();
+      await adapter.testConnection();
       // Publication verifies connectivity and SKU availability only. Wallet balance is
       // checked live by assertSupplierSkuOrderable when a customer places an order.
       await db.update(supplierAccount).set({ healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
