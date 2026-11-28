@@ -121,9 +121,15 @@ async function internalOnCreatePayment(input: PaymentCreateInput) {
       .limit(1);
     const def = parseBuyerFormJson(product?.buyerFormJson);
     if (def.fields.length) {
-      const checked = validateBuyerFormValues(def, input.formValues);
-      if (!checked.ok) appError(checked.reason === "required" ? "BUYER_FORM_REQUIRED" : "BUYER_FORM_INVALID");
-      input = { ...input, formValues: checked.values };
+      try {
+        const checked = validateBuyerFormValues(def, input.formValues);
+        input = { ...input, formValues: checked };
+      } catch (cause) {
+        if (cause instanceof Error && cause.message.startsWith("BUYER_FORM_REQUIRED:")) {
+          appError("BUYER_FORM_REQUIRED");
+        }
+        throw cause;
+      }
     }
   } catch (cause) {
     if (cause && typeof cause === "object" && "code" in (cause as object)) throw cause;
