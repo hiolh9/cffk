@@ -1,13 +1,14 @@
 import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, orderDelivery, productV2, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { order, orderDelivery, productV2, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapter } from "./providers/factory";
 import { loadSupplierCredentials } from "./credentials";
 import { enqueueOrderEvent } from "@/server/email/order-events";
 import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from "./schema";
 import { applySupplierCostToOrder } from "@/server/order/cogs";
+import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -102,6 +103,19 @@ function parseBindingSnapshot(value: string | null | undefined): SupplierBinding
 function parsePurchaseContext(value: string | null | undefined) {
   if (!value) return undefined;
   return supplierPurchaseContextSchema.parse(JSON.parse(value));
+}
+
+async function resolveSupplierCallbackUrl(database: D1Database, account: typeof supplierAccount.$inferSelect) {
+  if (account.provider !== "dujiao_next") return "";
+  try {
+    const settings = await getSiteSettings(database);
+    if (!settings.siteUrl) return "";
+    const siteUrl = new URL(settings.siteUrl);
+    if (siteUrl.protocol !== "https:" && siteUrl.protocol !== "http:") return "";
+    return `${siteUrl.origin}/api/suppliers/dujiao-next/callback/${encodeURIComponent(account.id)}`;
+  } catch {
+    return "";
+  }
 }
 
 async function applySupplierOrderCogs(
@@ -486,7 +500,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         skuId: sourceBinding.upstreamSkuId,
         quantity: task.quantity,
         requestNo,
-        callbackUrl: "",
+        callbackUrl: await resolveSupplierCallbackUrl(database, account),
         traceId: requestNo,
         purchaseContext,
         fields: buyerFields,
