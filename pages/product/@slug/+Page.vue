@@ -42,14 +42,14 @@
           </div>
         </div>
         <aside class="min-w-0 self-start lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card">
+          <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card lg:max-h-[calc(100dvh-7rem)]">
             <!-- 手机端价格已在商品头部和底部按钮显示，这里隐藏以缩短页面 -->
             <CardHeader class="gap-1 px-5 max-lg:hidden">
               <CardDescription>{{ messages.productCheckout.currentPrice }}</CardDescription>
               <CardTitle class="text-xl font-bold tabular-nums text-brand">{{ priceSymbol }}{{ selectedSku.price }}</CardTitle>
             </CardHeader>
-            <form id="product-checkout-form" class="grid min-w-0 gap-3.5" novalidate @submit.prevent="submit">
-              <CardContent class="grid min-w-0 gap-3.5 px-5">
+            <form id="product-checkout-form" class="grid min-w-0 gap-3.5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col" novalidate @submit.prevent="submit">
+              <CardContent class="grid min-w-0 gap-3.5 px-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                 <div v-if="!user" class="rounded-lg border border-brand/20 bg-brand-soft p-3 text-sm leading-6">
                   <a :href="loginHref" class="font-semibold text-brand underline underline-offset-2">{{ messages.productCheckout.signInLink || 'Sign in' }}</a>
                   — {{ messages.productCheckout.loginToCheckoutHint || 'Sign in to place an order.' }}
@@ -57,7 +57,7 @@
                 <div v-if="data.skus.length > 1" class="grid gap-2 text-sm font-medium">
                   <span>{{ messages.productCheckout.selectSku || 'Select option' }}</span>
                   <!-- 手机端两列显示；超过 SKU_COLLAPSED_COUNT 个时默认折叠，桌面端不变 -->
-                  <div class="grid grid-cols-2 gap-2 lg:grid-cols-1" role="group">
+                  <div class="grid grid-cols-2 gap-2 lg:max-h-64 lg:grid-cols-1 lg:overflow-y-auto lg:pr-1" role="group">
                     <Button v-for="(sku, index) in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :class="isSkuCollapsed(sku, index) ? 'max-lg:hidden' : ''" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ skuPriceSymbol(sku) }}{{ sku.price }}</Button>
                   </div>
                   <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="h-9 w-full text-xs text-muted-foreground shadow-none lg:hidden" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}</Button>
@@ -122,7 +122,7 @@
                 <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" class="shadow-none" /></label>
                 <p v-if="eligibilityMessage" class="text-sm text-destructive">{{ eligibilityMessage }}</p>
               </CardContent>
-              <CardFooter class="flex-col items-stretch gap-3 px-5">
+              <CardFooter class="flex-col items-stretch gap-3 px-5 lg:shrink-0 lg:border-t lg:pt-4">
                 <!-- 桌面端：原来的提交按钮；手机端由底部固定栏代替 -->
                 <Button type="submit" class="h-11 w-full rounded-lg bg-primary text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 max-lg:hidden" :disabled="submitDisabled">{{ submitLabel }}</Button>
                 <p class="text-xs leading-5 text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p>
