@@ -70,6 +70,7 @@ export const onReconcileSupplierOrder = telefuncAction(async (input: unknown) =>
   const { database, db, runtime } = await requireAdminSecure();
   const [task] = await db.select({ id: supplierOrder.id, upstreamOrderId: supplierOrder.upstreamOrderId, state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.id, id)).limit(1);
   if (!task) appError("SUPPLIER_ORDER_NOT_FOUND");
+  if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
   if (!task.upstreamOrderId) appError("SUPPLIER_UPSTREAM_ORDER_MISSING");
   await db.update(supplierOrder).set({ nextRetryAt: new Date(), state: "uncertain", updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
   return processSupplierOrder(database, task.id, runtime);
