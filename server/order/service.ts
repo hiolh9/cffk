@@ -18,6 +18,7 @@ import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { assertSupplierSkuOrderable } from "@/server/supplier/eligibility";
 import { createObligationsForOrder } from "@/server/accounting/tax-service";
+import { ensureOrderInvoiceNo } from "@/server/accounting/invoice";
 import { getContext } from "telefunc";
 import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
 import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
@@ -234,6 +235,17 @@ export type PaymentConfirmationResult = {
   deliveryError?: string;
 };
 
+async function ensurePaidOrderInvoiceNo(database: D1Database, orderId: number) {
+  try {
+    await ensureOrderInvoiceNo(database, orderId);
+  } catch (cause) {
+    console.error("order-invoice-number", {
+      orderId,
+      error: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
+}
+
 export async function confirmOrderPayment(database: D1Database, orderId: number): Promise<PaymentConfirmationResult> {
   const db = createDrizzleDb(database);
   const [record] = await db.select({
@@ -250,6 +262,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
   }).from(order).where(eq(order.id, orderId)).limit(1);
   if (!record) fail("ORDER_NOT_FOUND");
   if (record.paymentStatus === "PAID") {
+    await ensurePaidOrderInvoiceNo(database, orderId);
     // A verified payment can arrive after the SKU was deactivated. Keep that
     // paid-but-closed exception out of the supplier fulfillment path on retries.
     if (record.status === "CLOSED" && record.deliveryStatus === "FAILED") {
@@ -288,13 +301,17 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
       eq(order.status, "CLOSED"),
       eq(order.paymentStatus, "UNPAID"),
     )).returning({ id: order.id });
-    if (updated) return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    if (updated) {
+      await ensurePaidOrderInvoiceNo(database, orderId);
+      return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    }
     const [latest] = await db.select({
       status: order.status,
       paymentStatus: order.paymentStatus,
       deliveryStatus: order.deliveryStatus,
     }).from(order).where(eq(order.id, orderId)).limit(1);
     if (latest?.paymentStatus === "PAID" && latest.status === "CLOSED") {
+      await ensurePaidOrderInvoiceNo(database, orderId);
       return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
     }
     return { outcome: "NOT_PAYABLE" };
@@ -354,12 +371,14 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
         deliveryStatus: order.deliveryStatus,
       }).from(order).where(eq(order.id, orderId)).limit(1);
       if (latest?.paymentStatus === "PAID") {
+        await ensurePaidOrderInvoiceNo(database, orderId);
         return latest.status === "CLOSED" && latest.deliveryStatus === "FAILED"
           ? { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" }
           : { outcome: "ALREADY_PAID" };
       }
       return { outcome: "NOT_PAYABLE" };
     }
+    await ensurePaidOrderInvoiceNo(database, orderId);
     return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
   }
 
@@ -386,6 +405,8 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     const [current] = await db.select({ paymentStatus: order.paymentStatus }).from(order).where(eq(order.id, orderId)).limit(1);
     if (current?.paymentStatus !== "PAID") return { outcome: "NOT_PAYABLE" };
   }
+
+  await ensurePaidOrderInvoiceNo(database, orderId);
 
   // ↓↓↓ 在这里：batch 成功、订单已是 PAID 之后
   try {
