@@ -27,19 +27,19 @@ export async function allocateInvoiceNo(database: D1Database, at = new Date()): 
   const year = invoiceYear(at);
   const row = await database
     .prepare(`
-      INSERT INTO `invoiceSequence` (`id`, `year`, `nextValue`)
+      INSERT INTO "invoiceSequence" ("id", "year", "nextValue")
       VALUES (1, ?, 2)
-      ON CONFLICT(`id`) DO UPDATE SET
-        `year` = excluded.`year`,
-        `nextValue` = CASE
-          WHEN `invoiceSequence`.`year` = excluded.`year`
+      ON CONFLICT("id") DO UPDATE SET
+        "year" = excluded."year",
+        "nextValue" = CASE
+          WHEN "invoiceSequence"."year" = excluded."year"
             THEN CASE
-              WHEN `invoiceSequence`.`nextValue` <= 1 THEN 2
-              ELSE `invoiceSequence`.`nextValue` + 1
+              WHEN "invoiceSequence"."nextValue" <= 1 THEN 2
+              ELSE "invoiceSequence"."nextValue" + 1
             END
           ELSE 2
         END
-      RETURNING `year`, `nextValue` - 1 AS `sequence`
+      RETURNING "year", "nextValue" - 1 AS "sequence"
     `)
     .bind(year)
     .first<{ year: number; sequence: number }>();
