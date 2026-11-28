@@ -4,9 +4,28 @@ import { createDrizzleDb } from "../../database/drizzle";
 import { eq } from "drizzle-orm";
 import { order, orderDelivery, orderEvent, supplierOrder } from "../../database/drizzle/schema";
 import { completeSupplierOrderFromCallback, processSupplierOrder } from "../../server/supplier/process";
+import { createSupplierOrder } from "../../server/supplier/purchase";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
 describe("supplier fulfillment", () => {
+  test("queues a paid supplier order even when no supplier account is currently enabled", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-QUEUE-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'moogold', 'https://moogold.com', 'moogold_v1', 'product-1', 'sku-1', 'Supplier product', 'SKU', '100', '200', 'active', ?, ?)").run(now, now);
+
+      const created = await createSupplierOrder(database, 1);
+      expect(created).toMatchObject({ created: true, state: "pending" });
+      const task = sqlite.query("SELECT orderId, supplierBindingId, state FROM supplierOrder WHERE orderId = 1").get();
+      expect(task).toMatchObject({ orderId: 1, supplierBindingId: 1, state: "pending" });
+    } finally {
+      close();
+    }
+  });
+
   test("callback fulfillment is idempotent and stores the delivery record", async () => {
     const { database, sqlite, close } = createTestDatabase();
     try {
