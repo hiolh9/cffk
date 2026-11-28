@@ -285,7 +285,22 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   try {
     if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, created.id);
-      if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id, runtime);
+      if (supplierTask?.id) {
+        await processSupplierOrder(database, supplierTask.id, runtime);
+      } else {
+        await db.update(order).set({
+          status: "CLOSED",
+          deliveryStatus: "FAILED",
+          updatedAt: new Date(),
+        }).where(and(eq(order.id, created.id), eq(order.paymentStatus, "PAID")));
+        await writeAuditLog(database, {
+          actorUserId: user.id,
+          action: "MANUAL_BANK_ORDER_SUPPLIER_BINDING_MISSING",
+          entityType: "order",
+          entityId: String(created.id),
+          note: "Supplier order could not be queued because its binding was disabled or missing.",
+        });
+      }
     } else {
       await deliverPaidOrder(database, created.id, runtime);
     }
