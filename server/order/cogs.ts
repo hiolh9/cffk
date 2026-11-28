@@ -152,26 +152,38 @@ export async function applySupplierCostToOrder(
     provider?: string;
   },
 ) {
-  const decimals = input.currencyDecimals ?? 2;
-  const minor = BigInt(input.totalCostMinor || "0");
+  const decimals = Math.max(0, Math.min(8, Math.trunc(input.currencyDecimals ?? 2)));
+  if (!/^(0|[1-9]\d*)$/.test(input.totalCostMinor)) throw new Error("SUPPLIER_COST_INVALID");
+  const minor = BigInt(input.totalCostMinor);
   const major = decimals === 0 ? Number(minor) : Number(minor) / 10 ** decimals;
+  if (!Number.isFinite(major) || major < 0) throw new Error("SUPPLIER_COST_INVALID");
   const ccy = (input.currency || "MYR").toUpperCase();
+
+  const db = createDrizzleDb(database);
+  const [paidOrder] = await db
+    .select({ paidAt: order.paidAt, createdAt: order.createdAt })
+    .from(order)
+    .where(eq(order.id, input.orderId))
+    .limit(1);
+  if (!paidOrder) throw new Error("ORDER_NOT_FOUND");
+  const transactionTime = (paidOrder.paidAt ?? paidOrder.createdAt).getTime();
 
   let cogsMyr = major;
   if (ccy !== "MYR") {
     try {
-      const { rate } = await resolveTransactionFxRate(database, ccy, Date.now());
+      const { rate } = await resolveTransactionFxRate(database, ccy, transactionTime);
       cogsMyr = major * rate;
     } catch {
-      // leave as major if rate missing (admin can correct)
-      cogsMyr = major;
+      // Do not incorrectly treat foreign currency as MYR. Keep the original
+      // amount below and leave MYR COGS at zero until an FX rate is available.
+      cogsMyr = 0;
     }
   }
 
   return setOrderCogs(database, {
     orderId: input.orderId,
     cogsAmountMyr: cogsMyr,
-    cogsSource: input.provider === "moogold" ? "LOCAL_PREPAID" : "LOCAL_PREPAID",
+    cogsSource: ccy === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER",
     cogsOriginalCny: ccy === "CNY" ? major : null,
     note: `supplier:${input.provider ?? "api"}:${ccy}:${input.totalCostMinor}`,
   });
