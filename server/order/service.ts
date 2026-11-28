@@ -236,9 +236,25 @@ export type PaymentConfirmationResult = {
 
 export async function confirmOrderPayment(database: D1Database, orderId: number): Promise<PaymentConfirmationResult> {
   const db = createDrizzleDb(database);
-  const [record] = await db.select({ status: order.status, paymentStatus: order.paymentStatus, amount: order.amount, discountCodeId: order.discountCodeId, fulfillmentSource: order.fulfillmentSourceSnapshot, deliveryType: order.deliveryTypeSnapshot, productSkuId: order.productSkuId, quantity: order.quantity }).from(order).where(eq(order.id, orderId)).limit(1);
+  const [record] = await db.select({
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    deliveryStatus: order.deliveryStatus,
+    amount: order.amount,
+    discountCodeId: order.discountCodeId,
+    physicalStockReserved: order.physicalStockReserved,
+    fulfillmentSource: order.fulfillmentSourceSnapshot,
+    deliveryType: order.deliveryTypeSnapshot,
+    productSkuId: order.productSkuId,
+    quantity: order.quantity,
+  }).from(order).where(eq(order.id, orderId)).limit(1);
   if (!record) fail("ORDER_NOT_FOUND");
   if (record.paymentStatus === "PAID") {
+    // A verified payment can arrive after the SKU was deactivated. Keep that
+    // paid-but-closed exception out of the supplier fulfillment path on retries.
+    if (record.status === "CLOSED" && record.deliveryStatus === "FAILED") {
+      return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
+    }
     if (record.fulfillmentSource === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, orderId);
       if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id);
@@ -264,7 +280,42 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
         .limit(1)
     : [];
   if (!availableSku) {
-    await closePendingOrder(database, orderId);
+    // The gateway has already verified payment. Do not close this as unpaid:
+    // retain the cash receipt for accounting, mark delivery failed for manual
+    // refund/review, and release reservations in the same D1 batch.
+    const now = Date.now();
+    const exceptionStatements: D1PreparedStatement[] = [];
+    if (record.physicalStockReserved && record.productSkuId !== null) {
+      exceptionStatements.push(database.prepare(
+        "UPDATE productSku SET physicalStock = physicalStock + ?, updatedAt = ? WHERE id = ? AND EXISTS (SELECT 1 FROM `order` WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID' AND physicalStockReserved = 1)",
+      ).bind(record.quantity, now, record.productSkuId, orderId));
+    }
+    if (record.discountCodeId !== null) {
+      exceptionStatements.push(database.prepare(
+        "UPDATE discountCode SET reservedCount = CASE WHEN reservedCount > 0 THEN reservedCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ? AND EXISTS (SELECT 1 FROM `order` WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID')",
+      ).bind(now, record.discountCodeId, orderId));
+    }
+    const orderUpdateIndex = exceptionStatements.length;
+    exceptionStatements.push(database.prepare(
+      "UPDATE `order` SET status = 'CLOSED', paymentStatus = 'PAID', deliveryStatus = 'FAILED', physicalStockReserved = 0, paidAt = ?, closedAt = ?, deliveredAt = NULL, updatedAt = ? WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID'",
+    ).bind(now, now, now, orderId));
+    exceptionStatements.push(
+      database.prepare("INSERT INTO transactionGuard (id, value) VALUES (1, changes()) ON CONFLICT(id) DO UPDATE SET value = excluded.value"),
+    );
+    const result = await database.batch(exceptionStatements);
+    if (result[orderUpdateIndex]?.meta.changes !== 1) {
+      const [latest] = await db.select({
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        deliveryStatus: order.deliveryStatus,
+      }).from(order).where(eq(order.id, orderId)).limit(1);
+      if (latest?.paymentStatus === "PAID") {
+        return latest.status === "CLOSED" && latest.deliveryStatus === "FAILED"
+          ? { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" }
+          : { outcome: "ALREADY_PAID" };
+      }
+      return { outcome: "NOT_PAYABLE" };
+    }
     return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
   }
 
