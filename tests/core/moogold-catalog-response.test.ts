@@ -13,7 +13,7 @@ describe("MooGold catalog response handling", () => {
   test("accepts a list-product response larger than the default 1 MiB supplier limit", async () => {
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
-      partnerId: "partner-id",
+      partnerId: "partner-large-response",
       secretKey: "secret-key",
       categoryIds: [50],
       currency: "USD",
@@ -54,7 +54,7 @@ describe("MooGold catalog response handling", () => {
     let listCall = 0;
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",
-      partnerId: "partner-id",
+      partnerId: "partner-partial-category",
       secretKey: "secret-key",
       categoryIds: [50, 51],
       currency: "USD",
@@ -90,6 +90,28 @@ describe("MooGold catalog response handling", () => {
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings?.[0]).toContain("MooGold category 51");
     expect(result.warnings?.[0]).toContain("non-JSON content");
+  });
+
+  test("distinguishes timeout and network failures from generic uncertain outcomes", async () => {
+    await expect(supplierFetchJson(
+      async () => { throw new DOMException("deadline exceeded", "TimeoutError"); },
+      "https://supplier.example/catalog",
+      {},
+      { context: "MooGold product detail" },
+    )).rejects.toMatchObject({
+      code: "supplier_request_timeout",
+      message: "MooGold product detail timed out after 30 seconds",
+    });
+
+    await expect(supplierFetchJson(
+      async () => { throw new TypeError("connection reset"); },
+      "https://supplier.example/catalog",
+      {},
+      { context: "MooGold product detail" },
+    )).rejects.toMatchObject({
+      code: "supplier_network_error",
+      message: "MooGold product detail network request failed (TypeError)",
+    });
   });
 
   test("distinguishes oversized responses from non-JSON responses", async () => {

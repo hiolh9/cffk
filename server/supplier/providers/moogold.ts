@@ -36,6 +36,27 @@ export const MOOGOLD_CATEGORY_IDS = [
   4649, // Airalo
 ] as const;
 
+const MOOGOLD_CATALOG_CACHE_TTL_MS = 5 * 60_000;
+const MOOGOLD_DETAIL_CACHE_TTL_MS = 2 * 60_000;
+const MOOGOLD_REQUEST_START_INTERVAL_MS = 650;
+const MOOGOLD_MAX_CONCURRENT_REQUESTS = 2;
+const MOOGOLD_RATE_LIMIT_COOLDOWN_MS = 5_000;
+
+type CatalogShell = { id: string; name: string; categoryId: number };
+type CatalogSnapshot = { at: number; shells: CatalogShell[]; warnings: string[] };
+type RequestState = {
+  queue: Promise<void>;
+  activeRequests: number;
+  waiters: Array<() => void>;
+  nextRequestAt: number;
+};
+
+// Best-effort isolate-level caches and limiter state. It survives adapter recreation within a warm
+// Worker isolate; it is not a substitute for durable KV/DB caching across isolates.
+const sharedCatalogCache = new Map<string, CatalogSnapshot>();
+const sharedDetailCache = new Map<string, { at: number; product: SupplierProduct }>();
+const sharedRequestStates = new Map<string, RequestState>();
+
 const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -137,23 +158,34 @@ function listItems(body: unknown): unknown[] {
  * create_order -> product-id = variation_id
  */
 export class MoogoldAdapter implements SupplierAdapter {
-  private cache?: { at: number; products: SupplierProduct[] };
-  private requestQueue: Promise<void> = Promise.resolve();
-  private nextRequestAt = 0;
+  private readonly requestState: RequestState;
+  private readonly cacheScope: string;
 
   /**
-   * MooGold applies upstream rate limits. Serialize requests for this adapter
-   * and leave a small gap between completed requests instead of bursting four
-   * Product Detail calls at once.
+   * Reserve a request slot with a maximum of two in-flight calls and a
+   * conservative 650ms minimum between request starts.
    */
-  private async acquireRequestSlot() {
-    let release!: () => void;
-    const previous = this.requestQueue;
-    this.requestQueue = new Promise<void>((resolve) => { release = resolve; });
+  private async acquireRequestSlot(): Promise<() => void> {
+    const state = this.requestState;
+    let releaseQueue!: () => void;
+    const previous = state.queue;
+    state.queue = new Promise<void>((resolve) => { releaseQueue = resolve; });
     await previous;
-    const waitMs = Math.max(0, this.nextRequestAt - Date.now());
-    if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
-    return release;
+    try {
+      while (state.activeRequests >= MOOGOLD_MAX_CONCURRENT_REQUESTS) {
+        await new Promise<void>((resolve) => state.waiters.push(resolve));
+      }
+      const waitMs = Math.max(0, state.nextRequestAt - Date.now());
+      if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      state.activeRequests += 1;
+      state.nextRequestAt = Date.now() + MOOGOLD_REQUEST_START_INTERVAL_MS;
+      return () => {
+        state.activeRequests = Math.max(0, state.activeRequests - 1);
+        state.waiters.shift()?.();
+      };
+    } finally {
+      releaseQueue();
+    }
   }
 
   constructor(
@@ -167,7 +199,20 @@ export class MoogoldAdapter implements SupplierAdapter {
       fetcher?: typeof fetch;
       now?: () => number;
     },
-  ) {}
+  ) {
+    const baseUrl = (input.baseUrl || "https://moogold.com").replace(/\/+$/, "").toLowerCase();
+    const categoryIds = (input.categoryIds?.length ? [...input.categoryIds] : [...MOOGOLD_CATEGORY_IDS])
+      .map(Number)
+      .sort((a, b) => a - b);
+    this.cacheScope = `${baseUrl}|${input.partnerId}|${categoryIds.join(",")}`;
+    const requestScope = `${baseUrl}|${input.partnerId}`;
+    let requestState = sharedRequestStates.get(requestScope);
+    if (!requestState) {
+      requestState = { queue: Promise.resolve(), activeRequests: 0, waiters: [], nextRequestAt: 0 };
+      sharedRequestStates.set(requestScope, requestState);
+    }
+    this.requestState = requestState;
+  }
 
   async testConnection() {
     const body = await this.reqFlat("user/balance", {});
@@ -385,33 +430,26 @@ export class MoogoldAdapter implements SupplierAdapter {
     }
   }
 
-  private catalogCache?: {
-    at: number;
-    shells: { id: string; name: string; categoryId: number }[];
-    warnings: string[];
-  };
-  private readonly detailCache = new Map<string, SupplierProduct>();
-
   private async catalog(force: boolean): Promise<{
-    shells: { id: string; name: string; categoryId: number }[];
+    shells: CatalogShell[];
     warnings: string[];
   }> {
     const now = this.input.now?.() ?? Date.now();
-    if (!force && this.catalogCache && now - this.catalogCache.at < 300_000) {
-      return { shells: this.catalogCache.shells, warnings: this.catalogCache.warnings };
+    const cached = sharedCatalogCache.get(this.cacheScope);
+    if (!force && cached && now - cached.at < MOOGOLD_CATALOG_CACHE_TTL_MS) {
+      return { shells: cached.shells, warnings: cached.warnings };
     }
-    // A refreshed product directory must not be combined with stale details.
-    this.detailCache.clear();
 
     const ids = (
       this.input.categoryIds?.length ? this.input.categoryIds : [...MOOGOLD_CATEGORY_IDS]
     ).map(Number);
     const seen = new Set<string>();
-    const shells: { id: string; name: string; categoryId: number }[] = [];
+    const shells: CatalogShell[] = [];
     const warnings: string[] = [];
+    const failedCategories = new Set<number>();
     let firstCategoryError: unknown = null;
 
-    for (const categoryId of ids) {
+    for (const [index, categoryId] of ids.entries()) {
       try {
         const body = await this.listCategoryWithRetry(categoryId);
         for (const item of listItems(body)) {
@@ -426,16 +464,54 @@ export class MoogoldAdapter implements SupplierAdapter {
         }
       } catch (cause) {
         firstCategoryError ??= cause;
+        failedCategories.add(categoryId);
         const message = cause instanceof Error ? cause.message : "Unknown upstream error";
         warnings.push(`MooGold category ${categoryId} could not be loaded: ${message}`);
+        const transientUpstreamFailure = cause instanceof SupplierDomainError && (
+          cause.status === 429 ||
+          cause.status >= 500 ||
+          cause.code === "supplier_request_timeout" ||
+          cause.code === "supplier_network_error" ||
+          cause.code === "supplier_response_read_failed" ||
+          cause.code === "supplier_request_uncertain"
+        );
+        if (transientUpstreamFailure) {
+          // A rate-limit or transport failure is likely to affect the next
+          // categories too. Stop the refresh and reuse stale IDs where possible.
+          for (const pendingCategoryId of ids.slice(index + 1)) failedCategories.add(pendingCategoryId);
+          warnings.push("Stopped the remaining category requests after a temporary MooGold upstream failure.");
+          break;
+        }
       }
     }
 
-    // Return partial results when some categories are still available, but do
-    // not cache or disguise a total catalog failure as an empty catalog.
-    if (shells.length === 0 && firstCategoryError) throw firstCategoryError;
+    // If an upstream category failed, keep its last known product IDs instead
+    // of making products disappear from the admin catalog.
+    if (cached && failedCategories.size) {
+      for (const shell of cached.shells) {
+        if (failedCategories.has(shell.categoryId) && !seen.has(shell.id)) {
+          seen.add(shell.id);
+          shells.push(shell);
+        }
+      }
+    }
 
-    this.catalogCache = { at: now, shells, warnings };
+    if (shells.length === 0 && firstCategoryError) {
+      if (cached) {
+        return {
+          shells: cached.shells,
+          warnings: [...warnings, "MooGold refresh failed; showing the last cached catalog snapshot."],
+        };
+      }
+      throw firstCategoryError;
+    }
+
+    // A successful directory refresh invalidates detail snapshots for this account.
+    const detailPrefix = `${this.cacheScope}|`;
+    for (const key of sharedDetailCache.keys()) {
+      if (key.startsWith(detailPrefix)) sharedDetailCache.delete(key);
+    }
+    sharedCatalogCache.set(this.cacheScope, { at: now, shells, warnings });
     return { shells, warnings };
   }
 
@@ -451,9 +527,15 @@ export class MoogoldAdapter implements SupplierAdapter {
           (cause.status === 429 ||
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||
-            cause.code === "supplier_upstream_error");
+            cause.code === "supplier_upstream_error" ||
+            cause.code === "supplier_request_timeout" ||
+            cause.code === "supplier_network_error" ||
+            cause.code === "supplier_response_read_failed");
         if (!retryable || attempt === 2) throw cause;
-        await new Promise((resolve) => setTimeout(resolve, 2_000 * 2 ** attempt));
+        const backoffMs = cause instanceof SupplierDomainError && cause.status === 429
+          ? 2_000 * 2 ** attempt
+          : 1_000 * 2 ** attempt;
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
     throw lastError instanceof Error
@@ -465,16 +547,22 @@ export class MoogoldAdapter implements SupplierAdapter {
     shells: { id: string; name: string; categoryId: number }[],
   ): Promise<SupplierProduct[]> {
     const results: SupplierProduct[] = new Array(shells.length);
-    const concurrency = 1;
+    const concurrency = MOOGOLD_MAX_CONCURRENT_REQUESTS;
     for (let offset = 0; offset < shells.length; offset += concurrency) {
       const chunk = shells.slice(offset, offset + concurrency);
       const details = await Promise.all(chunk.map(async (shell) => {
-        const cacheKey = `${shell.categoryId}:${shell.id}`;
-        const cached = this.detailCache.get(cacheKey);
-        if (cached) return cached;
+        const cacheKey = `${this.cacheScope}|${shell.categoryId}:${shell.id}`;
+        const now = this.input.now?.() ?? Date.now();
+        const cached = sharedDetailCache.get(cacheKey);
+        if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
+        if (cached) sharedDetailCache.delete(cacheKey);
         try {
           const product = await this.detailWithRetry(shell.id, shell.categoryId, shell.name);
-          this.detailCache.set(cacheKey, product);
+          sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
+          if (sharedDetailCache.size > 5_000) {
+            const oldestKey = sharedDetailCache.keys().next().value;
+            if (oldestKey) sharedDetailCache.delete(oldestKey);
+          }
           return product;
         } catch (cause) {
           // Preserve the product shell and the supplier error so that the admin
@@ -593,10 +681,15 @@ export class MoogoldAdapter implements SupplierAdapter {
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||
             cause.code === "supplier_upstream_error" ||
+            cause.code === "supplier_request_timeout" ||
+            cause.code === "supplier_network_error" ||
+            cause.code === "supplier_response_read_failed" ||
             cause.code === "invalid_supplier_response");
         if (!retryable || attempt === 2) throw cause;
-        // Back off long enough for MooGold's rate-limit window to recover.
-        await new Promise((resolve) => setTimeout(resolve, 2_000 * 2 ** attempt));
+        const backoffMs = cause instanceof SupplierDomainError && cause.status === 429
+          ? 2_000 * 2 ** attempt
+          : 1_000 * 2 ** attempt;
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
       }
     }
     throw lastError instanceof Error
@@ -764,8 +857,15 @@ export class MoogoldAdapter implements SupplierAdapter {
         );
       }
       return body;
+    } catch (cause) {
+      if (cause instanceof SupplierDomainError && cause.status === 429) {
+        this.requestState.nextRequestAt = Math.max(
+          this.requestState.nextRequestAt,
+          Date.now() + MOOGOLD_RATE_LIMIT_COOLDOWN_MS,
+        );
+      }
+      throw cause;
     } finally {
-      this.nextRequestAt = Date.now() + 750;
       release();
     }
   }
