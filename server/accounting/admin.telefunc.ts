@@ -8,7 +8,7 @@ import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { deliverPaidOrder } from "@/server/order/service";
 import { generateOrderNo } from "@/server/order/order-number";
-import { notifyOrderEmailEvents } from "@/server/email/order-events";
+import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { recordAcctSaleFromPaidOrder } from "./settlement";
 import { allocateInvoiceNo } from "./invoice";
@@ -300,6 +300,12 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
           entityId: String(created.id),
           note: "Supplier order could not be queued because its binding was disabled or missing.",
         });
+        await enqueueOrderEvent(database, {
+          eventKey: `manual-bank-supplier-binding-missing:${created.id}`,
+          orderId: created.id,
+          scene: "PAYMENT_EXCEPTION",
+          errorMessage: "Supplier binding disabled or missing after manual order creation.",
+        });
       }
     } else {
       await deliverPaidOrder(database, created.id, runtime);
@@ -308,7 +314,12 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     console.error("manual bank fulfill", cause);
   }
   try {
-    await notifyOrderEmailEvents(database, created.id, "PAID");
+    await enqueueOrderEvent(database, {
+      eventKey: `manual-bank-order-paid:${created.id}`,
+      orderId: created.id,
+      scene: "ORDER_PAID",
+    });
+    await notifyOrderEmailEvents(database, runtime);
   } catch {
     /* non-fatal */
   }
