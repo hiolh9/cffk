@@ -191,7 +191,11 @@ export class PaymentFlowService {
 
     let outcome = result.outcome;
     let exceptionMessage: string | null = null;
-    if (result.outcome === "PAYMENT_EXCEPTION") exceptionMessage = "订单关闭后收到付款，请人工核对支付流水并退款或处理。";
+    if (result.outcome === "PAYMENT_EXCEPTION") {
+      exceptionMessage = result.deliveryError === "PRODUCT_OR_SKU_DISABLED"
+        ? "商品或 SKU 已停用后仍收到付款，请人工核对支付流水并退款或处理。"
+        : "订单关闭后收到付款，请人工核对支付流水并退款或处理。";
+    }
     else if (duplicatePayment) {
       outcome = "PAYMENT_EXCEPTION";
       exceptionMessage = "同一订单收到多个支付尝试的付款，请人工核对并处理重复收款。";
