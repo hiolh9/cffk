@@ -40,7 +40,7 @@
           </select>
         </label>
       </div>
-      <p v-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">个人垫付会同时增加供应商预付款资产及 Owner Advance 负债，不计入当期 P&L。若手续费也是个人支付，会另外记录个人垫付费用。</p>
+      <p v-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">充值会同时增加供应商预付款资产及 Owner Advance 负债，不计入当期 P&L；所填手续费也按老板个人垫付费用记录。</p>
       <button type="button" class="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white" :disabled="busy" @click="saveTopup">保存充值</button>
     </section>
 
