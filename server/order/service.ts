@@ -249,6 +249,25 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
   if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") return { outcome: "PAYMENT_EXCEPTION" };
   if (!canConfirmPayment(record.status, record.paymentStatus)) return { outcome: "NOT_PAYABLE" };
 
+  // Re-check the live catalog state when payment arrives. A customer may have
+  // created a pending order before an admin deactivated its product or SKU.
+  // Do not accept payment and fulfill a now-disabled listing.
+  const [availableSku] = record.productSkuId !== null
+    ? await db.select({ id: productSku.id })
+        .from(productSku)
+        .innerJoin(productV2, eq(productV2.id, productSku.productId))
+        .where(and(
+          eq(productSku.id, record.productSkuId),
+          eq(productSku.status, "ACTIVE"),
+          eq(productV2.status, "ACTIVE"),
+        ))
+        .limit(1)
+    : [];
+  if (!availableSku) {
+    await closePendingOrder(database, orderId);
+    return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
+  }
+
   // Do not mark a supplier order paid until the same live quote used for
   // purchase confirms that the upstream SKU is currently orderable.
   if (record.fulfillmentSource === "SUPPLIER") {
