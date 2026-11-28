@@ -141,10 +141,16 @@ async function persistSupplierDelivery(
   if (!task || task.orderId == null) throw new Error("supplier_order_fulfillment_invalid");
   const [localOrder] = await db.select({
     paymentStatus: order.paymentStatus,
+    status: order.status,
     fulfillmentSource: order.fulfillmentSourceSnapshot,
     deliveryStatus: order.deliveryStatus,
   }).from(order).where(eq(order.id, task.orderId)).limit(1);
-  if (!localOrder || localOrder.paymentStatus !== "PAID" || localOrder.fulfillmentSource !== "SUPPLIER") {
+  if (
+    !localOrder
+    || localOrder.paymentStatus !== "PAID"
+    || localOrder.status === "CLOSED"
+    || localOrder.fulfillmentSource !== "SUPPLIER"
+  ) {
     throw new Error("supplier_order_fulfillment_invalid");
   }
 
