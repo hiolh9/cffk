@@ -5,7 +5,7 @@
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { supplierAccount, supplierBinding, productSku, productV2 } from "@/database/drizzle/schema";
-import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
+import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
 import { appError } from "@/lib/app-error";
@@ -41,7 +41,14 @@ export async function assertAdminSupplierValidate(
 
   const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
     .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
-  const supplierFields = mapBuyerFormValuesToSupplier(parseBuyerFormJson(product?.buyerFormJson), filled);
+  const definition = parseBuyerFormJson(product?.buyerFormJson);
+  let checkedFields: Record<string, string>;
+  try {
+    checkedFields = validateBuyerFormValues(definition, filled);
+  } catch {
+    appError("SUPPLIER_VALIDATE_FIELDS_REQUIRED");
+  }
+  const supplierFields = mapBuyerFormValuesToSupplier(definition, checkedFields);
   if (!Object.keys(supplierFields).length) appError("SUPPLIER_VALIDATE_FIELDS_REQUIRED");
 
   const [binding] = await db
