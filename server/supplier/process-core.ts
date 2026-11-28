@@ -120,7 +120,7 @@ async function resolveSupplierCallbackUrl(database: D1Database, account: typeof 
 
 async function applySupplierOrderCogs(
   database: D1Database,
-  task: { orderId: number | null; selectedAccountId: string | null; totalCostMinor: string | null },
+  task: { orderId: number | null; selectedAccountId: string | null; totalCostMinor: string | null; currency?: string | null },
 ) {
   if (task.orderId == null || !task.selectedAccountId || !task.totalCostMinor) return;
   const db = createDrizzleDb(database);
@@ -133,7 +133,7 @@ async function applySupplierOrderCogs(
   await applySupplierCostToOrder(database, {
     orderId: task.orderId,
     totalCostMinor: task.totalCostMinor,
-    currency: account.currency,
+    currency: task.currency ?? account.currency,
     currencyDecimals: account.currencyDecimals,
     provider: account.provider,
   });
@@ -372,6 +372,8 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   }
 
   const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
+  let totalCostForCogs = task.totalCostMinor;
+  let currencyForCogs = task.currency;
   let fallbackPurchaseContext;
   try {
     fallbackPurchaseContext = parsePurchaseContext(sourceBinding.purchaseContextJson);
@@ -448,6 +450,8 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         throw new Error("supplier_balance_insufficient");
       }
 
+      totalCostForCogs = totalCostMinor;
+      currencyForCogs = account.currency;
       const now = new Date();
       await db.update(supplierAccount).set({
         balanceMinor: connection.balance.amountMinor,
@@ -536,7 +540,8 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       await applySupplierOrderCogs(database, {
         orderId: task.orderId,
         selectedAccountId: account.id,
-        totalCostMinor: task.totalCostMinor,
+        totalCostMinor: totalCostForCogs,
+        currency: currencyForCogs,
       });
     }
     return result.status === "uncertain"
