@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, productSku, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { order, productSku, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 
 export async function createSupplierOrder(database: D1Database, orderId: number) {
@@ -19,11 +19,6 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
   if (record.paymentStatus !== "PAID" || record.fulfillmentSource !== "SUPPLIER") return null;
   if (record.productSkuId === null) return null;
 
-  const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
-  const switches = await getOpsKillSwitches(database);
-  // Pause enqueue so paid orders wait until ops re-enables auto fulfill.
-  if (!switches.autoFulfillEnabled) return null;
-
   const [binding] = await db.select({
     id: supplierBinding.id,
     provider: supplierBinding.provider,
@@ -36,8 +31,14 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
     referenceCostMinor: supplierBinding.referenceCostMinor,
     maxCostMinor: supplierBinding.maxCostMinor,
     purchaseContextJson: supplierBinding.purchaseContextJson,
-    currency: supplierAccount.currency,
-  }).from(supplierBinding).innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId)).innerJoin(supplierAccount, and(eq(supplierAccount.provider, supplierBinding.provider), eq(supplierAccount.normalizedApiOrigin, supplierBinding.normalizedApiOrigin), eq(supplierAccount.protocolVersion, supplierBinding.protocolVersion), eq(supplierAccount.enabled, true))).where(and(eq(supplierBinding.productSkuId, record.productSkuId), eq(supplierBinding.enabled, true))).limit(1);
+  }).from(supplierBinding)
+    .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
+    .where(and(
+      eq(supplierBinding.productSkuId, record.productSkuId),
+      eq(supplierBinding.enabled, true),
+      eq(productSku.fulfillmentSource, "SUPPLIER"),
+    ))
+    .limit(1);
   if (!binding) return null;
 
   const now = new Date();
@@ -48,7 +49,6 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
     quantity: record.quantity,
     quotedUnitCostMinor: binding.referenceCostMinor,
     totalCostMinor: (BigInt(binding.referenceCostMinor) * BigInt(record.quantity)).toString(),
-    currency: binding.currency,
     bindingSnapshotJson: JSON.stringify({ provider: binding.provider, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: binding.protocolVersion, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, upstreamProductName: binding.upstreamProductName, upstreamSkuName: binding.upstreamSkuName, purchaseContextJson: binding.purchaseContextJson, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor }),
     state: "pending",
     createdAt: now,
