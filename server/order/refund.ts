@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { order, supplierOrder } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
 import { appError } from "@/lib/app-error";
