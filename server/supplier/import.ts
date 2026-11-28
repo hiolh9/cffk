@@ -118,22 +118,22 @@ export async function importSupplierProduct(
   }
   if (!localProduct) appError("SUPPLIER_IMPORT_FAILED");
 
-  // Direct top-up products (MooGold category 50) normally require a player/account ID.
-  // Store a useful editable default when the product has no custom form yet; do not
-  // overwrite fields already configured by the merchant.
+  // Persist the fields detected by the provider (including Server List options).
+  // Keep any merchant-edited form intact on subsequent imports.
   const isMoogoldDirectTopup = input.provider === "moogold" && selected.some((sku) =>
     String(sku.purchaseContext?.code ?? sku.purchaseContext?.widget?.category ?? "") === "50",
   );
   if (isMoogoldDirectTopup && !localProduct.buyerFormJson?.trim()) {
-    const buyerFormJson = serializeBuyerForm([{
+    const detectedFields = catalogProduct.buyerFields?.length ? catalogProduct.buyerFields : [{
       key: "user_id",
       label: "User ID",
-      type: "text",
+      type: "text" as const,
       required: true,
-      placeholder: "Enter the game / platform User ID",
+      placeholder: "Enter the account / player User ID",
       supplierKey: "User ID",
       passToSupplier: true,
-    }]);
+    }];
+    const buyerFormJson = serializeBuyerForm(detectedFields);
     await db.update(productV2).set({ buyerFormJson, updatedAt: now }).where(eq(productV2.id, localProduct.id));
   }
 
