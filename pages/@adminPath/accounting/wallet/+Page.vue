@@ -40,7 +40,6 @@
           </select>
         </label>
       </div>
-      <p v-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">充值会同时增加供应商预付款资产及 Owner Advance 负债，不计入当期 P&L；所填手续费也按老板个人垫付费用记录。</p>
       <button type="button" class="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white" :disabled="busy" @click="saveTopup">保存充值</button>
     </section>
 
@@ -104,7 +103,7 @@ type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
 
 const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" });
- const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
+const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
   opening: undefined as number | undefined,
@@ -139,7 +138,7 @@ async function loadSuppliers() {
     if (!supplierOptions.value.some((s) => s.key === topup.supplier)) topup.supplier = firstKey;
     if (!supplierOptions.value.some((s) => s.key === fee.supplier)) fee.supplier = firstKey;
     if (!supplierOptions.value.some((s) => s.key === stmt.supplier)) stmt.supplier = firstKey;
-   } catch {
+  } catch {
     supplierOptions.value = [{ key: "moogold", label: "MooGold" }];
   }
 }
