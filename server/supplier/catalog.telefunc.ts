@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { supplierProviderSchema, supplierProtocolVersionSchema, supplierSyncSettingsSchema } from "./schema";
 import {
   fetchSupplierCatalog,
@@ -12,7 +12,9 @@ import {
 } from "./catalog";
 import { switchSupplierBinding } from "./import";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
-import { supplierSyncSettings } from "@/database/drizzle/schema";
+import { productSku, productV2, supplierAccount, supplierBinding, supplierSyncSettings } from "@/database/drizzle/schema";
+import { createSupplierAdapterFromAccount } from "./providers/factory";
+import { MOOGOLD_CATEGORY_IDS, MOOGOLD_CATEGORY_OPTIONS } from "./providers/moogold";
 
 /** Read-only catalog views only need basic admin (2FA not required to browse). */
 export const onListSupplierSources = telefuncAction(async () => {
@@ -51,6 +53,95 @@ export const onListSupplierProducts = telefuncAction(async (input: unknown) => {
   const { db } = requireAdmin();
   const source = parseSupplierSourceInput(input, true);
   return fetchSupplierCatalog(db, source, source.search, source.page, 20, source.forceRefresh);
+});
+
+export const onListMooGoldCategories = telefuncAction(async () => {
+  requireAdmin();
+  return MOOGOLD_CATEGORY_OPTIONS;
+});
+
+export const onListSupplierProductDirectory = telefuncAction(async (input: unknown) => {
+  const { db } = requireAdmin();
+  const source = parseSupplierSourceInput(input);
+  const value = input as Record<string, unknown>;
+  const categoryId =
+    typeof value.categoryId === "number" && Number.isSafeInteger(value.categoryId)
+      ? value.categoryId
+      : 0;
+  if (source.provider !== "moogold" || !MOOGOLD_CATEGORY_IDS.includes(categoryId as (typeof MOOGOLD_CATEGORY_IDS)[number]))
+    appError("SUPPLIER_SOURCE_INPUT_INVALID");
+
+  const [account] = await db
+    .select()
+    .from(supplierAccount)
+    .where(and(
+      eq(supplierAccount.provider, source.provider),
+      eq(supplierAccount.normalizedApiOrigin, source.normalizedApiOrigin),
+      eq(supplierAccount.protocolVersion, source.protocolVersion),
+      eq(supplierAccount.enabled, true),
+    ))
+    .limit(1);
+  if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!adapter.listProductDirectory) appError("SUPPLIER_PRODUCT_DIRECTORY_UNAVAILABLE");
+  return adapter.listProductDirectory({ categoryId, forceRefresh: source.forceRefresh });
+});
+
+export const onGetSupplierProductDetail = telefuncAction(async (input: unknown) => {
+  const { db } = requireAdmin();
+  const source = parseSupplierSourceInput(input);
+  const value = input as Record<string, unknown>;
+  const productId = typeof value.productId === "string" ? value.productId.trim() : "";
+  const categoryId =
+    typeof value.categoryId === "number" && Number.isSafeInteger(value.categoryId)
+      ? value.categoryId
+      : 0;
+  if (
+    source.provider !== "moogold" ||
+    !productId ||
+    !MOOGOLD_CATEGORY_IDS.includes(categoryId as (typeof MOOGOLD_CATEGORY_IDS)[number])
+  ) appError("SUPPLIER_SOURCE_INPUT_INVALID");
+
+  const [account] = await db
+    .select()
+    .from(supplierAccount)
+    .where(and(
+      eq(supplierAccount.provider, source.provider),
+      eq(supplierAccount.normalizedApiOrigin, source.normalizedApiOrigin),
+      eq(supplierAccount.protocolVersion, source.protocolVersion),
+      eq(supplierAccount.enabled, true),
+    ))
+    .limit(1);
+  if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!adapter.getProduct) appError("SUPPLIER_PRODUCT_DETAIL_UNAVAILABLE");
+  const product = await adapter.getProduct(productId, categoryId);
+
+  const bindings = await db
+    .select({
+      upstreamSkuId: supplierBinding.upstreamSkuId,
+      productName: productV2.name,
+    })
+    .from(supplierBinding)
+    .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
+    .innerJoin(productV2, eq(productV2.id, productSku.productId))
+    .where(and(
+      eq(supplierBinding.provider, source.provider),
+      eq(supplierBinding.normalizedApiOrigin, source.normalizedApiOrigin),
+      eq(supplierBinding.protocolVersion, source.protocolVersion),
+      eq(supplierBinding.upstreamProductId, productId),
+      eq(supplierBinding.enabled, true),
+    ));
+  const localNameBySku = new Map(bindings.map((binding) => [binding.upstreamSkuId, binding.productName]));
+  return {
+    ...product,
+    skus: product.skus.map((sku) => ({
+      ...sku,
+      localProductName: localNameBySku.get(sku.id) ?? null,
+    })),
+  };
 });
 
 export const onGetSupplierSourceBindingCount = telefuncAction(async (input: unknown) => {
