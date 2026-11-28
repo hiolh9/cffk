@@ -257,7 +257,18 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     }
     if (record.fulfillmentSource === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, orderId);
-      if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id);
+      if (!supplierTask?.id) {
+        await db.update(order).set({
+          status: "CLOSED",
+          deliveryStatus: "FAILED",
+          updatedAt: new Date(),
+        }).where(and(eq(order.id, orderId), eq(order.paymentStatus, "PAID")));
+        return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
+      }
+      const supplierResult = await processSupplierOrder(database, supplierTask.id);
+      if (supplierResult.status === "failed") {
+        return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
+      }
     }
     const delivery = await deliverPaidOrder(database, orderId);
     return { outcome: delivery.status === "FAILED" ? "DELIVERY_FAILED" : "ALREADY_PAID", deliveryError: delivery.errorCode };
