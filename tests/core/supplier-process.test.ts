@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm";
 import { order, orderDelivery, orderEvent, supplierOrder } from "../../database/drizzle/schema";
 import { completeSupplierOrderFromCallback, processSupplierOrder } from "../../server/supplier/process";
 import { createSupplierOrder } from "../../server/supplier/purchase";
+import { refundAdminOrder } from "../../server/order/refund";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
 describe("supplier fulfillment", () => {
@@ -21,6 +22,52 @@ describe("supplier fulfillment", () => {
       expect(created).toMatchObject({ created: true, state: "pending" });
       const task = sqlite.query("SELECT orderId, supplierBindingId, state FROM supplierOrder WHERE orderId = 1").get();
       expect(task).toMatchObject({ orderId: 1, supplierBindingId: 1, state: "pending" });
+    } finally {
+      close();
+    }
+  });
+
+  test("blocks refunds while an upstream supplier purchase is unresolved", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-REFUND-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'MYR', 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, quantity, totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 1, '100', 'MYR', '{\"upstreamSkuId\":\"sku-1\"}', 'processing', ?, ?)").run(now, now);
+
+      await expect(refundAdminOrder(database, { orderId: 1, refundAmountMajor: 1, adminUserId: "admin", skipAccounting: true }))
+        .rejects.toMatchObject({ code: "SUPPLIER_ORDER_RECONCILIATION_REQUIRED" });
+
+      const [current] = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
+        paymentStatus: string;
+        status: string;
+      };
+      expect(current).toEqual({ paymentStatus: "PAID", status: "PAID" });
+    } finally {
+      close();
+    }
+  });
+
+  test("full refund cancels a supplier task that has not been submitted", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-REFUND-2', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'MYR', 'EMAIL', 'TEST', 'SUPPLIER', 'SUPPLIER', 'PAID', 'PAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, quantity, totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 1, '100', 'MYR', '{\"upstreamSkuId\":\"sku-1\"}', 'pending', ?, ?)").run(now, now);
+
+      const result = await refundAdminOrder(database, { orderId: 1, refundAmountMajor: 1, adminUserId: "admin", skipAccounting: true });
+      const [task] = sqlite.query("SELECT state FROM supplierOrder WHERE id = 1").get() as { state: string };
+      const [current] = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
+        paymentStatus: string;
+        status: string;
+      };
+
+      expect(result).toMatchObject({ paymentStatus: "REFUNDED", isFull: true });
+      expect(task?.state).toBe("refunded");
+      expect(current).toEqual({ paymentStatus: "REFUNDED", status: "CLOSED" });
     } finally {
       close();
     }
