@@ -16,7 +16,7 @@
       </div>
       <Button variant="outline" :disabled="loading" @click="load">查询</Button>
       <Button variant="outline" :disabled="exporting" @click="exportCsv">{{ exporting ? "导出中..." : "导出 CSV" }}</Button>
-      <Button @click="manualOpen = true">手动开单（银行转账）</Button>
+      <Button @click="openManualOrder">手动开单（银行转账）</Button>
     </div>
 
     <div class="grid gap-2 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
@@ -42,13 +42,30 @@
           <DialogDescription>手续费强制为 0。保存后标记已支付并自动履约（含供应商 API）。</DialogDescription>
         </DialogHeader>
         <div class="grid gap-3">
-          <div class="grid gap-1">
-            <Label>SKU ID</Label>
-            <Input v-model.number="manual.productSkuId" type="number" min="1" @blur="loadManualBuyerFields" />
-            <Button type="button" variant="outline" size="sm" :disabled="loadingManualFields || !manual.productSkuId" @click="loadManualBuyerFields">
-              {{ loadingManualFields ? "读取字段中..." : "读取商品 Field" }}
-            </Button>
-            <p v-if="manualSkuLabel" class="text-xs text-muted-foreground">{{ manualSkuLabel }}</p>
+          <div class="grid gap-2">
+            <Label>查找商品 / SKU / SKU ID</Label>
+            <div class="flex gap-2">
+              <Input v-model="manualSkuSearch" placeholder="输入商品名、规格名或 SKU ID" @keyup.enter="searchManualSkus" />
+              <Button type="button" variant="outline" :disabled="loadingManualSkuOptions" @click="searchManualSkus">
+                {{ loadingManualSkuOptions ? "搜索中..." : "搜索" }}
+              </Button>
+            </div>
+            <div class="max-h-52 overflow-y-auto rounded-md border">
+              <button
+                v-for="sku in manualSkuOptions"
+                :key="sku.id"
+                type="button"
+                class="flex w-full flex-col gap-1 border-b px-3 py-2 text-left text-sm last:border-0 hover:bg-muted/50"
+                :class="{ 'bg-primary/5': manual.productSkuId === sku.id }"
+                @click="selectManualSku(sku)"
+              >
+                <span class="font-medium">{{ sku.productName }} · {{ sku.skuName }}</span>
+                <span class="text-xs text-muted-foreground">SKU #{{ sku.id }} · {{ sku.fulfillmentSource }} · RM {{ (sku.price / 100).toFixed(2) }} · 数量 {{ sku.minBuy }}–{{ sku.maxBuy }}</span>
+              </button>
+              <p v-if="!manualSkuOptions.length && manualSkuSearchDone && !loadingManualSkuOptions" class="px-3 py-4 text-center text-sm text-muted-foreground">没有找到可开单的启用 SKU。</p>
+              <p v-else-if="!manualSkuOptions.length && loadingManualSkuOptions" class="px-3 py-4 text-center text-sm text-muted-foreground">正在读取 SKU…</p>
+            </div>
+            <p v-if="manualSkuLabel" class="text-xs text-muted-foreground">已选择：{{ manualSkuLabel }}</p>
           </div>
           <BuyerFormFields
             v-if="manualBuyerFields.length"
@@ -85,7 +102,7 @@
         </div>
         <DialogFooter>
           <Button variant="outline" @click="manualOpen = false">取消</Button>
-          <Button :disabled="saving" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
+          <Button :disabled="saving || !manual.productSkuId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -104,9 +121,10 @@ import { Label } from "@/components/ui/label";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { runTelefunc } from "@/lib/telefunc-client";
-import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields } from "@/server/accounting/admin.telefunc";
+import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
+type ManualSkuOption = Awaited<ReturnType<typeof onSearchManualBankOrderSkus>>["items"][number];
 
 const columns: AdminTableColumn<Row>[] = [
   { key: "orderNo", label: "Order_ID" },
@@ -143,13 +161,51 @@ const manual = reactive({
 });
 const manualBuyerFields = ref<BuyerFormField[]>([]);
 const manualSkuLabel = ref("");
+const manualSkuSearch = ref("");
+const manualSkuOptions = ref<ManualSkuOption[]>([]);
+const manualSkuSearchDone = ref(false);
+const loadingManualSkuOptions = ref(false);
 const manualFieldsError = ref("");
 const loadingManualFields = ref(false);
+
+async function openManualOrder() {
+  manualOpen.value = true;
+  manualSkuSearch.value = "";
+  manualSkuOptions.value = [];
+  manualSkuSearchDone.value = false;
+  void searchManualSkus();
+}
+
+async function searchManualSkus() {
+  loadingManualSkuOptions.value = true;
+  try {
+    const result = await runTelefunc(
+      () => onSearchManualBankOrderSkus({ query: manualSkuSearch.value.trim() || undefined, limit: 60 }),
+      { errorMessage: "读取 SKU 列表失败" },
+    );
+    manualSkuOptions.value = result.items;
+    manualSkuSearchDone.value = true;
+  } finally {
+    loadingManualSkuOptions.value = false;
+  }
+}
+
+function selectManualSku(sku: ManualSkuOption) {
+  manual.productSkuId = sku.id;
+  manualSkuLabel.value = `${sku.productName} · ${sku.skuName} · #${sku.id} · ${sku.fulfillmentSource}`;
+  manual.validateFields = {};
+  manualBuyerFields.value = [];
+  manualFieldsError.value = "";
+  void loadManualBuyerFields();
+}
 
 async function loadManualBuyerFields() {
   if (!manual.productSkuId || !Number.isInteger(manual.productSkuId)) {
     manualBuyerFields.value = [];
     manualSkuLabel.value = "";
+    manual.productSkuId = 0;
+    manual.validateFields = {};
+    manualBuyerFields.value = [];
     return;
   }
   loadingManualFields.value = true;
@@ -160,7 +216,7 @@ async function loadManualBuyerFields() {
       { errorMessage: "读取商品 Field 失败" },
     );
     manualBuyerFields.value = result.fields;
-    manualSkuLabel.value = result.productName + " · " + result.skuName + " · " + result.fulfillmentSource;
+    manualSkuLabel.value = result.productName + " · " + result.skuName + " · #" + manual.productSkuId + " · " + result.fulfillmentSource;
     manual.validateFields = {};
   } catch {
     manualBuyerFields.value = [];
