@@ -56,6 +56,32 @@ function mockSupplierPublicationRefresh(balance: string, stock: number) {
 }
 
 describe("supplier import", () => {
+  test("accounts for a verified payment received after an unpaid order was closed", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'LOCAL', 'MANUAL', 1, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-LATE-CLOSED-1', 1, 1, 'Local product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'LOCAL', 'MANUAL', 'CLOSED', 'UNPAID', 'FAILED', ?, ?)").run(now, now);
+
+      const result = await confirmOrderPayment(database, 1);
+      await recordAcctSaleFromPaidOrder(database, 1);
+
+      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+        status: string;
+        paymentStatus: string;
+        deliveryStatus: string;
+      };
+      const sales = sqlite.query("SELECT orderId FROM acctSale WHERE sourceOrderPk = 1").all();
+
+      expect(result).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" });
+      expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
+      expect(sales).toHaveLength(1);
+    } finally {
+      close();
+    }
+  });
+
   test("blocks customer checkout when an admin-disabled SKU is opened directly", async () => {
     const { database, sqlite, close } = createTestDatabase();
     try {
