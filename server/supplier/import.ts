@@ -7,6 +7,7 @@ import type { requireAdmin } from "@/server/telefunc-context";
 import type { SupplierProduct } from "./providers/types";
 import type { SupplierProvider } from "./schema";
 import { assertSupplierSkuPublishable } from "./eligibility";
+import { serializeBuyerForm } from "@/lib/buyer-form";
 
 export type SupplierDb = ReturnType<typeof requireAdmin>["db"];
 
@@ -116,6 +117,25 @@ export async function importSupplierProduct(
     localProduct = created;
   }
   if (!localProduct) appError("SUPPLIER_IMPORT_FAILED");
+
+  // Direct top-up products (MooGold category 50) normally require a player/account ID.
+  // Store a useful editable default when the product has no custom form yet; do not
+  // overwrite fields already configured by the merchant.
+  const isMoogoldDirectTopup = input.provider === "moogold" && selected.some((sku) =>
+    String(sku.purchaseContext?.code ?? sku.purchaseContext?.widget?.category ?? "") === "50",
+  );
+  if (isMoogoldDirectTopup && !localProduct.buyerFormJson?.trim()) {
+    const buyerFormJson = serializeBuyerForm([{
+      key: "user_id",
+      label: "User ID",
+      type: "text",
+      required: true,
+      placeholder: "Enter the game / platform User ID",
+      supplierKey: "User ID",
+      passToSupplier: true,
+    }]);
+    await db.update(productV2).set({ buyerFormJson, updatedAt: now }).where(eq(productV2.id, localProduct.id));
+  }
 
   const productBindings = await db
     .select({
