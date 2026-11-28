@@ -31,6 +31,12 @@ export type SupplierSku = {
 	purchaseContext?: SupplierPurchaseContext;
 };
 
+export type SupplierProductDirectoryItem = {
+	id: string;
+	name: string;
+	categoryId: number;
+};
+
 export type SupplierProduct = {
 	id: string;
 	name: string;
@@ -48,6 +54,10 @@ export type SupplierProduct = {
 
 export interface SupplierAdapter {
 	testConnection(): Promise<{ siteName: string; balance: SupplierBalance }>;
+	listProductDirectory?(input: {
+		categoryId: number;
+		forceRefresh?: boolean;
+	}): Promise<{ products: SupplierProductDirectoryItem[]; total: number }>;
 	listProducts(input: {
 		page: number;
 		pageSize: number;
