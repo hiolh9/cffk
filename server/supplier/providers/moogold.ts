@@ -251,14 +251,14 @@ export class MoogoldAdapter implements SupplierAdapter {
     // Product Detail must be called separately for each product's Variations.
     if (input.includeInactive) {
       return {
-        products: await this.loadDetails(shells.slice(start, end)),
+        products: await this.loadDetails(shells.slice(start, end), Boolean(input.forceRefresh)),
         total: shells.length,
         warnings,
       };
     }
 
     // Keep the active-only behavior for callers that do not request inactive items.
-    const filtered = (await this.loadDetails(shells)).filter((product) => product.active);
+    const filtered = (await this.loadDetails(shells, Boolean(input.forceRefresh))).filter((product) => product.active);
     return {
       products: filtered.slice(start, end),
       total: filtered.length,
@@ -544,6 +544,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
   private async loadDetails(
     shells: { id: string; name: string; categoryId: number }[],
+    forceRefresh = false,
   ): Promise<SupplierProduct[]> {
     const results: SupplierProduct[] = new Array(shells.length);
     const concurrency = MOOGOLD_MAX_CONCURRENT_REQUESTS;
@@ -552,6 +553,10 @@ export class MoogoldAdapter implements SupplierAdapter {
       const details = await Promise.all(chunk.map(async (shell) => {
         const cacheKey = `${this.cacheScope}|${shell.categoryId}:${shell.id}`;
         const now = this.input.now?.() ?? Date.now();
+        if (forceRefresh) {
+          sharedDetailCache.delete(cacheKey);
+          sharedDetailFailureCache.delete(cacheKey);
+        }
         const cached = sharedDetailCache.get(cacheKey);
         if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
         if (cached) sharedDetailCache.delete(cacheKey);
