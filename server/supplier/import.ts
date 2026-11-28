@@ -215,7 +215,9 @@ export async function importSupplierProduct(
 
   // New SKUs are inserted in bulk, then their supplier bindings are inserted
   // in one statement per chunk instead of two database round trips per SKU.
-  const INSERT_CHUNK_SIZE = 30;
+  // supplierBinding has 17 inserted columns; keep each multi-row statement
+  // below D1's 100-bound-parameter limit (5 rows = 85 parameters).
+  const INSERT_CHUNK_SIZE = 5;
   let imported = existingSelected.length;
   for (let offset = 0; offset < newSelected.length; offset += INSERT_CHUNK_SIZE) {
     const chunk = newSelected.slice(offset, offset + INSERT_CHUNK_SIZE);
