@@ -221,12 +221,14 @@ async function persistSupplierDelivery(
       currency: task.currency,
     });
   } catch (cause) {
-    // Delivery is already complete; leave a detailed server log for COGS repair.
-    console.error("[supplier][accounting] failed to apply supplier COGS", {
-      supplierOrderId,
-      orderId: task.orderId,
-      error: cause instanceof Error ? cause.message : String(cause),
-    });
+    const message = cause instanceof Error ? cause.message.slice(0, 500) : String(cause).slice(0, 500);
+    await db.update(supplierOrder).set({
+      lastErrorCode: "supplier_cogs_failed",
+      lastErrorMessage: message,
+      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      updatedAt: new Date(),
+    }).where(eq(supplierOrder.id, supplierOrderId));
+    console.error("[supplier][accounting] failed to apply supplier COGS", { supplierOrderId, orderId: task.orderId, error: message });
   }
 
   return { status: "supplied" as const, duplicate };
@@ -245,8 +247,33 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   const db = createDrizzleDb(database);
   const [task] = await db.select().from(supplierOrder).where(eq(supplierOrder.id, supplierOrderId)).limit(1);
   if (!task) return { status: "failed" as const, errorCode: "supplier_order_not_found" };
-  if (["supplied", "refunded", "failed"].includes(task.state) && task.state !== "uncertain") {
-    if (task.state === "supplied") return { status: "supplied" as const };
+  if (task.state === "supplied") {
+    if (task.lastErrorCode !== "supplier_cogs_failed") return { status: "supplied" as const };
+    try {
+      await applySupplierOrderCogs(database, {
+        orderId: task.orderId,
+        selectedAccountId: task.selectedAccountId,
+        totalCostMinor: task.totalCostMinor,
+        currency: task.currency,
+      });
+      await db.update(supplierOrder).set({ lastErrorCode: null, lastErrorMessage: null, nextRetryAt: null, updatedAt: new Date() })
+        .where(eq(supplierOrder.id, task.id));
+    } catch (cause) {
+      await db.update(supplierOrder).set({
+        lastErrorCode: "supplier_cogs_failed",
+        lastErrorMessage: cause instanceof Error ? cause.message.slice(0, 500) : String(cause).slice(0, 500),
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        updatedAt: new Date(),
+      }).where(eq(supplierOrder.id, task.id));
+      console.error("[supplier][accounting] COGS retry failed", {
+        supplierOrderId: task.id,
+        orderId: task.orderId,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    return { status: "supplied" as const };
+  }
+  if (task.state === "refunded" || task.state === "failed") {
     return { status: task.state as "failed" | "refunded" };
   }
 
@@ -581,7 +608,16 @@ export async function processPendingSupplierOrders(database: D1Database, runtime
 
   const db = createDrizzleDb(database);
   const now = new Date();
-  const pending = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(sql`${supplierOrder.state} in ('pending','processing','submitting','uncertain')`, or(isNull(supplierOrder.nextRetryAt), lte(supplierOrder.nextRetryAt, now)))).orderBy(asc(supplierOrder.id)).limit(20);
+  const pending = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(
+    or(
+      eq(supplierOrder.state, "pending"),
+      eq(supplierOrder.state, "processing"),
+      eq(supplierOrder.state, "submitting"),
+      eq(supplierOrder.state, "uncertain"),
+      and(eq(supplierOrder.state, "supplied"), eq(supplierOrder.lastErrorCode, "supplier_cogs_failed")),
+    ),
+    or(isNull(supplierOrder.nextRetryAt), lte(supplierOrder.nextRetryAt, now)),
+  )).orderBy(asc(supplierOrder.id)).limit(20);
   const results = [];
   for (const row of pending) {
     try {
