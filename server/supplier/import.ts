@@ -152,9 +152,11 @@ export async function importSupplierProduct(
   );
   const writeStatements: Array<Parameters<typeof db.batch>[0][number]> = [];
 
-  if (staleBindings.length) {
-    const staleBindingIds = staleBindings.map((binding) => binding.id);
-    const staleProductSkuIds = staleBindings.map((binding) => binding.productSkuId);
+  const STALE_BINDING_CHUNK_SIZE = 90;
+  for (let offset = 0; offset < staleBindings.length; offset += STALE_BINDING_CHUNK_SIZE) {
+    const chunk = staleBindings.slice(offset, offset + STALE_BINDING_CHUNK_SIZE);
+    const staleBindingIds = chunk.map((binding) => binding.id);
+    const staleProductSkuIds = chunk.map((binding) => binding.productSkuId);
     writeStatements.push(
       db
         .update(supplierBinding)
