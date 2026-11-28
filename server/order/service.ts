@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelivery, productV2, productSku, supplierOrder } from "@/database/drizzle/schema";
+import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelivery, productV2, productSku, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { getProductSku } from "@/server/catalog/sku";
 import { appError } from "@/lib/app-error";
 import { isJsonFormEmail } from "@/lib/json-form-values";
@@ -304,7 +304,15 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
         ))
         .limit(1)
     : [];
-  if (!availableSku) {
+  const [enabledSupplierBinding] = record.fulfillmentSource === "SUPPLIER" && record.productSkuId !== null
+    ? await db.select({ id: supplierBinding.id }).from(supplierBinding)
+        .where(and(
+          eq(supplierBinding.productSkuId, record.productSkuId),
+          eq(supplierBinding.enabled, true),
+        ))
+        .limit(1)
+    : [];
+  if (!availableSku || (record.fulfillmentSource === "SUPPLIER" && !enabledSupplierBinding)) {
     // The gateway has already verified payment. Do not close this as unpaid:
     // retain the cash receipt for accounting, mark delivery failed for manual
     // refund/review, and release reservations in the same D1 batch.
