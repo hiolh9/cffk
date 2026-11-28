@@ -337,7 +337,7 @@ async function internalOnSaveProduct(input: {
       : null,
     taxCategory:
       input.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods",
-    status: savedProductStatus,
+    status: input.status,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
     updatedAt: new Date(),
   };
