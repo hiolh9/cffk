@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { order, supplierOrder } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
 import { appError } from "@/lib/app-error";
@@ -74,7 +74,7 @@ export async function refundAdminOrder(
     }).where(and(
       eq(supplierOrder.orderId, record.id),
       eq(supplierOrder.state, "pending"),
-      eq(supplierOrder.upstreamOrderId, null),
+      isNull(supplierOrder.upstreamOrderId),
     )).returning({ id: supplierOrder.id });
     if (!cancelled) appError("SUPPLIER_ORDER_RECONCILIATION_REQUIRED");
   }
