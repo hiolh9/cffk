@@ -47,7 +47,9 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
     try {
       const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const connection = await adapter.testConnection();
-      await db.update(supplierAccount).set({ balanceMinor: connection.balance.amountMinor, balanceSyncedAt: now, healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
+      // Publication verifies connectivity and SKU availability only. Wallet balance is
+      // checked live by assertSupplierSkuOrderable when a customer places an order.
+      await db.update(supplierAccount).set({ healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
       if (!remoteSku) remoteSku = await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);
     } catch (cause) {
       console.error("[supplier][publication] account refresh failed", {
