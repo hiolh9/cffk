@@ -180,7 +180,7 @@ export class PaymentFlowService {
     if (paymentAttemptId && result.outcome !== "NOT_PAYABLE") await repository.markAttemptPaid(paymentAttemptId);
 
     // Lock LHDN accounting revenue at transaction-date monthly average FX
-    if (result.outcome === "CONFIRMED" || result.outcome === "ALREADY_PAID" || result.outcome === "DELIVERY_PENDING" || result.outcome === "DELIVERY_FAILED") {
+    if (result.outcome === "CONFIRMED" || result.outcome === "ALREADY_PAID" || result.outcome === "DELIVERY_PENDING" || result.outcome === "DELIVERY_FAILED" || result.outcome === "PAYMENT_EXCEPTION") {
       try {
         const { recordAcctSaleFromPaidOrder } = await import("@/server/accounting/settlement");
         await recordAcctSaleFromPaidOrder(this.database, record.id);
