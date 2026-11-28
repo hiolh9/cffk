@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, lte, or } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { supplierAccount, supplierBinding } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { isSupplierAccountFailure } from "./error";
@@ -42,14 +42,14 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
     appError("SUPPLIER_PURCHASE_UNAVAILABLE");
   }
 
-  const refreshedAccountIds: string[] = [];
   let remoteSku: Awaited<ReturnType<ReturnType<typeof createSupplierAdapter>["getSku"]>> | undefined;
   for (const account of accounts) {
     try {
       const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
-      const connection = await adapter.testConnection();
-      await db.update(supplierAccount).set({ balanceMinor: connection.balance.amountMinor, balanceSyncedAt: now, healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
-      refreshedAccountIds.push(account.id);
+      await adapter.testConnection();
+      // Publication verifies connectivity and SKU availability only. Wallet balance is
+      // checked live by assertSupplierSkuOrderable when a customer places an order.
+      await db.update(supplierAccount).set({ healthStatus: "healthy", consecutiveFailures: 0, lastErrorCode: null, lastErrorAt: null, lastSelectedAt: now, updatedAt: now }).where(eq(supplierAccount.id, account.id));
       if (!remoteSku) remoteSku = await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);
     } catch (cause) {
       console.error("[supplier][publication] account refresh failed", {
@@ -89,11 +89,11 @@ async function refreshSupplierSkuForPublication(db: SupplierDb, productSkuId: nu
     updatedAt: now,
   }).where(eq(supplierBinding.id, binding.id)).returning();
   if (!refreshedBinding) appError("SUPPLIER_BINDING_NOT_FOUND");
-  return { binding: refreshedBinding, refreshedAccountIds };
+  return { binding: refreshedBinding };
 }
 
 export async function assertSupplierSkuPublishable(db: SupplierDb, productSkuId: number, quantity = 1) {
-  const { binding, refreshedAccountIds } = await refreshSupplierSkuForPublication(db, productSkuId);
+  const { binding } = await refreshSupplierSkuForPublication(db, productSkuId);
   if (binding.remoteStatus !== "active") {
     console.error("[supplier][publication] SKU unavailable upstream", { productSkuId, bindingId: binding.id, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, remoteStatus: binding.remoteStatus, stockQuantity: binding.stockQuantity });
     appError("SUPPLIER_SKU_UNAVAILABLE");
@@ -102,46 +102,15 @@ export async function assertSupplierSkuPublishable(db: SupplierDb, productSkuId:
     console.error("[supplier][publication] insufficient upstream stock", { productSkuId, bindingId: binding.id, stockQuantity: binding.stockQuantity, quantity });
     appError("SUPPLIER_STOCK_NOT_ENOUGH");
   }
-
-  const requiredCost = BigInt(binding.referenceCostMinor) * BigInt(quantity);
-  const accounts = refreshedAccountIds.length
-    ? await db.select().from(supplierAccount).where(inArray(supplierAccount.id, refreshedAccountIds))
-    : [];
-  const account = accounts.find((candidate) =>
-    candidate.balanceMinor !== null
-    && BigInt(candidate.balanceMinor) - BigInt(candidate.reserveBalanceMinor) >= requiredCost
-    && (candidate.maxOrderCostMinor === null || requiredCost <= BigInt(candidate.maxOrderCostMinor)),
-  );
-  if (!account) {
-    const hasSufficientBalance = accounts.some((candidate) =>
-      candidate.balanceMinor !== null
-      && BigInt(candidate.balanceMinor) - BigInt(candidate.reserveBalanceMinor) >= requiredCost,
-    );
-    const hasAccountCostLimit = accounts.some((candidate) =>
-      candidate.maxOrderCostMinor !== null && requiredCost > BigInt(candidate.maxOrderCostMinor),
-    );
-    console.error("[supplier][publication] no account passes balance/cost checks", {
-      productSkuId,
-      bindingId: binding.id,
-      provider: binding.provider,
-      upstreamProductId: binding.upstreamProductId,
-      upstreamSkuId: binding.upstreamSkuId,
-      requiredCostMinor: requiredCost.toString(),
-      referenceCostMinor: binding.referenceCostMinor,
-      maxCostMinor: binding.maxCostMinor,
-      hasSufficientBalance,
-      hasAccountCostLimit,
-      accounts: accounts.map((candidate) => ({ id: candidate.id, balanceMinor: candidate.balanceMinor, reserveBalanceMinor: candidate.reserveBalanceMinor, maxOrderCostMinor: candidate.maxOrderCostMinor, currency: candidate.currency })),
-    });
-    if (!hasSufficientBalance) appError("SUPPLIER_BALANCE_INSUFFICIENT");
-    if (hasAccountCostLimit) appError("SUPPLIER_ACCOUNT_COST_LIMIT");
-    appError("SUPPLIER_PURCHASE_UNAVAILABLE");
-  }
   if (BigInt(binding.referenceCostMinor) > BigInt(binding.maxCostMinor)) {
     console.error("[supplier][publication] supplier cost limit exceeded", { productSkuId, bindingId: binding.id, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor });
     appError("SUPPLIER_COST_LIMIT_EXCEEDED");
   }
-  return { binding, account };
+
+  // Publishing must not depend on current wallet liquidity. The live balance,
+  // reserve and per-order account limit are enforced by assertSupplierSkuOrderable
+  // when a customer actually places an order.
+  return { binding };
 }
 
 /**
@@ -173,7 +142,7 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
   let lastError: unknown;
   for (const account of accounts) {
     try {
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: JSON.parse(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: account.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
       const [connection, remoteSku] = await Promise.all([
         adapter.testConnection(),
         adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId),
