@@ -180,10 +180,35 @@ export async function applySupplierCostToOrder(
     }
   }
 
+  const cogsSource = ccy === "MYR" ? "LOCAL_PREPAID" as const : "CROSS_BORDER" as const;
+  const expectedCogsCents = Math.round(round2(cogsMyr) * 100);
+  const expectedOriginalCnyMinor = ccy === "CNY" ? String(Math.round(round2(major) * 100)) : null;
+  const [existing] = await db.select({
+    cogsAmountMyrCents: order.cogsAmountMyrCents,
+    cogsSource: order.cogsSource,
+    cogsOriginalCurrency: order.cogsOriginalCurrency,
+    cogsOriginalAmountMinor: order.cogsOriginalAmountMinor,
+  }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  if (
+    existing
+    && existing.cogsAmountMyrCents === expectedCogsCents
+    && existing.cogsSource === cogsSource
+    && existing.cogsOriginalCurrency === (ccy === "CNY" ? "CNY" : null)
+    && existing.cogsOriginalAmountMinor === expectedOriginalCnyMinor
+  ) {
+    return {
+      orderId: input.orderId,
+      cogsAmountMyrCents: expectedCogsCents,
+      cogsMyr: round2(expectedCogsCents / 100),
+      cogsSource,
+      already: true as const,
+    };
+  }
+
   return setOrderCogs(database, {
     orderId: input.orderId,
     cogsAmountMyr: cogsMyr,
-    cogsSource: ccy === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER",
+    cogsSource,
     cogsOriginalCny: ccy === "CNY" ? major : null,
     note: `supplier:${input.provider ?? "api"}:${ccy}:${input.totalCostMinor}`,
   });
