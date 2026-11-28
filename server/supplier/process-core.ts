@@ -62,7 +62,7 @@ async function markAccountFailure(db: ReturnType<typeof createDrizzleDb>, accoun
   await db.update(supplierAccount).set({ consecutiveFailures: failures, healthStatus: failures >= 3 ? "unhealthy" : "degraded", lastErrorCode: code, lastErrorAt: new Date(), cooldownUntil: failures >= 3 ? new Date(Date.now() + RETRY_DELAY_MS) : null, updatedAt: new Date() }).where(eq(supplierAccount.id, accountId));
 }
 
-async function failTask(db: ReturnType<typeof createDrizzleDb>, id: number, code: string, terminal: boolean) {
+async function failTask(database: D1Database, db: ReturnType<typeof createDrizzleDb>, id: number, code: string, terminal: boolean) {
   await db.update(supplierOrder).set({
     state: terminal ? "failed" : "uncertain",
     lastErrorCode: code,
@@ -83,6 +83,12 @@ async function failTask(db: ReturnType<typeof createDrizzleDb>, id: number, code
       eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
       ne(order.status, "CLOSED"),
     ));
+    await enqueueOrderEvent(database, {
+      eventKey: `supplier-delivery-failed:${id}:${code}` ,
+      orderId: latest.orderId,
+      scene: "DELIVERY_FAILED",
+      errorMessage: code,
+    });
   }
   return { status: terminal ? "failed" as const : "uncertain" as const, errorCode: code };
 }
@@ -310,7 +316,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       .where(eq(order.id, task.orderId))
       .limit(1);
     if (!paidOrder || paidOrder.paymentStatus !== "PAID") {
-      return failTask(db, task.id, "order_not_paid", true);
+      return failTask(database, db, task.id, "order_not_paid", true);
     }
     try {
       const { getReviewOrderAmountCents } = await import("@/server/ops/risk-limits");
@@ -356,10 +362,10 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   }
 
   const snapshot = parseBindingSnapshot(task.bindingSnapshotJson);
-  if (!snapshot) return failTask(db, task.id, "supplier_binding_snapshot_invalid", true);
+  if (!snapshot) return failTask(database, db, task.id, "supplier_binding_snapshot_invalid", true);
 
   const [binding] = await db.select().from(supplierBinding).where(eq(supplierBinding.id, task.supplierBindingId!)).limit(1);
-  if (!binding) return failTask(db, task.id, "supplier_binding_missing", true);
+  if (!binding) return failTask(database, db, task.id, "supplier_binding_missing", true);
   const sourceBinding = {
     ...binding,
     provider: snapshot.provider,
@@ -392,7 +398,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     || account.normalizedApiOrigin !== snapshot.normalizedApiOrigin
     || normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) !== normalizeLegacyProtocolVersion(snapshot.provider, snapshot.protocolVersion)
   ) {
-    return failTask(db, task.id, "supplier_account_source_mismatch", true);
+    return failTask(database, db, task.id, "supplier_account_source_mismatch", true);
   }
 
   let adapter;
@@ -407,7 +413,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     });
   } catch (cause) {
     await markAccountFailure(db, account.id, errorCode(cause));
-    return failTask(db, task.id, errorCode(cause), true);
+    return failTask(database, db, task.id, errorCode(cause), true);
   }
 
   const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
@@ -417,7 +423,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   try {
     fallbackPurchaseContext = parsePurchaseContext(sourceBinding.purchaseContextJson);
   } catch {
-    return failTask(db, task.id, "supplier_binding_snapshot_invalid", true);
+    return failTask(database, db, task.id, "supplier_binding_snapshot_invalid", true);
   }
   const buyerFields: Record<string, string> = {};
   if (task.orderId != null) {
@@ -428,12 +434,12 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     if (orderSnapshot?.productId && orderSnapshot.buyerFormValuesJson) {
       const [productSnapshot] = await db.select({ buyerFormJson: productV2.buyerFormJson })
         .from(productV2).where(eq(productV2.id, orderSnapshot.productId)).limit(1);
-      if (!productSnapshot) return failTask(db, task.id, "buyer_form_definition_missing", true);
+      if (!productSnapshot) return failTask(database, db, task.id, "buyer_form_definition_missing", true);
       try {
         const values = JSON.parse(orderSnapshot.buyerFormValuesJson) as Record<string, string>;
         Object.assign(buyerFields, mapBuyerFormValuesToSupplier(parseBuyerFormJson(productSnapshot.buyerFormJson), values));
       } catch {
-        return failTask(db, task.id, "buyer_form_values_invalid", true);
+        return failTask(database, db, task.id, "buyer_form_values_invalid", true);
       }
     }
   }
@@ -556,7 +562,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     }
     if (result.status === "definitively_failed") {
       await markAccountFailure(db, account.id, result.errorCode ?? "supplier_order_failed");
-      return failTask(db, task.id, result.errorCode ?? "supplier_order_failed", true);
+      return failTask(database, db, task.id, result.errorCode ?? "supplier_order_failed", true);
     }
     const nextState = result.status === "uncertain" ? "uncertain" : "processing";
     await db.update(supplierOrder).set({
@@ -592,10 +598,10 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       await markAccountFailure(db, account.id, code);
     }
     if (submitRequestStarted || task.upstreamOrderId) {
-      return failTask(db, task.id, code, false);
+      return failTask(database, db, task.id, code, false);
     }
     if (isBusinessQuoteFailure(code)) {
-      return failTask(db, task.id, code, true);
+      return failTask(database, db, task.id, code, true);
     }
     await db.update(supplierOrder).set({
       state: "pending",
