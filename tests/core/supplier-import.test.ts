@@ -86,7 +86,7 @@ describe("supplier import", () => {
     }
   });
 
-  test("allows a healthy bound SKU to pass publication eligibility", async () => {
+  test("allows publication when the supplier wallet balance is zero", async () => {
     const { database, close } = createTestDatabase();
     try {
       const db = createDrizzleDb(database);
@@ -95,10 +95,15 @@ describe("supplier import", () => {
       await db.insert(supplierAccount).values({ id: "account-1", ...source, baseUrl: source.normalizedApiOrigin, name: "Primary account", credentialsJson: '{"apiId":"test","appKey":"test"}', enabled: true, balanceMinor: "0", healthStatus: "healthy", createdAt: now, updatedAt: now });
       await importSupplierProduct(db, { ...source, productId: "product-1", skuIds: ["sku-1"], fixedMarkupMinor: "0", markupBps: 0, publish: false }, catalogProduct);
       const [sku] = await db.select().from(productSku);
-      const restoreFetch = mockSupplierPublicationRefresh("10.00", 5);
+      const restoreFetch = mockSupplierPublicationRefresh("0.00", 5);
 
-      await expect(assertSupplierSkuPublishable(db, sku!.id)).resolves.toMatchObject({ binding: { stockQuantity: 5 }, account: { id: "account-1", balanceMinor: "1000" } });
-      restoreFetch();
+      try {
+        await expect(assertSupplierSkuPublishable(db, sku!.id)).resolves.toMatchObject({ binding: { stockQuantity: 5 } });
+        const [account] = await db.select().from(supplierAccount).where(eq(supplierAccount.id, "account-1"));
+        expect(account?.balanceMinor).toBe("0");
+      } finally {
+        restoreFetch();
+      }
     } finally {
       close();
     }
