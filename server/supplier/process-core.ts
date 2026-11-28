@@ -239,6 +239,12 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
     const switches = await getOpsKillSwitches(database);
     if (!switches.autoFulfillEnabled) {
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        lastErrorCode: "auto_fulfill_paused",
+        updatedAt: new Date(),
+      }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
       return { status: "pending" as const, errorCode: "auto_fulfill_paused" };
     }
   } catch {
@@ -318,7 +324,15 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     : null;
   if (!account) {
     account = await chooseAccount(db, sourceBinding, null);
-    if (!account) return failTask(db, task.id, "supplier_account_unavailable", false);
+    if (!account) {
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        lastErrorCode: "supplier_account_unavailable",
+        updatedAt: new Date(),
+      }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
+      return { status: "pending" as const, errorCode: "supplier_account_unavailable" };
+    }
   }
   if (
     account.provider !== snapshot.provider
@@ -340,7 +354,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     });
   } catch (cause) {
     await markAccountFailure(db, account.id, errorCode(cause));
-    return failTask(db, task.id, errorCode(cause), false);
+    return failTask(db, task.id, errorCode(cause), true);
   }
 
   const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
@@ -369,6 +383,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     }
   }
 
+  let submitRequestStarted = false;
   try {
     let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
     let purchaseContext = fallbackPurchaseContext;
@@ -466,6 +481,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
           : { status: "pending" as const, errorCode: "supplier_order_claimed_elsewhere" };
       }
 
+      submitRequestStarted = true;
       result = await adapter.submitOrder({
         skuId: sourceBinding.upstreamSkuId,
         quantity: task.quantity,
@@ -514,10 +530,22 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       : { status: "processing" as const };
   } catch (cause) {
     const code = errorCode(cause);
-    if (isSupplierAccountFailureCode(code) || isBusinessQuoteFailure(code)) {
+    if (isSupplierAccountFailureCode(code)) {
       await markAccountFailure(db, account.id, code);
     }
-    return failTask(db, task.id, code, isBusinessQuoteFailure(code));
+    if (submitRequestStarted || task.upstreamOrderId) {
+      return failTask(db, task.id, code, false);
+    }
+    if (isBusinessQuoteFailure(code)) {
+      return failTask(db, task.id, code, true);
+    }
+    await db.update(supplierOrder).set({
+      state: "pending",
+      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      lastErrorCode: code,
+      updatedAt: new Date(),
+    }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
+    return { status: "pending" as const, errorCode: code };
   }
 }
 
