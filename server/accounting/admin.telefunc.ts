@@ -310,7 +310,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
         });
       }
     } else {
-      await deliverPaidOrder(database, created.id, runtime);
+      await deliverPaidOrder(database, created.id);
     }
   } catch (cause) {
     console.error("manual bank fulfill", cause);
