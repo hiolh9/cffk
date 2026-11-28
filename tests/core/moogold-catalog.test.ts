@@ -46,6 +46,28 @@ describe("MooGold catalog", () => {
       { id: "101", name: "Steam Wallet 10", categoryId: 993 },
       { id: "102", name: "Steam Wallet 20", categoryId: 993 },
     ]);
+
+    // The lightweight directory is cached across requests in a warm Worker isolate.
+    const cached = await adapter.listProductDirectory({ categoryId: 993 });
+    expect(cached).toEqual(result);
+    expect(listedCategories).toEqual([993]);
+
+    // An explicit refresh bypasses the cached category directory.
+    await adapter.listProductDirectory({ categoryId: 993, forceRefresh: true });
+    expect(listedCategories).toEqual([993, 993]);
+  });
+
+  test("lists only product categories enabled for the MooGold account", () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-category-options.example",
+      partnerId: "partner-category-options",
+      secretKey: "secret-key",
+      categoryIds: [50, 993],
+      currency: "USD",
+      currencyDecimals: 2,
+    });
+
+    expect(adapter.listProductCategories().map((category) => category.id)).toEqual([50, 993]);
   });
 
   test("rejects a directory request for a category outside the configured allowlist", async () => {
