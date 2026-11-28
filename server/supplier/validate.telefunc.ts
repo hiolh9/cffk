@@ -3,7 +3,7 @@ import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
 import { createDrizzleDb } from "@/database/drizzle";
 import { productSku, productV2, supplierAccount, supplierBinding } from "@/database/drizzle/schema";
-import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
+import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
 import { requireUser } from "@/server/telefunc-context";
@@ -69,10 +69,14 @@ export const onValidateSupplierAccount = telefuncAction(
 
     const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
       .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
-    const supplierFields = mapBuyerFormValuesToSupplier(
-      parseBuyerFormJson(product?.buyerFormJson),
-      fields,
-    );
+    const definition = parseBuyerFormJson(product?.buyerFormJson);
+    let checkedFields: Record<string, string>;
+    try {
+      checkedFields = validateBuyerFormValues(definition, fields);
+    } catch {
+      return { ok: false as const, message: "Required account fields are missing", code: "buyer_form_required" };
+    }
+    const supplierFields = mapBuyerFormValuesToSupplier(definition, checkedFields);
     if (!Object.keys(supplierFields).length) {
       return { ok: false as const, message: "No supplier fields are configured for this product", code: "supplier_fields_missing" };
     }
