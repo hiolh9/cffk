@@ -54,6 +54,7 @@ export type SupplierProduct = {
 
 export interface SupplierAdapter {
 	testConnection(): Promise<{ siteName: string; balance: SupplierBalance }>;
+	listProductCategories?(): { id: number; name: string }[];
 	listProductDirectory?(input: {
 		categoryId: number;
 		forceRefresh?: boolean;
