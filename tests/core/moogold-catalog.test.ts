@@ -9,6 +9,87 @@ function jsonResponse(body: unknown, status = 200) {
 }
 
 describe("MooGold catalog", () => {
+  test("loads a lightweight directory for only the selected category without requesting product details", async () => {
+    const listedCategories: number[] = [];
+    let detailCalls = 0;
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-directory-only.example",
+      partnerId: "partner-directory-only",
+      secretKey: "secret-key",
+      categoryIds: [50, 51, 993],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (path.endsWith("/product/list_product")) {
+          listedCategories.push(Number(payload.category_id));
+          return jsonResponse([
+            { ID: "101", post_title: "Steam Wallet 10" },
+            { ID: 102, post_title: "Steam Wallet 20" },
+          ]);
+        }
+        if (path.endsWith("/product/product_detail")) {
+          detailCalls += 1;
+          throw new Error("Directory lookup must not hydrate product details");
+        }
+        throw new Error(`Unexpected MooGold endpoint: ${path}`);
+      },
+    });
+
+    const result = await adapter.listProductDirectory({ categoryId: 993 });
+
+    expect(listedCategories).toEqual([993]);
+    expect(detailCalls).toBe(0);
+    expect(result.total).toBe(2);
+    expect(result.products).toEqual([
+      { id: "101", name: "Steam Wallet 10", categoryId: 993 },
+      { id: "102", name: "Steam Wallet 20", categoryId: 993 },
+    ]);
+
+    // The lightweight directory is cached across requests in a warm Worker isolate.
+    const cached = await adapter.listProductDirectory({ categoryId: 993 });
+    expect(cached).toEqual(result);
+    expect(listedCategories).toEqual([993]);
+
+    // An explicit refresh bypasses the cached category directory.
+    await adapter.listProductDirectory({ categoryId: 993, forceRefresh: true });
+    expect(listedCategories).toEqual([993, 993]);
+  });
+
+  test("lists only product categories enabled for the MooGold account", () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-category-options.example",
+      partnerId: "partner-category-options",
+      secretKey: "secret-key",
+      categoryIds: [50, 993],
+      currency: "USD",
+      currencyDecimals: 2,
+    });
+
+    expect(adapter.listProductCategories().map((category) => category.id)).toEqual([50, 993]);
+  });
+
+  test("rejects a directory request for a category outside the configured allowlist", async () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-directory-invalid.example",
+      partnerId: "partner-directory-invalid",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async () => {
+        throw new Error("No upstream request should be made for an invalid category");
+      },
+    });
+
+    await expect(adapter.listProductDirectory({ categoryId: 993 })).rejects.toMatchObject({
+      code: "moogold_product_category_required",
+      status: 400,
+    });
+  });
+
+
   test("loads only the requested page of product details and parses array-wrapped variations", async () => {
     const detailIds: number[] = [];
     let listCalls = 0;

@@ -37,6 +37,34 @@ export const MOOGOLD_CATEGORY_IDS = [
   4649, // Airalo
 ] as const;
 
+export const MOOGOLD_CATEGORY_OPTIONS = [
+  { id: 50, name: "Direct top-up" },
+  { id: 51, name: "Other Gift Cards" },
+  { id: 538, name: "Google Play" },
+  { id: 451, name: "Razer Gold" },
+  { id: 765, name: "PSN" },
+  { id: 766, name: "Garena Shells" },
+  { id: 874, name: "Netflix" },
+  { id: 992, name: "Spotify" },
+  { id: 993, name: "Steam" },
+  { id: 1223, name: "League of Legends" },
+  { id: 1261, name: "Riot Access Code" },
+  { id: 1391, name: "Amazon Gift Cards" },
+  { id: 1444, name: "Apple Music" },
+  { id: 2433, name: "iTunes" },
+  { id: 3075, name: "Bilibili" },
+  { id: 3154, name: "Xbox" },
+  { id: 3351, name: "Astro Pay" },
+  { id: 3381, name: "NetEase Pay" },
+  { id: 3382, name: "iQIYI" },
+  { id: 3563, name: "Roblox" },
+  { id: 3736, name: "Tinder" },
+  { id: 3737, name: "Nintendo" },
+  { id: 3816, name: "Elder Scrolls" },
+  { id: 3817, name: "Viu" },
+  { id: 4649, name: "Airalo" },
+] as const;
+
 const MOOGOLD_CATALOG_CACHE_TTL_MS = 5 * 60_000;
 const MOOGOLD_DETAIL_CACHE_TTL_MS = 2 * 60_000;
 const MOOGOLD_REQUEST_START_INTERVAL_MS = 900;
@@ -55,6 +83,7 @@ type RequestState = {
 // Best-effort isolate-level caches and limiter state. It survives adapter recreation within a warm
 // Worker isolate; it is not a substitute for durable KV/DB caching across isolates.
 const sharedCatalogCache = new Map<string, CatalogSnapshot>();
+const sharedCategoryDirectoryCache = new Map<string, { at: number; shells: CatalogShell[] }>();
 const sharedDetailCache = new Map<string, { at: number; product: SupplierProduct }>();
 const sharedDetailInflight = new Map<string, Promise<SupplierProduct>>();
 const sharedRequestStates = new Map<string, RequestState>();
@@ -234,6 +263,57 @@ export class MoogoldAdapter implements SupplierAdapter {
       },
       raw: body,
     };
+  }
+
+  listProductCategories() {
+    const allowedCategoryIds = this.input.categoryIds?.length
+      ? this.input.categoryIds.map(Number)
+      : [...MOOGOLD_CATEGORY_IDS];
+    return MOOGOLD_CATEGORY_OPTIONS.filter((category) => allowedCategoryIds.includes(category.id));
+  }
+
+  async listProductDirectory(input: {
+    categoryId: number;
+    forceRefresh?: boolean;
+  }) {
+    const categoryId = Number(input.categoryId);
+    const allowedCategoryIds = this.input.categoryIds?.length
+      ? this.input.categoryIds.map(Number)
+      : [...MOOGOLD_CATEGORY_IDS];
+    if (!Number.isSafeInteger(categoryId) || !allowedCategoryIds.includes(categoryId)) {
+      throw new SupplierDomainError(
+        "moogold_product_category_required",
+        400,
+        "A valid MooGold category ID is required to load this category",
+      );
+    }
+
+    const cacheKey = `${this.cacheScope}|category:${categoryId}`;
+    const now = this.input.now?.() ?? Date.now();
+    const cached = sharedCategoryDirectoryCache.get(cacheKey);
+    if (!input.forceRefresh && cached && now - cached.at < MOOGOLD_CATALOG_CACHE_TTL_MS) {
+      return { products: cached.shells, total: cached.shells.length };
+    }
+
+    const body = await this.listCategoryWithRetry(categoryId);
+    const seen = new Set<string>();
+    const shells: CatalogShell[] = [];
+    for (const item of listItems(body)) {
+      if (!isRec(item)) continue;
+      const id = pick(item, ["ID", "id", "product_id", "product-id", "Product_ID"]);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const name =
+        pick(item, ["post_title", "Post_Title", "Product_Name", "product_name", "name", "title"]) ??
+        `MooGold #${id}`;
+      shells.push({ id, name, categoryId });
+    }
+    sharedCategoryDirectoryCache.set(cacheKey, { at: now, shells });
+    if (sharedCategoryDirectoryCache.size > 500) {
+      const oldestKey = sharedCategoryDirectoryCache.keys().next().value;
+      if (oldestKey) sharedCategoryDirectoryCache.delete(oldestKey);
+    }
+    return { products: shells, total: shells.length };
   }
 
   async listProducts(input: {
