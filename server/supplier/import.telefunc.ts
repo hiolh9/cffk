@@ -5,6 +5,7 @@ import { appError } from "@/lib/app-error";
 import { supplierProviderSchema, supplierProtocolVersionSchema } from "./schema";
 import { fetchSupplierCatalog } from "./catalog";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
+import type { SupplierProduct } from "./providers/types";
 import { importSupplierProduct, switchSupplierBinding } from "./import";
 import { requireAdminSecure } from "@/server/telefunc-context";
 
@@ -49,7 +50,7 @@ export const onImportSupplierProduct = telefuncAction(async (input: unknown) => 
   if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
 
   const adapter = await createSupplierAdapterFromAccount(account);
-  let product;
+  let product: SupplierProduct | undefined;
   if (adapter.getProduct) {
     // MooGold's product-detail endpoint accepts a single product ID. The
     // category hint comes from the product already displayed in the admin
