@@ -3,7 +3,7 @@
     <div>
       <h1 class="text-xl font-bold">Supplier prepaid wallet</h1>
       <p class="mt-1 text-sm text-muted-foreground">
-        Invoice 请自行从邮箱下载。这里只记充值、平台费，并生成对账单 / COGS CSV。
+        记录供应商预存充值、老板个人垫付充值、供应商退款及平台费，并生成钱包对账单 / COGS CSV。
       </p>
     </div>
 
@@ -14,6 +14,12 @@
         <label class="grid gap-1 text-sm">日期<input v-model="topup.date" type="date" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">充值金额 MYR（块）<input v-model.number="topup.amount" type="number" step="0.01" min="0" class="h-9 rounded-md border px-2" placeholder="1000.00" /></label>
         <label class="grid gap-1 text-sm">渠道手续费 MYR（块）<input v-model.number="topup.fee" type="number" step="0.01" min="0" class="h-9 rounded-md border px-2" placeholder="1.50" /></label>
+        <label class="grid gap-1 text-sm">实际付款人
+          <select v-model="topup.fundedBy" class="h-9 rounded-md border bg-background px-2">
+            <option value="company">公司账户付款</option>
+            <option value="owner">老板个人账户垫付</option>
+          </select>
+        </label>
         <label class="grid gap-1 text-sm">付款渠道
           <select v-model="topup.channel" class="h-9 rounded-md border bg-background px-2">
             <option value="">（未指定）</option>
@@ -33,11 +39,29 @@
           </select>
         </label>
       </div>
+      <p v-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">个人垫付会同时增加供应商预付款资产及 Owner Advance 负债，不计入当期 P&L。若手续费也是个人支付，会另外记录个人垫付费用。</p>
       <button type="button" class="rounded-lg bg-brand px-3 py-2 text-sm font-medium text-white" :disabled="busy" @click="saveTopup">保存充值</button>
     </section>
 
     <section class="space-y-3 rounded-xl border p-4">
-      <h2 class="font-semibold">2. 平台 / 会员费 (非 COGS)</h2>
+      <h2 class="font-semibold">2. 供应商退款回钱包 (Refund)</h2>
+      <p class="text-xs text-muted-foreground">仅适用于供应商将款项退回供应商预存余额，而不是退回公司银行账户。退款会增加预付款资产，不进入 P&L。</p>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <label class="grid gap-1 text-sm">退款日期<input v-model="refund.date" type="date" class="h-9 rounded-md border px-2" /></label>
+        <label class="grid gap-1 text-sm">退款金额 MYR（块）<input v-model.number="refund.amount" type="number" step="0.01" min="0.01" class="h-9 rounded-md border px-2" placeholder="100.00" /></label>
+        <label class="grid gap-1 text-sm">供应商
+          <select v-model="refund.supplier" class="h-9 rounded-md border bg-background px-2">
+            <option v-for="s in supplierOptions" :key="s.key" :value="s.key">{{ s.label }} ({{ s.key }})</option>
+          </select>
+        </label>
+        <label class="grid gap-1 text-sm">退款单号 / Credit Note<input v-model="refund.ref" class="h-9 rounded-md border px-2" placeholder="Supplier refund reference" /></label>
+        <label class="grid gap-1 text-sm sm:col-span-2">备注<input v-model="refund.note" class="h-9 rounded-md border px-2" placeholder="Refund credited back to MooGold wallet" /></label>
+      </div>
+      <button type="button" class="rounded-lg border px-3 py-2 text-sm font-medium" :disabled="busy" @click="saveRefund">记录供应商退款</button>
+    </section>
+
+    <section class="space-y-3 rounded-xl border p-4">
+      <h2 class="font-semibold">3. 平台 / 会员费 (非 COGS)</h2>
       <div class="grid gap-2 sm:grid-cols-2">
         <label class="grid gap-1 text-sm">日期<input v-model="fee.date" type="date" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">金额 MYR（块）<input v-model.number="fee.amount" type="number" step="0.01" class="h-9 rounded-md border px-2" /></label>
@@ -55,10 +79,10 @@
     </section>
 
     <section class="space-y-3 rounded-xl border p-4">
-      <h2 class="font-semibold">3. 月度对账单</h2>
+      <h2 class="font-semibold">4. 月度对账单</h2>
       <div class="grid gap-2 sm:grid-cols-3">
         <label class="grid gap-1 text-sm">月份<input v-model="stmt.ym" type="month" class="h-9 rounded-md border px-2" /></label>
-        <label class="grid gap-1 text-sm">期初余额<input v-model.number="stmt.opening" type="number" step="0.01" class="h-9 rounded-md border px-2" /></label>
+        <label class="grid gap-1 text-sm">手动期初余额（留空自动结转）<input v-model.number="stmt.opening" type="number" step="0.01" class="h-9 rounded-md border px-2" placeholder="自动计算" /></label>
         <label class="grid gap-1 text-sm">
           供应商
           <select v-model="stmt.supplier" class="h-9 rounded-md border bg-background px-2">
@@ -83,6 +107,7 @@ import { toast } from "vue-sonner";
 import { runTelefunc } from "@/lib/telefunc-client";
 import {
   onRecordSupplierTopup,
+  onRecordSupplierWalletRefund,
   onRecordSupplierPlatformFee,
   onGetSupplierWalletStatement,
   onExportSupplierCogsCsv,
@@ -95,11 +120,12 @@ const stmtText = ref("");
 type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
 
-const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "" });
+const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" });
+const refund = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, supplier: "moogold", ref: "", note: "" });
 const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
-  opening: 0,
+  opening: undefined as number | undefined,
   supplier: "moogold",
 });
 
@@ -131,6 +157,7 @@ async function loadSuppliers() {
     if (!supplierOptions.value.some((s) => s.key === topup.supplier)) topup.supplier = firstKey;
     if (!supplierOptions.value.some((s) => s.key === fee.supplier)) fee.supplier = firstKey;
     if (!supplierOptions.value.some((s) => s.key === stmt.supplier)) stmt.supplier = firstKey;
+    if (!supplierOptions.value.some((s) => s.key === refund.supplier)) refund.supplier = firstKey;
   } catch {
     supplierOptions.value = [{ key: "moogold", label: "MooGold" }];
   }
@@ -152,9 +179,35 @@ async function saveTopup() {
           supplierKey: topup.supplier,
           processingFeeMyr: Number(topup.fee) || 0,
           paymentChannel: topup.channel || undefined,
+          fundedBy: topup.fundedBy,
         }),
-      { successMessage: "充值已记入 GL (Prepayment)" },
+      { successMessage: topup.fundedBy === "owner" ? "个人垫付充值已记账（预付款 + Owner Advance）" : "公司充值已记入供应商预付款" },
     );
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveRefund() {
+  if (!Number.isFinite(refund.amount) || refund.amount <= 0) {
+    toast.error("退款金额必须大于 0");
+    return;
+  }
+  busy.value = true;
+  try {
+    await runTelefunc(
+      () => onRecordSupplierWalletRefund({
+        entryDate: refund.date,
+        amountMyr: refund.amount,
+        supplierKey: refund.supplier,
+        refundRef: refund.ref || undefined,
+        description: refund.note || undefined,
+      }),
+      { successMessage: "供应商退款已记入预付款钱包" },
+    );
+    refund.amount = 0;
+    refund.ref = "";
+    refund.note = "";
   } finally {
     busy.value = false;
   }
@@ -185,7 +238,7 @@ async function loadStmt() {
       onGetSupplierWalletStatement({
         yearMonth: stmt.ym,
         supplierKey: stmt.supplier,
-        openingBalanceMyr: stmt.opening,
+        openingBalanceMyr: Number.isFinite(stmt.opening) ? stmt.opening : undefined,
       }),
     );
     stmtText.value = (res as { text?: string })?.text || JSON.stringify(res, null, 2);
