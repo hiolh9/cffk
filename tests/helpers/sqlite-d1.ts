@@ -63,7 +63,7 @@ class SqliteD1Statement {
 export function createTestDatabase() {
   const sqlite = new Database(":memory:");
   sqlite.run("PRAGMA foreign_keys = ON");
-  for (const migrationName of ["0000_initial.sql", "0001_flowery_doomsday.sql", "0002_glamorous_daimon_hellstrom.sql", "0003_normal_forge.sql", "0004_accounting_ledger.sql", "0030_invoice_sequence_by_year.sql"]) {
+  for (const migrationName of ["0000_initial.sql", "0001_flowery_doomsday.sql", "0002_glamorous_daimon_hellstrom.sql", "0003_normal_forge.sql", "0004_accounting_ledger.sql"]) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));
     const migration = readFileSync(migrationPath, "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) {
