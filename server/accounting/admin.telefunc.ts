@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, like, or } from "drizzle-orm";
 import { order, productSku, productV2 } from "@/database/drizzle/schema";
 import { auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
@@ -85,6 +85,43 @@ export const onListAuditLog = telefuncAction(async (input?: {
   return { items, page, pageSize };
 });
 
+export const onSearchManualBankOrderSkus = telefuncAction(async (input: { query?: string; limit?: number } = {}) => {
+  const { db } = await requireAdminSecure();
+  if (input.query !== undefined && typeof input.query !== "string") appError("ORDER_INPUT_INVALID");
+  if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1)) appError("ORDER_INPUT_INVALID");
+  const query = input.query?.trim().slice(0, 120) ?? "";
+  const conditions = [
+    eq(productSku.status, "ACTIVE"),
+    eq(productV2.status, "ACTIVE"),
+  ];
+  if (query) {
+    const matches = [
+      like(productV2.name, `%${query}%`),
+      like(productSku.name, `%${query}%`),
+    ];
+    if (/^\\d+$/.test(query)) {
+      const id = Number(query);
+      if (Number.isSafeInteger(id) && id > 0) matches.push(eq(productSku.id, id));
+    }
+    conditions.push(or(...matches)!);
+  }
+  const items = await db.select({
+    id: productSku.id,
+    productName: productV2.name,
+    skuName: productSku.name,
+    price: productSku.price,
+    minBuy: productSku.minBuy,
+    maxBuy: productSku.maxBuy,
+    fulfillmentSource: productSku.fulfillmentSource,
+    deliveryType: productSku.deliveryType,
+  }).from(productSku)
+    .innerJoin(productV2, eq(productV2.id, productSku.productId))
+    .where(and(...conditions))
+    .orderBy(asc(productV2.name), asc(productSku.sort), asc(productSku.id))
+    .limit(Math.min(100, input.limit ?? 50));
+  return { items };
+});
+
 export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { productSkuId: number }) => {
   const { db } = await requireAdminSecure();
   if (!Number.isInteger(input?.productSkuId) || input.productSkuId <= 0) appError("PRODUCT_SKU_NOT_FOUND");
@@ -95,9 +132,9 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
     buyerFormJson: productV2.buyerFormJson,
   }).from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
-    .where(eq(productSku.id, input.productSkuId))
+    .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
-  if (!record) appError("PRODUCT_SKU_NOT_FOUND");
+  if (!record) appError("PRODUCT_SKU_NOT_AVAILABLE");
   return { productName: record.productName, skuName: record.skuName, fulfillmentSource: record.fulfillmentSource ?? "LOCAL", fields: parseBuyerFormJson(record.buyerFormJson).fields };
 });
 export const onCreateManualBankOrder = telefuncAction(async (input: {
@@ -130,9 +167,10 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     })
     .from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
-    .where(eq(productSku.id, input.productSkuId))
+    .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
-  if (!sku) appError("PRODUCT_SKU_NOT_FOUND");
+  if (!sku) appError("PRODUCT_SKU_NOT_AVAILABLE");
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
   const buyerFormDefinition = parseBuyerFormJson(sku.buyerFormJson);
   let buyerFormValues: Record<string, string>;
   try {
@@ -146,6 +184,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   const unitPrice = sku.price;
   const quantity = input.quantity;
   const amount = input.amountCents ?? unitPrice * quantity;
+  if (!Number.isSafeInteger(amount) || amount < 1) appError("ORDER_AMOUNT_INVALID");
   const orderCurrency = (input.currency || "MYR").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "MYR";
   const orderNo = await generateOrderNo(database);
   const invoiceNo = await allocateInvoiceNo(database);
