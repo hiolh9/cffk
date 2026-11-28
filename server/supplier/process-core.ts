@@ -340,7 +340,12 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   }
 
   const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
-  const fallbackPurchaseContext = parsePurchaseContext(sourceBinding.purchaseContextJson);
+  let fallbackPurchaseContext;
+  try {
+    fallbackPurchaseContext = parsePurchaseContext(sourceBinding.purchaseContextJson);
+  } catch {
+    return failTask(db, task.id, "supplier_binding_snapshot_invalid", true);
+  }
   const buyerFields: Record<string, string> = {};
   if (task.orderId != null) {
     const [orderSnapshot] = await db.select({
@@ -362,7 +367,6 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
 
   try {
     let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
-    let quoteResult: { unitCostMinor: string; totalCostMinor: string } | null = null;
     let purchaseContext = fallbackPurchaseContext;
 
     // Once the supplier has acknowledged an upstream order ID, retries must
@@ -432,7 +436,6 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         updatedAt: now,
       }).where(eq(supplierBinding.id, binding.id));
 
-      quoteResult = { unitCostMinor, totalCostMinor };
       await db.update(supplierOrder).set({
         selectedAccountId: account.id,
         selectedCredentialsRevision: account.credentialsRevision,
