@@ -206,9 +206,11 @@ export async function importSupplierProduct(
     );
   }
 
-  // Batch existing-SKU refreshes and stale-binding cleanup into one D1 batch.
-  if (writeStatements.length) {
-    await db.batch(writeStatements as Parameters<typeof db.batch>[0]);
+  // Keep batches bounded for D1 while collapsing per-SKU updates into a few round trips.
+  const WRITE_BATCH_SIZE = 80;
+  for (let offset = 0; offset < writeStatements.length; offset += WRITE_BATCH_SIZE) {
+    const chunk = writeStatements.slice(offset, offset + WRITE_BATCH_SIZE);
+    await db.batch(chunk as Parameters<typeof db.batch>[0]);
   }
 
   // New SKUs are inserted in bulk, then their supplier bindings are inserted
