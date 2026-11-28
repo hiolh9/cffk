@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, orderDelivery, productV2, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
@@ -49,16 +49,6 @@ async function chooseAccount(db: ReturnType<typeof createDrizzleDb>, binding: ty
   const now = new Date();
   const candidates = await db.select().from(supplierAccount).where(and(eq(supplierAccount.provider, binding.provider), eq(supplierAccount.normalizedApiOrigin, binding.normalizedApiOrigin), eq(supplierAccount.enabled, true), or(isNull(supplierAccount.cooldownUntil), lte(supplierAccount.cooldownUntil, now)))).orderBy(asc(supplierAccount.lastSelectedAt), asc(supplierAccount.id)).limit(20);
   return candidates.find((account) => account.id !== excludedAccountId && normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) === normalizeLegacyProtocolVersion(binding.provider, binding.protocolVersion)) ?? null;
-}
-
-function quote(binding: typeof supplierBinding.$inferSelect, account: typeof supplierAccount.$inferSelect, quantity: number) {
-  const unitCostMinor = BigInt(binding.referenceCostMinor);
-  const totalCostMinor = unitCostMinor * BigInt(quantity);
-  if (binding.remoteStatus !== "active" || binding.stockQuantity < quantity) throw new Error("supplier_stock_insufficient");
-  if (unitCostMinor > BigInt(binding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
-  if (account.maxOrderCostMinor !== null && totalCostMinor > BigInt(account.maxOrderCostMinor)) throw new Error("supplier_account_cost_limit");
-  if (account.balanceMinor === null || BigInt(account.balanceMinor) - BigInt(account.reserveBalanceMinor) < totalCostMinor) throw new Error("supplier_balance_insufficient");
-  return { unitCostMinor: unitCostMinor.toString(), totalCostMinor: totalCostMinor.toString() };
 }
 
 async function markAccountSuccess(db: ReturnType<typeof createDrizzleDb>, accountId: string) {
@@ -436,7 +426,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         updatedAt: now,
       }).where(eq(supplierBinding.id, binding.id));
 
-      await db.update(supplierOrder).set({
+      const claimed = await db.update(supplierOrder).set({
         selectedAccountId: account.id,
         selectedCredentialsRevision: account.credentialsRevision,
         providerRequestNo: requestNo,
@@ -449,7 +439,18 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         lastErrorCode: null,
         lastErrorMessage: null,
         updatedAt: now,
-      }).where(eq(supplierOrder.id, task.id));
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      )).returning({ id: supplierOrder.id });
+      if (!claimed.length) {
+        const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+          .where(eq(supplierOrder.id, task.id)).limit(1);
+        return latest?.state === "supplied"
+          ? { status: "supplied" as const }
+          : { status: "pending" as const, errorCode: "supplier_order_claimed_elsewhere" };
+      }
 
       result = await adapter.submitOrder({
         skuId: sourceBinding.upstreamSkuId,
@@ -477,7 +478,13 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       lastErrorCode: result.status === "uncertain" ? result.errorCode : null,
       nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
       updatedAt: new Date(),
-    }).where(eq(supplierOrder.id, task.id));
+    }).where(and(
+      eq(supplierOrder.id, task.id),
+      ne(supplierOrder.state, "supplied"),
+    ));
+    const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+      .where(eq(supplierOrder.id, task.id)).limit(1);
+    if (latest?.state === "supplied") return { status: "supplied" as const };
     return result.status === "uncertain"
       ? { status: "uncertain" as const, errorCode: result.errorCode }
       : { status: "processing" as const };
