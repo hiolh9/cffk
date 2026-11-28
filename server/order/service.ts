@@ -319,12 +319,10 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
   }
 
-  // Do not mark a supplier order paid until the same live quote used for
-  // purchase confirms that the upstream SKU is currently orderable.
-  if (record.fulfillmentSource === "SUPPLIER") {
-    if (record.productSkuId === null) return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_SKU_MISSING" };
-    await assertSupplierSkuOrderable(database, record.productSkuId, record.quantity);
-  }
+  // Supplier balance was checked when the customer created the order.
+  // The verified payment callback must not reject money already received just
+  // because wallet liquidity changed afterwards; fulfillment rechecks live
+  // stock, quote and balance immediately before the upstream purchase.
 
   const now = Date.now();
   const statements: D1PreparedStatement[] = [];
