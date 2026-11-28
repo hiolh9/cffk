@@ -522,14 +522,8 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
 
   let invoiceNo = record.invoiceNo || "";
   if (record.paymentStatus === "PAID" && !invoiceNo) {
-    try {
-      invoiceNo = (await ensureOrderInvoiceNo(database, orderId)) || "";
-    } catch (cause) {
-      console.error("order-email-invoice-number", {
-        orderId,
-        error: cause instanceof Error ? cause.message : String(cause),
-      });
-    }
+    invoiceNo = (await ensureOrderInvoiceNo(database, orderId)) || "";
+    if (!invoiceNo) throw new Error("ORDER_INVOICE_NUMBER_UNAVAILABLE");
   }
 
   const currency = (record.currency || "MYR").toUpperCase();
