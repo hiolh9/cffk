@@ -2,7 +2,8 @@ import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
 import { createDrizzleDb } from "@/database/drizzle";
-import { productSku, supplierAccount, supplierBinding } from "@/database/drizzle/schema";
+import { productSku, productV2, supplierAccount, supplierBinding } from "@/database/drizzle/schema";
+import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
 import { requireUser } from "@/server/telefunc-context";
@@ -66,6 +67,16 @@ export const onValidateSupplierAccount = telefuncAction(
       return { ok: false as const, message: "Supplier account unavailable", code: "supplier_account_missing" };
     }
 
+    const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
+      .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
+    const supplierFields = mapBuyerFormValuesToSupplier(
+      parseBuyerFormJson(product?.buyerFormJson),
+      fields,
+    );
+    if (!Object.keys(supplierFields).length) {
+      return { ok: false as const, message: "No supplier fields are configured for this product", code: "supplier_fields_missing" };
+    }
+
     const productId = String(binding.upstreamSkuId || binding.upstreamProductId).trim();
     if (!productId) {
       return { ok: false as const, message: "Missing upstream product id", code: "upstream_product_missing" };
@@ -80,7 +91,7 @@ export const onValidateSupplierAccount = telefuncAction(
         if (!(adapter instanceof MoogoldAdapter)) {
           return { ok: true as const, skip: true as const, message: "not_moogold_adapter" };
         }
-        const result = await adapter.validateAccount({ productId, fields });
+        const result = await adapter.validateAccount({ productId, fields: supplierFields });
         if (result.ok) {
           return {
             ok: true as const,
