@@ -32,7 +32,13 @@ export async function refundAdminOrder(
       upstreamOrderId: supplierOrder.upstreamOrderId,
     }).from(supplierOrder).where(eq(supplierOrder.orderId, record.id)).limit(1);
     supplierTask = task;
-    if (task && ["submitting", "processing", "uncertain"].includes(task.state)) {
+    if (
+      task
+      && (
+        ["submitting", "processing", "uncertain"].includes(task.state)
+        || (Boolean(task.upstreamOrderId) && !["supplied", "failed", "refunded"].includes(task.state))
+      )
+    ) {
       appError("SUPPLIER_ORDER_RECONCILIATION_REQUIRED");
     }
   }
@@ -58,6 +64,21 @@ export async function refundAdminOrder(
   const now = new Date();
   const paymentStatus = isFull ? "REFUNDED" : "PARTIAL_REFUNDED";
 
+  // Atomically cancel a not-yet-submitted task before refunding its payment.
+  // The supplier worker claims pending tasks with the same state predicate.
+  if (isFull && supplierTask?.state === "pending") {
+    const [cancelled] = await db.update(supplierOrder).set({
+      state: "refunded",
+      nextRetryAt: null,
+      updatedAt: now,
+    }).where(and(
+      eq(supplierOrder.orderId, record.id),
+      eq(supplierOrder.state, "pending"),
+      eq(supplierOrder.upstreamOrderId, null),
+    )).returning({ id: supplierOrder.id });
+    if (!cancelled) appError("SUPPLIER_ORDER_RECONCILIATION_REQUIRED");
+  }
+
   await db
     .update(order)
     .set({
@@ -73,7 +94,7 @@ export async function refundAdminOrder(
   if (
     isFull
     && supplierTask
-    && ["pending", "supplied", "failed"].includes(supplierTask.state)
+    && ["supplied", "failed"].includes(supplierTask.state)
   ) {
     await db.update(supplierOrder).set({ state: "refunded", nextRetryAt: null, updatedAt: now })
       .where(and(eq(supplierOrder.orderId, record.id), eq(supplierOrder.state, supplierTask.state)));
