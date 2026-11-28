@@ -42,7 +42,7 @@ function insertFixtures(sqlite: Database, identity: FlowIdentity) {
     .run(JSON.stringify({ schemaVersion: 1, kind: "cloudflare", from: "shop@example.com" }), now, now);
   for (const scene of ["ORDER_PAID", "DELIVERY_SUCCESS"] as const) {
     sqlite.query("INSERT INTO emailTemplate (scene, name, templateJson, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?)")
-      .run(scene, scene, JSON.stringify({ schemaVersion: 1, format: "text", subject: `${scene} {{orderNo}}`, body: "{{queryUrl}}\n{{deliveryItems}}" }), now, now);
+      .run(scene, scene, JSON.stringify({ schemaVersion: 1, format: "text", subject: `${scene} {{orderNo}}`, body: "{{queryUrl}}\n{{deliveryItems}}\n{{invoiceNo}}" }), now, now);
   }
 }
 
@@ -66,8 +66,9 @@ async function runStorefrontFlow(identity: FlowIdentity) {
   expect(created).toMatchObject({ amount: 0, originalAmount: 1000, discountAmount: 1000, discountCode });
 
   expect(await confirmOrderPayment(context.database, created.id)).toEqual({ outcome: "CONFIRMED" });
-  const order = context.sqlite.query("SELECT ownerUserId, status, paymentStatus, deliveryStatus FROM `order` WHERE id = ?").get(created.id);
-  expect(order).toEqual({ ownerUserId: identity.ownerUserId, status: "DELIVERED", paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
+  const order = context.sqlite.query("SELECT ownerUserId, status, paymentStatus, deliveryStatus, invoiceNo FROM `order` WHERE id = ?").get(created.id) as { ownerUserId: string | null; status: string; paymentStatus: string; deliveryStatus: string; invoiceNo: string | null };
+  expect(order).toMatchObject({ ownerUserId: identity.ownerUserId, status: "DELIVERED", paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
+  expect(order.invoiceNo).toMatch(/^INV-\d{4}-\d{6}$/);
   expect(context.sqlite.query("SELECT usedCount, reservedCount FROM discountCode WHERE code = ?").get(discountCode)).toEqual({ usedCount: 1, reservedCount: 0 });
 
   const eventResult = await processOrderEvents(context.database, {
@@ -90,6 +91,8 @@ async function runStorefrontFlow(identity: FlowIdentity) {
   ]);
   expect(sent.every((message) => message.to === identity.email)).toBe(true);
   expect(sent[1]?.text).toContain("LICENSE-CORE-001");
+  expect(sent[0]?.text).toContain(order.invoiceNo!);
+  expect(sent[1]?.text).toContain(order.invoiceNo!);
 
   return { context, created };
 }

@@ -52,6 +52,7 @@ export const emailTemplateDefinitions: readonly EmailTemplateDefinition[] = [
     variables: [
       { key: "siteName", label: "站点名称", example: "CFFK" },
       { key: "orderNo", label: "订单号", example: "CFFK202608080001" },
+      { key: "invoiceNo", label: "发票号码", example: "INV-2026-000123" },
       { key: "contactEmail", label: "顾客邮箱", example: "buyer@example.com" },
       { key: "productName", label: "商品名称", example: "示例商品" },
       { key: "buyerNote", label: "买家备注", example: "请尽快发货。" },
@@ -69,6 +70,7 @@ export const emailTemplateDefinitions: readonly EmailTemplateDefinition[] = [
     variables: [
       { key: "siteName", label: "站点名称", example: "CFFK" },
       { key: "orderNo", label: "订单号", example: "CFFK202608080001" },
+      { key: "invoiceNo", label: "发票号码", example: "INV-2026-000123" },
       { key: "contactEmail", label: "顾客邮箱", example: "buyer@example.com" },
       { key: "productName", label: "商品名称", example: "示例商品" },
       { key: "quantity", label: "购买数量", example: "1" },
@@ -86,6 +88,7 @@ export const emailTemplateDefinitions: readonly EmailTemplateDefinition[] = [
     variables: [
       { key: "siteName", label: "站点名称", example: "CFFK" },
       { key: "orderNo", label: "订单号", example: "CFFK202608080001" },
+      { key: "invoiceNo", label: "发票号码", example: "INV-2026-000123" },
       { key: "contactEmail", label: "顾客邮箱", example: "buyer@example.com" },
       { key: "productName", label: "商品名称", example: "示例商品" },
       { key: "buyerNote", label: "买家备注", example: "请尽快发货。" },
@@ -104,6 +107,7 @@ export const emailTemplateDefinitions: readonly EmailTemplateDefinition[] = [
     variables: [
       { key: "siteName", label: "站点名称", example: "CFFK" },
       { key: "orderNo", label: "订单号", example: "CFFK202608080001" },
+      { key: "invoiceNo", label: "发票号码", example: "INV-2026-000123" },
       { key: "contactEmail", label: "顾客邮箱", example: "buyer@example.com" },
       { key: "productName", label: "商品名称", example: "示例商品" },
       { key: "quantity", label: "购买数量", example: "1" },
