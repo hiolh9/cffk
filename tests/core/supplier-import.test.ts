@@ -169,26 +169,102 @@ describe("supplier import", () => {
     }
   });
 
-  test("imports multiple upstream SKUs into one local product", async () => {
+  test("imports multiple upstream SKUs into one local product across D1 insert chunks", async () => {
     const { database, close } = createTestDatabase();
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
       await createDefaultCategory(db, now);
       await db.insert(supplierAccount).values({ id: "account-1", ...source, baseUrl: source.normalizedApiOrigin, name: "Primary account", credentialsJson: "{}", enabled: true, balanceMinor: "1000", healthStatus: "healthy", createdAt: now, updatedAt: now });
-      const threeSkuProduct = { ...catalogProduct, name: "哈喽", skus: [
-        { id: "月费", name: "哈喽 · 月费", costMinor: "2000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "月费" } },
-        { id: "季费", name: "哈喽 · 季费", costMinor: "7000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "季费" } },
-        { id: "年费", name: "哈喽 · 年费", costMinor: "15000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "年费" } },
+      const multiSkuProduct = { ...catalogProduct, name: "哈喽", skus: [
+        { id: "sku-a", name: "哈喽 · A", costMinor: "2000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "A" } },
+        { id: "sku-b", name: "哈喽 · B", costMinor: "7000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "B" } },
+        { id: "sku-c", name: "哈喽 · C", costMinor: "15000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "C" } },
+        { id: "sku-d", name: "哈喽 · D", costMinor: "18000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "D" } },
+        { id: "sku-e", name: "哈喽 · E", costMinor: "22000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "E" } },
+        { id: "sku-f", name: "哈喽 · F", costMinor: "30000", stockQuantity: 123, active: true, purchaseContext: { code: "product-1", race: "F" } },
       ] };
-      const result = await importSupplierProduct(db, { ...source, productId: "product-1", skuIds: ["月费", "季费", "年费"], fixedMarkupMinor: "100", markupBps: 0, publish: false }, threeSkuProduct);
+      const skuIds = multiSkuProduct.skus.map((sku) => sku.id);
+      const result = await importSupplierProduct(db, { ...source, productId: "product-1", skuIds, fixedMarkupMinor: "100", markupBps: 0, publish: false }, multiSkuProduct);
       const localProducts = await db.select().from(productV2);
-      const localSkus = await db.select().from(productSku);
-      const bindings = await db.select().from(supplierBinding);
-      expect(result).toMatchObject({ imported: 3 });
+      const localSkus = await db.select().from(productSku).orderBy(productSku.sort);
+      const bindings = await db.select().from(supplierBinding).orderBy(supplierBinding.id);
+      expect(result).toMatchObject({ imported: 6 });
       expect(localProducts).toHaveLength(1);
-      expect(localSkus.map((sku) => [sku.productId, sku.name, sku.price])).toEqual([[localProducts[0]!.id, "哈喽 · 月费", 2100], [localProducts[0]!.id, "哈喽 · 季费", 7100], [localProducts[0]!.id, "哈喽 · 年费", 15100]]);
-      expect(bindings.map((binding) => [binding.productSkuId, binding.upstreamSkuId])).toEqual([[localSkus[0]!.id, "月费"], [localSkus[1]!.id, "季费"], [localSkus[2]!.id, "年费"]]);
+      expect(localSkus.map((sku) => [sku.productId, sku.name, sku.price])).toEqual([
+        [localProducts[0]!.id, "哈喽 · A", 2100],
+        [localProducts[0]!.id, "哈喽 · B", 7100],
+        [localProducts[0]!.id, "哈喽 · C", 15100],
+        [localProducts[0]!.id, "哈喽 · D", 18100],
+        [localProducts[0]!.id, "哈喽 · E", 22100],
+        [localProducts[0]!.id, "哈喽 · F", 30100],
+      ]);
+      expect(bindings.map((binding) => [binding.productSkuId, binding.upstreamSkuId])).toEqual(
+        localSkus.map((sku, index) => [sku.id, skuIds[index]]),
+      );
+    } finally {
+      close();
+    }
+  });
+
+  test("bulk import reuses disabled bindings and deactivates SKUs that were not selected", async () => {
+    const { database, close } = createTestDatabase();
+    try {
+      const db = createDrizzleDb(database);
+      const now = new Date();
+      await createDefaultCategory(db, now);
+      await db.insert(supplierAccount).values({
+        id: "account-bulk-reimport",
+        ...source,
+        baseUrl: source.normalizedApiOrigin,
+        name: "Primary account",
+        credentialsJson: "{}",
+        enabled: true,
+        balanceMinor: "1000",
+        healthStatus: "healthy",
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const multiSkuProduct = {
+        ...catalogProduct,
+        skus: [
+          { id: "sku-a", name: "SKU A", costMinor: "100", stockQuantity: 5, active: true },
+          { id: "sku-b", name: "SKU B", costMinor: "200", stockQuantity: 5, active: true },
+          { id: "sku-c", name: "SKU C", costMinor: "300", stockQuantity: 5, active: true },
+        ],
+      };
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-a", "sku-b", "sku-c"], fixedMarkupMinor: "0", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+      const before = await db.select().from(supplierBinding);
+
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-b"], fixedMarkupMinor: "10", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+
+      let bindings = await db.select().from(supplierBinding);
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-a")).toMatchObject({ enabled: false });
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-b")).toMatchObject({ enabled: true, maxCostMinor: "210" });
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-c")).toMatchObject({ enabled: false });
+
+      await importSupplierProduct(
+        db,
+        { ...source, productId: "product-1", skuIds: ["sku-c"], fixedMarkupMinor: "20", markupBps: 0, publish: false },
+        multiSkuProduct,
+      );
+
+      bindings = await db.select().from(supplierBinding);
+      expect(bindings).toHaveLength(3);
+      expect(bindings.find((binding) => binding.upstreamSkuId === "sku-c")).toMatchObject({
+        id: before.find((binding) => binding.upstreamSkuId === "sku-c")?.id,
+        enabled: true,
+        maxCostMinor: "320",
+      });
     } finally {
       close();
     }

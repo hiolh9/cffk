@@ -264,6 +264,36 @@ export class MoogoldAdapter implements SupplierAdapter {
     };
   }
 
+  async getProduct(productId: string, categoryIdHint?: number): Promise<SupplierProduct> {
+    const cachedCatalog = sharedCatalogCache.get(this.cacheScope);
+    const knownShell = cachedCatalog?.shells.find((shell) => shell.id === productId);
+    const categoryId = categoryIdHint ?? knownShell?.categoryId;
+    const allowedCategoryIds = this.input.categoryIds?.length
+      ? this.input.categoryIds.map(Number)
+      : [...MOOGOLD_CATEGORY_IDS];
+
+    if (!productId || !Number.isSafeInteger(categoryId) || !allowedCategoryIds.includes(categoryId!)) {
+      throw new SupplierDomainError(
+        "moogold_product_category_required",
+        400,
+        "A valid MooGold category ID is required to import this product",
+      );
+    }
+
+    const cacheKey = `${this.cacheScope}|${categoryId}:${productId}`;
+    const now = this.input.now?.() ?? Date.now();
+    const cached = sharedDetailCache.get(cacheKey);
+    if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
+
+    const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
+    sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
+    if (sharedDetailCache.size > 5_000) {
+      const oldestKey = sharedDetailCache.keys().next().value;
+      if (oldestKey) sharedDetailCache.delete(oldestKey);
+    }
+    return product;
+  }
+
   async getSku(productId: string, skuId: string): Promise<SupplierSku> {
     const detail = await this.detail(productId);
     const sku = detail.skus.find((s) => s.id === skuId);

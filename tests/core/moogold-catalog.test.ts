@@ -105,6 +105,78 @@ describe("MooGold catalog", () => {
     expect(detailIds).toHaveLength(20);
   });
 
+  test("fetches one selected product directly for supplier import without reloading the catalog", async () => {
+    let listCalls = 0;
+    let detailCalls = 0;
+    let requestedProductId = "";
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-targeted-import.example",
+      partnerId: "partner-targeted-import",
+      secretKey: "secret-key",
+      categoryIds: [50, 51],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (path.endsWith("/product/list_product")) {
+          listCalls += 1;
+          throw new Error("The targeted import path must not reload product lists");
+        }
+        if (path.endsWith("/product/product_detail")) {
+          detailCalls += 1;
+          requestedProductId = String(payload.product_id);
+          return jsonResponse({
+            Product_Name: "Selected product",
+            Image_URL: "https://cdn.example/selected.jpg",
+            Variation: [{
+              variation_id: "selected-sku",
+              variation_name: "Selected SKU",
+              variation_price: "3.25",
+              stock_status: "instock",
+            }],
+          });
+        }
+        throw new Error(`Unexpected MooGold endpoint: ${path}`);
+      },
+    });
+
+    const product = await adapter.getProduct("44263357", 50);
+
+    expect(listCalls).toBe(0);
+    expect(detailCalls).toBe(1);
+    expect(requestedProductId).toBe("44263357");
+    expect(product).toMatchObject({
+      id: "44263357",
+      name: "Selected product",
+      categoryNames: ["50"],
+      skus: [{
+        id: "selected-sku",
+        costMinor: "325",
+        purchaseContext: { code: "50", widget: { category: "50" } },
+      }],
+    });
+  });
+
+  test("rejects a targeted import with a category outside the configured MooGold categories", async () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold-targeted-import-invalid.example",
+      partnerId: "partner-targeted-import-invalid",
+      secretKey: "secret-key",
+      categoryIds: [50],
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async () => {
+        throw new Error("No upstream request should be made for an invalid category");
+      },
+    });
+
+    await expect(adapter.getProduct("44263357", 9999)).rejects.toMatchObject({
+      code: "moogold_product_category_required",
+      status: 400,
+    });
+  });
+
   test("preserves the product in the catalog and exposes MooGold authorization errors", async () => {
     const adapter = new MoogoldAdapter({
       baseUrl: "https://moogold.example",

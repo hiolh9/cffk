@@ -1,7 +1,11 @@
 import { telefuncAction } from "@/server/telefunc-action";
+import { and, eq } from "drizzle-orm";
+import { supplierAccount } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { supplierProviderSchema, supplierProtocolVersionSchema } from "./schema";
 import { fetchSupplierCatalog } from "./catalog";
+import { createSupplierAdapterFromAccount } from "./providers/factory";
+import type { SupplierProduct } from "./providers/types";
 import { importSupplierProduct, switchSupplierBinding } from "./import";
 import { requireAdminSecure } from "@/server/telefunc-context";
 
@@ -26,9 +30,39 @@ export const onImportSupplierProduct = telefuncAction(async (input: unknown) => 
   const markupBps = typeof value.markupBps === "number" ? value.markupBps : 0;
   const publish = value.publish === true;
   const page = typeof value.page === "number" && Number.isInteger(value.page) && value.page > 0 ? value.page : 1;
+  const categoryId =
+    typeof value.categoryId === "number" && Number.isSafeInteger(value.categoryId) && value.categoryId > 0
+      ? value.categoryId
+      : undefined;
+  if (value.categoryId !== undefined && categoryId === undefined) appError("SUPPLIER_IMPORT_INPUT_INVALID");
   if (!productId || !skuIds.length) appError("SUPPLIER_IMPORT_INPUT_INVALID");
-  const result = await fetchSupplierCatalog(db, { provider, normalizedApiOrigin, protocolVersion }, "", page);
-  const product = result.products.find((item) => item.id === productId);
+
+  const [account] = await db
+    .select()
+    .from(supplierAccount)
+    .where(and(
+      eq(supplierAccount.provider, provider),
+      eq(supplierAccount.normalizedApiOrigin, normalizedApiOrigin),
+      eq(supplierAccount.protocolVersion, protocolVersion),
+      eq(supplierAccount.enabled, true),
+    ))
+    .limit(1);
+  if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
+
+  const adapter = await createSupplierAdapterFromAccount(account);
+  let product: SupplierProduct | undefined;
+  if (adapter.getProduct && categoryId !== undefined) {
+    // MooGold's product-detail endpoint accepts a single product ID. The
+    // category hint comes from the product already displayed in the admin
+    // catalog, so importing one product no longer reloads 25 categories and
+    // up to 50 unrelated product details.
+    product = await adapter.getProduct(productId, categoryId);
+  } else {
+    // Providers without a targeted product-detail method keep the paged
+    // catalog fallback, using the adapter that has already been constructed.
+    const result = await adapter.listProducts({ page, pageSize: 50, includeInactive: true });
+    product = result.products.find((item) => item.id === productId);
+  }
   if (!product) appError("SUPPLIER_PRODUCT_NOT_FOUND");
   return importSupplierProduct(
     db,

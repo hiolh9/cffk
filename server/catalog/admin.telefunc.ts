@@ -473,6 +473,11 @@ async function internalOnSaveSupplierProductPresentation(input: {
   subtitle?: string;
   coverImage?: string;
   description?: string;
+  nameEn?: string | null;
+  subtitleEn?: string | null;
+  descriptionEn?: string | null;
+  seoTitleEn?: string | null;
+  seoDescriptionEn?: string | null;
   purchaseNote?: string;
   status: ProductStatus;
   sort: number;
@@ -508,7 +513,25 @@ async function internalOnSaveSupplierProductPresentation(input: {
     const status = input.status === "ACTIVE" && boundSkuIds.has(sku.id) ? "ACTIVE" : sku.status;
     await db.update(productSku).set({ name: sku.name, price: sku.price, status, sort: sku.sort, updatedAt: now }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
   }
-  const [saved] = await db.update(productV2).set({ categoryId, name, slug: resolveSlug(input.slug, name), subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"), coverImage: resolveCoverImage(input.coverImage), description: sanitizeProductDescription(requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG")) ?? (appError("PRODUCT_DESCRIPTION_REQUIRED"), null), purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"), status: input.status, sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"), updatedAt: now }).where(eq(productV2.id, input.id)).returning();
+  const [saved] = await db.update(productV2).set({
+    categoryId,
+    name,
+    slug: resolveSlug(input.slug, name),
+    subtitle: optionalText(input.subtitle, 300, "PRODUCT_SUBTITLE_INVALID"),
+    coverImage: resolveCoverImage(input.coverImage),
+    description: sanitizeProductDescription(requiredText(input.description, "PRODUCT_DESCRIPTION_REQUIRED", 100_000, "PRODUCT_DESCRIPTION_TOO_LONG")) ?? (appError("PRODUCT_DESCRIPTION_REQUIRED"), null),
+    nameEn: optionalText(input.nameEn, 120, "PRODUCT_NAME_EN_INVALID"),
+    subtitleEn: optionalText(input.subtitleEn, 300, "PRODUCT_SUBTITLE_EN_INVALID"),
+    descriptionEn: input.descriptionEn != null && String(input.descriptionEn).trim()
+      ? (sanitizeProductDescription(String(input.descriptionEn).slice(0, 100_000)) ?? null)
+      : null,
+    seoTitleEn: optionalText(input.seoTitleEn, 120, "PRODUCT_SEO_TITLE_EN_INVALID"),
+    seoDescriptionEn: optionalText(input.seoDescriptionEn, 320, "PRODUCT_SEO_DESCRIPTION_EN_INVALID"),
+    purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
+    status: input.status,
+    sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
+    updatedAt: now,
+  }).where(eq(productV2.id, input.id)).returning();
   if (!saved) appError("PRODUCT_NOT_FOUND");
   return saved;
 }
