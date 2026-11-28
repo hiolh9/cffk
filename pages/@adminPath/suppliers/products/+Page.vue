@@ -9,8 +9,9 @@
             <SelectTrigger class="w-56"><SelectValue placeholder="选择 MooGold 分类" /></SelectTrigger>
             <SelectContent><SelectItem v-for="category in moogoldCategories" :key="category.id" :value="String(category.id)">{{ category.name }} ({{ category.id }})</SelectItem></SelectContent>
           </Select>
-          <Input v-model="moogoldSearch" class="w-64" placeholder="筛选商品名称或 Product ID" />
+          <Input v-model="moogoldSearch" class="w-64" placeholder="搜索商品名称或 ID；也可直接输入 ID" />
           <Button :disabled="!moogoldCategoryId || moogoldDirectoryLoading || moogoldDetailLoading || syncing || !selectedSource" @click="loadMooGoldDirectory()">{{ moogoldDirectoryLoading ? '加载目录中...' : '加载分类商品' }}</Button>
+          <Button variant="outline" :disabled="!/^\\d+$/.test(moogoldSearch.trim()) || moogoldDetailLoading || Boolean(importingKey)" @click="loadMooGoldProductDetail({ id: moogoldSearch.trim(), name: 'MooGold #' + moogoldSearch.trim(), categoryId: Number(moogoldCategoryId) })">按 Product ID 直接获取</Button>
           <Button v-if="moogoldSelectedProductId" variant="outline" :disabled="moogoldDetailLoading || Boolean(importingKey)" @click="backToMooGoldDirectory">返回商品目录</Button>
         </template>
         <Button v-else :disabled="loading || syncing || !selectedSource" @click="refreshProducts">{{ loading ? '获取中...' : '获取商品' }}</Button>
