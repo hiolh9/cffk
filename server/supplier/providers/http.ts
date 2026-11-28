@@ -28,9 +28,9 @@ function describeFetchCause(cause: unknown): { name: string; detail: string } {
 
   const detail = parts
     .join(" <- ")
-    .replace(/https?:\\/\\/[^\\s"'\x60]+/gi, "[url]")
-    .replace(/\\b(authorization|auth|secret|partner_?id|api[_-]?key)\\s*[:=]\\s*("[^"]*"|'[^']*'|[^\\s,;]+)/gi, "$1=[redacted]")
-    .replace(/\\s+/g, " ")
+    .replace(/https?:\/\/[^\s"']+/gi, "[url]")
+    .replace(/\b(authorization|auth|secret|partner_?id|api[_-]?key)\s*[:=]\s*("[^"]*"|'[^']*'|[^\s,;]+)/gi, "$1=[redacted]")
+    .replace(/\s+/g, " ")
     .slice(0, 240);
 
   return { name, detail };
