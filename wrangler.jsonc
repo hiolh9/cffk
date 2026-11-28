@@ -4,7 +4,7 @@
   "compatibility_date": "2026-03-12",
   "main": "vike:server-entry",
   "vars": {
-    "TURNSTILE_SITE_KEY": "你的_真实_Turnstile_Site_Key"
+    "TURNSTILE_SITE_KEY": "499423814313-thf747fo2g6bosgi6dp7j6jl0kueeov9.apps.googleusercontent.com"
   },
   "send_email": [
     {
