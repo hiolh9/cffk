@@ -1,11 +1,14 @@
-import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, productV2, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { order, orderDelivery, productV2, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapter } from "./providers/factory";
 import { loadSupplierCredentials } from "./credentials";
 import { enqueueOrderEvent } from "@/server/email/order-events";
-import { normalizeLegacyProtocolVersion, supplierOrderStateSchema } from "./schema";
+import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from "./schema";
+import { applySupplierCostToOrder } from "@/server/order/cogs";
+import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
@@ -49,16 +52,6 @@ async function chooseAccount(db: ReturnType<typeof createDrizzleDb>, binding: ty
   return candidates.find((account) => account.id !== excludedAccountId && normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) === normalizeLegacyProtocolVersion(binding.provider, binding.protocolVersion)) ?? null;
 }
 
-function quote(binding: typeof supplierBinding.$inferSelect, account: typeof supplierAccount.$inferSelect, quantity: number) {
-  const unitCostMinor = BigInt(binding.referenceCostMinor);
-  const totalCostMinor = unitCostMinor * BigInt(quantity);
-  if (binding.remoteStatus !== "active" || binding.stockQuantity < quantity) throw new Error("supplier_stock_insufficient");
-  if (unitCostMinor > BigInt(binding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
-  if (account.maxOrderCostMinor !== null && totalCostMinor > BigInt(account.maxOrderCostMinor)) throw new Error("supplier_account_cost_limit");
-  if (account.balanceMinor === null || BigInt(account.balanceMinor) - BigInt(account.reserveBalanceMinor) < totalCostMinor) throw new Error("supplier_balance_insufficient");
-  return { unitCostMinor: unitCostMinor.toString(), totalCostMinor: totalCostMinor.toString() };
-}
-
 async function markAccountSuccess(db: ReturnType<typeof createDrizzleDb>, accountId: string) {
   await db.update(supplierAccount).set({ consecutiveFailures: 0, healthStatus: "healthy", lastErrorCode: null, lastErrorAt: null, lastSelectedAt: new Date(), updatedAt: new Date() }).where(eq(supplierAccount.id, accountId));
 }
@@ -69,28 +62,236 @@ async function markAccountFailure(db: ReturnType<typeof createDrizzleDb>, accoun
   await db.update(supplierAccount).set({ consecutiveFailures: failures, healthStatus: failures >= 3 ? "unhealthy" : "degraded", lastErrorCode: code, lastErrorAt: new Date(), cooldownUntil: failures >= 3 ? new Date(Date.now() + RETRY_DELAY_MS) : null, updatedAt: new Date() }).where(eq(supplierAccount.id, accountId));
 }
 
-async function failTask(db: ReturnType<typeof createDrizzleDb>, id: number, code: string, terminal: boolean) {
-  await db.update(supplierOrder).set({ state: terminal ? "failed" : "uncertain", lastErrorCode: code, nextRetryAt: terminal ? null : new Date(Date.now() + RETRY_DELAY_MS), updatedAt: new Date() }).where(eq(supplierOrder.id, id));
+async function failTask(database: D1Database, db: ReturnType<typeof createDrizzleDb>, id: number, code: string, terminal: boolean) {
+  await db.update(supplierOrder).set({
+    state: terminal ? "failed" : "uncertain",
+    lastErrorCode: code,
+    nextRetryAt: terminal ? null : new Date(Date.now() + RETRY_DELAY_MS),
+    updatedAt: new Date(),
+  }).where(and(eq(supplierOrder.id, id), ne(supplierOrder.state, "supplied")));
+  const [latest] = await db.select({ state: supplierOrder.state, orderId: supplierOrder.orderId }).from(supplierOrder)
+    .where(eq(supplierOrder.id, id)).limit(1);
+  if (latest?.state === "supplied") return { status: "supplied" as const };
+  if (terminal && latest?.orderId != null) {
+    await db.update(order).set({
+      status: "FAILED",
+      deliveryStatus: "FAILED",
+      updatedAt: new Date(),
+    }).where(and(
+      eq(order.id, latest.orderId),
+      eq(order.paymentStatus, "PAID"),
+      eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
+      ne(order.status, "CLOSED"),
+    ));
+    await enqueueOrderEvent(database, {
+      eventKey: `supplier-delivery-failed:${id}:${code}` ,
+      orderId: latest.orderId,
+      scene: "DELIVERY_FAILED",
+      errorMessage: code,
+    });
+  }
   return { status: terminal ? "failed" as const : "uncertain" as const, errorCode: code };
 }
 
-export async function completeSupplierOrderFromCallback(database: D1Database, supplierOrderId: number, upstreamOrderId: string, cards: string[]) {
-  const db = createDrizzleDb(database);
-  await db.update(supplierOrder).set({ state: "supplied", upstreamOrderId, updatedAt: new Date() }).where(eq(supplierOrder.id, supplierOrderId));
-  const [task] = await db.select().from(supplierOrder).where(eq(supplierOrder.id, supplierOrderId)).limit(1);
-  if (task?.orderId) {
-    await db.update(order).set({ status: "DELIVERED", deliveryStatus: "DELIVERED", deliveredAt: new Date(), updatedAt: new Date() }).where(eq(order.id, task.orderId));
-    await enqueueOrderEvent(database, task.orderId, "DELIVERY_SUCCESS");
+
+const bindingSnapshotSchema = z.object({
+  provider: z.enum(["acg", "dujiao_next", "moogold"]),
+  normalizedApiOrigin: z.string().min(1).max(2048),
+  protocolVersion: z.string().min(1).max(120),
+  upstreamProductId: z.string().min(1).max(512),
+  upstreamSkuId: z.string().min(1).max(512),
+  upstreamProductName: z.string().optional(),
+  upstreamSkuName: z.string().optional(),
+  purchaseContextJson: z.string().nullable().optional(),
+  referenceCostMinor: z.string().regex(/^(0|[1-9]\d*)$/),
+  maxCostMinor: z.string().regex(/^(0|[1-9]\d*)$/),
+});
+
+type SupplierBindingSnapshot = z.infer<typeof bindingSnapshotSchema>;
+
+function parseBindingSnapshot(value: string | null | undefined): SupplierBindingSnapshot | null {
+  if (!value) return null;
+  try {
+    return bindingSnapshotSchema.parse(JSON.parse(value));
+  } catch {
+    return null;
   }
-  return { ok: true };
 }
 
-export async function processSupplierOrder(database: D1Database, supplierOrderId: number, runtime: Runtime) {
+function parsePurchaseContext(value: string | null | undefined) {
+  if (!value) return undefined;
+  return supplierPurchaseContextSchema.parse(JSON.parse(value));
+}
+
+async function resolveSupplierCallbackUrl(database: D1Database, account: typeof supplierAccount.$inferSelect) {
+  if (account.provider !== "dujiao_next") return "";
+  try {
+    const settings = await getSiteSettings(database);
+    if (!settings.siteUrl) return "";
+    const siteUrl = new URL(settings.siteUrl);
+    if (siteUrl.protocol !== "https:" && siteUrl.protocol !== "http:") return "";
+    return `${siteUrl.origin}/api/suppliers/dujiao-next/callback/${encodeURIComponent(account.id)}`;
+  } catch {
+    return "";
+  }
+}
+
+async function applySupplierOrderCogs(
+  database: D1Database,
+  task: { orderId: number | null; selectedAccountId: string | null; totalCostMinor: string | null; currency?: string | null },
+) {
+  if (task.orderId == null || !task.selectedAccountId || !task.totalCostMinor) return;
+  const db = createDrizzleDb(database);
+  const [account] = await db.select({
+    provider: supplierAccount.provider,
+    currency: supplierAccount.currency,
+    currencyDecimals: supplierAccount.currencyDecimals,
+  }).from(supplierAccount).where(eq(supplierAccount.id, task.selectedAccountId)).limit(1);
+  if (!account) throw new Error("SUPPLIER_ACCOUNT_NOT_FOUND");
+  await applySupplierCostToOrder(database, {
+    orderId: task.orderId,
+    totalCostMinor: task.totalCostMinor,
+    currency: task.currency ?? account.currency,
+    currencyDecimals: account.currencyDecimals,
+    provider: account.provider,
+  });
+}
+
+async function persistSupplierDelivery(
+  database: D1Database,
+  supplierOrderId: number,
+  upstreamOrderId: string,
+  cards: string[],
+) {
+  const normalizedCards = cards.map((value) => String(value).trim()).filter(Boolean);
+  if (!normalizedCards.length || normalizedCards.length > 10_000 || normalizedCards.some((value) => value.length > 64_000)) {
+    throw new Error("supplier_delivery_invalid");
+  }
+
+  const db = createDrizzleDb(database);
+  const [task] = await db.select().from(supplierOrder).where(eq(supplierOrder.id, supplierOrderId)).limit(1);
+  if (!task || task.orderId == null) throw new Error("supplier_order_fulfillment_invalid");
+  const [localOrder] = await db.select({
+    paymentStatus: order.paymentStatus,
+    status: order.status,
+    fulfillmentSource: order.fulfillmentSourceSnapshot,
+    deliveryStatus: order.deliveryStatus,
+  }).from(order).where(eq(order.id, task.orderId)).limit(1);
+  if (
+    !localOrder
+    || localOrder.paymentStatus !== "PAID"
+    || localOrder.status === "CLOSED"
+    || localOrder.fulfillmentSource !== "SUPPLIER"
+  ) {
+    throw new Error("supplier_order_fulfillment_invalid");
+  }
+
+  const attemptToken = `supplier:${supplierOrderId}:${upstreamOrderId}`;
+  let [delivery] = await db.select({
+    id: orderDelivery.id,
+    status: orderDelivery.status,
+  }).from(orderDelivery).where(eq(orderDelivery.attemptToken, attemptToken)).limit(1);
+  const duplicate = Boolean(delivery);
+  if (!delivery) {
+    const inserted = await db.insert(orderDelivery).values({
+      orderId: task.orderId,
+      deliveryType: "SUPPLIER",
+      attemptToken,
+      contentSnapshot: JSON.stringify(normalizedCards),
+      errorCode: null,
+      status: "SUCCESS",
+      createdAt: new Date(),
+    }).onConflictDoNothing().returning({ id: orderDelivery.id, status: orderDelivery.status });
+    delivery = inserted[0] ?? (await db.select({
+      id: orderDelivery.id,
+      status: orderDelivery.status,
+    }).from(orderDelivery).where(eq(orderDelivery.attemptToken, attemptToken)).limit(1))[0];
+  }
+  if (!delivery || delivery.status !== "SUCCESS") throw new Error("supplier_delivery_record_failed");
+
+  await db.update(supplierOrder).set({
+    state: "supplied",
+    upstreamOrderId,
+    deliveryRecordId: delivery.id,
+    suppliedAt: new Date(),
+    lastErrorCode: null,
+    lastErrorMessage: null,
+    nextRetryAt: null,
+    updatedAt: new Date(),
+  }).where(eq(supplierOrder.id, supplierOrderId));
+  await db.update(order).set({
+    status: "DELIVERED",
+    deliveryStatus: "DELIVERED",
+    deliveredAt: new Date(),
+    updatedAt: new Date(),
+  }).where(and(
+    eq(order.id, task.orderId),
+    eq(order.paymentStatus, "PAID"),
+    eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
+  ));
+  await enqueueOrderEvent(database, task.orderId, "DELIVERY_SUCCESS");
+
+  try {
+    await applySupplierOrderCogs(database, {
+      orderId: task.orderId,
+      selectedAccountId: task.selectedAccountId,
+      totalCostMinor: task.totalCostMinor,
+      currency: task.currency,
+    });
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message.slice(0, 500) : String(cause).slice(0, 500);
+    await db.update(supplierOrder).set({
+      lastErrorCode: "supplier_cogs_failed",
+      lastErrorMessage: message,
+      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      updatedAt: new Date(),
+    }).where(eq(supplierOrder.id, supplierOrderId));
+    console.error("[supplier][accounting] failed to apply supplier COGS", { supplierOrderId, orderId: task.orderId, error: message });
+  }
+
+  return { status: "supplied" as const, duplicate };
+}
+
+export async function completeSupplierOrderFromCallback(
+  database: D1Database,
+  supplierOrderId: number,
+  upstreamOrderId: string,
+  cards: string[],
+) {
+  return persistSupplierDelivery(database, supplierOrderId, upstreamOrderId, cards);
+}
+
+export async function processSupplierOrder(database: D1Database, supplierOrderId: number, runtime: Runtime = {}) {
   const db = createDrizzleDb(database);
   const [task] = await db.select().from(supplierOrder).where(eq(supplierOrder.id, supplierOrderId)).limit(1);
   if (!task) return { status: "failed" as const, errorCode: "supplier_order_not_found" };
-  if (["supplied", "refunded", "failed"].includes(task.state) && task.state !== "uncertain") {
-    if (task.state === "supplied") return { status: "supplied" as const };
+  if (task.state === "supplied") {
+    if (task.lastErrorCode !== "supplier_cogs_failed") return { status: "supplied" as const };
+    try {
+      await applySupplierOrderCogs(database, {
+        orderId: task.orderId,
+        selectedAccountId: task.selectedAccountId,
+        totalCostMinor: task.totalCostMinor,
+        currency: task.currency,
+      });
+      await db.update(supplierOrder).set({ lastErrorCode: null, lastErrorMessage: null, nextRetryAt: null, updatedAt: new Date() })
+        .where(eq(supplierOrder.id, task.id));
+    } catch (cause) {
+      await db.update(supplierOrder).set({
+        lastErrorCode: "supplier_cogs_failed",
+        lastErrorMessage: cause instanceof Error ? cause.message.slice(0, 500) : String(cause).slice(0, 500),
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        updatedAt: new Date(),
+      }).where(eq(supplierOrder.id, task.id));
+      console.error("[supplier][accounting] COGS retry failed", {
+        supplierOrderId: task.id,
+        orderId: task.orderId,
+        error: cause instanceof Error ? cause.message : String(cause),
+      });
+    }
+    return { status: "supplied" as const };
+  }
+  if (task.state === "refunded" || task.state === "failed") {
     return { status: task.state as "failed" | "refunded" };
   }
 
@@ -98,6 +299,11 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
     const switches = await getOpsKillSwitches(database);
     if (!switches.autoFulfillEnabled) {
+      await db.update(supplierOrder).set({
+        ...(task.state === "pending" ? { lastErrorCode: "auto_fulfill_paused" } : {}),
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        updatedAt: new Date(),
+      }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
       return { status: "pending" as const, errorCode: "auto_fulfill_paused" };
     }
   } catch {
@@ -110,20 +316,17 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       .where(eq(order.id, task.orderId))
       .limit(1);
     if (!paidOrder || paidOrder.paymentStatus !== "PAID") {
-      return failTask(db, task.id, "order_not_paid", true);
+      return failTask(database, db, task.id, "order_not_paid", true);
     }
     try {
       const { getReviewOrderAmountCents } = await import("@/server/ops/risk-limits");
       const reviewCents = await getReviewOrderAmountCents(database);
       const amount = Number(paidOrder.amount ?? 0);
       if (reviewCents > 0 && Number.isFinite(amount) && amount >= reviewCents) {
-        await db
-          .update(supplierOrder)
-          .set({
-            nextRetryAt: new Date(Date.now() + 6 * 60 * 60_000),
-            updatedAt: new Date(),
-          })
-          .where(eq(supplierOrder.id, task.id));
+        await db.update(supplierOrder).set({
+          nextRetryAt: new Date(Date.now() + 6 * 60 * 60_000),
+          updatedAt: new Date(),
+        }).where(eq(supplierOrder.id, task.id));
         try {
           const { alertManualReviewHold } = await import("@/server/ops/ops-alert");
           await alertManualReviewHold(database, {
@@ -137,22 +340,19 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
         return { status: "pending" as const, errorCode: "manual_review_required" };
       }
     } catch {
-      /* missing column before migration: continue normal fulfill */
+      /* missing risk-limit config: continue normal fulfill */
     }
     try {
       const { getStoredUserRiskScore, getBehaviorReviewThreshold } = await import("@/server/ops/behavior-score");
       const [owner] = await db.select({ ownerUserId: order.ownerUserId }).from(order).where(eq(order.id, task.orderId)).limit(1);
       if (owner?.ownerUserId) {
         const score = await getStoredUserRiskScore(database, owner.ownerUserId);
-        const thr = await getBehaviorReviewThreshold(database);
-        if (thr > 0 && score >= thr) {
-          await db
-            .update(supplierOrder)
-            .set({
-              nextRetryAt: new Date(Date.now() + 6 * 60 * 60_000),
-              updatedAt: new Date(),
-            })
-            .where(eq(supplierOrder.id, task.id));
+        const threshold = await getBehaviorReviewThreshold(database);
+        if (threshold > 0 && score >= threshold) {
+          await db.update(supplierOrder).set({
+            nextRetryAt: new Date(Date.now() + 6 * 60 * 60_000),
+            updatedAt: new Date(),
+          }).where(eq(supplierOrder.id, task.id));
           return { status: "pending" as const, errorCode: "behavior_review_hold" };
         }
       }
@@ -161,20 +361,46 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     }
   }
 
-  const maxAttempts = await resolveMaxAttempts(database);
-  if ((task.attemptCount ?? 0) >= maxAttempts) {
-    return failTask(db, task.id, "supplier_max_attempts", true);
-  }
+  const snapshot = parseBindingSnapshot(task.bindingSnapshotJson);
+  if (!snapshot) return failTask(database, db, task.id, "supplier_binding_snapshot_invalid", true);
 
-  const [binding] = await db.select().from(supplierBinding).where(eq(supplierBinding.id, task.supplierBindingId)).limit(1);
-  if (!binding) return failTask(db, task.id, "supplier_binding_missing", true);
+  const [binding] = await db.select().from(supplierBinding).where(eq(supplierBinding.id, task.supplierBindingId!)).limit(1);
+  if (!binding) return failTask(database, db, task.id, "supplier_binding_missing", true);
+  const sourceBinding = {
+    ...binding,
+    provider: snapshot.provider,
+    normalizedApiOrigin: snapshot.normalizedApiOrigin,
+    protocolVersion: snapshot.protocolVersion,
+    upstreamProductId: snapshot.upstreamProductId,
+    upstreamSkuId: snapshot.upstreamSkuId,
+    referenceCostMinor: snapshot.referenceCostMinor,
+    maxCostMinor: snapshot.maxCostMinor,
+    purchaseContextJson: snapshot.purchaseContextJson ?? binding.purchaseContextJson,
+  };
+
   let account = task.selectedAccountId
     ? (await db.select().from(supplierAccount).where(eq(supplierAccount.id, task.selectedAccountId)).limit(1))[0]
     : null;
   if (!account) {
-    account = await chooseAccount(db, binding, null);
-    if (!account) return failTask(db, task.id, "supplier_account_unavailable", false);
+    account = await chooseAccount(db, sourceBinding, null);
+    if (!account) {
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+        lastErrorCode: "supplier_account_unavailable",
+        updatedAt: new Date(),
+      }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
+      return { status: "pending" as const, errorCode: "supplier_account_unavailable" };
+    }
   }
+  if (
+    account.provider !== snapshot.provider
+    || account.normalizedApiOrigin !== snapshot.normalizedApiOrigin
+    || normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) !== normalizeLegacyProtocolVersion(snapshot.provider, snapshot.protocolVersion)
+  ) {
+    return failTask(database, db, task.id, "supplier_account_source_mismatch", true);
+  }
+
   let adapter;
   try {
     adapter = createSupplierAdapter({
@@ -187,84 +413,220 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     });
   } catch (cause) {
     await markAccountFailure(db, account.id, errorCode(cause));
-    return failTask(db, task.id, errorCode(cause), false);
+    return failTask(database, db, task.id, errorCode(cause), true);
   }
+
+  const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
+  let totalCostForCogs = task.totalCostMinor;
+  let currencyForCogs = task.currency;
+  let fallbackPurchaseContext;
   try {
-    const quoteResult = quote(binding, account, task.quantity);
-    const requestNo = task.providerRequestNo ?? `cffk-${task.id}-${Date.now()}`;
-    await db.update(supplierOrder).set({
-      selectedAccountId: account.id,
-      selectedCredentialsRevision: account.credentialsRevision,
-      providerRequestNo: requestNo,
-      quotedUnitCostMinor: quoteResult.unitCostMinor,
-      totalCostMinor: quoteResult.totalCostMinor,
-      state: "submitting",
-      attemptCount: task.attemptCount + 1,
-      updatedAt: new Date(),
-    }).where(eq(supplierOrder.id, task.id));
-    let buyerFields: Record<string, string> = {};
-    if (task.orderId != null) {
-      const [orderSnapshot] = await db.select({
-        productId: order.productId,
-        buyerFormValuesJson: order.buyerFormValuesJson,
-      }).from(order).where(eq(order.id, task.orderId)).limit(1);
-      if (orderSnapshot?.productId && orderSnapshot.buyerFormValuesJson) {
-        const [productSnapshot] = await db.select({ buyerFormJson: productV2.buyerFormJson })
-          .from(productV2).where(eq(productV2.id, orderSnapshot.productId)).limit(1);
-        try {
-          const values = JSON.parse(orderSnapshot.buyerFormValuesJson) as Record<string, string>;
-          buyerFields = mapBuyerFormValuesToSupplier(parseBuyerFormJson(productSnapshot?.buyerFormJson), values);
-        } catch {
-          buyerFields = {};
-        }
+    fallbackPurchaseContext = parsePurchaseContext(sourceBinding.purchaseContextJson);
+  } catch {
+    return failTask(database, db, task.id, "supplier_binding_snapshot_invalid", true);
+  }
+  const buyerFields: Record<string, string> = {};
+  if (task.orderId != null) {
+    const [orderSnapshot] = await db.select({
+      productId: order.productId,
+      buyerFormValuesJson: order.buyerFormValuesJson,
+    }).from(order).where(eq(order.id, task.orderId)).limit(1);
+    if (orderSnapshot?.productId && orderSnapshot.buyerFormValuesJson) {
+      const [productSnapshot] = await db.select({ buyerFormJson: productV2.buyerFormJson })
+        .from(productV2).where(eq(productV2.id, orderSnapshot.productId)).limit(1);
+      if (!productSnapshot) return failTask(database, db, task.id, "buyer_form_definition_missing", true);
+      try {
+        const values = JSON.parse(orderSnapshot.buyerFormValuesJson) as Record<string, string>;
+        Object.assign(buyerFields, mapBuyerFormValuesToSupplier(parseBuyerFormJson(productSnapshot.buyerFormJson), values));
+      } catch {
+        return failTask(database, db, task.id, "buyer_form_values_invalid", true);
       }
     }
-    const result = await adapter.submitOrder({
-      upstreamProductId: binding.upstreamProductId,
-      upstreamSkuId: binding.upstreamSkuId,
-      quantity: task.quantity,
-      requestNo,
-      callbackUrl: "",
-      traceId: requestNo,
-      fields: buyerFields,
-    });
+  }
+
+  let submitRequestStarted = false;
+  try {
+    let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
+    let purchaseContext = fallbackPurchaseContext;
+
+    // Once the supplier has acknowledged an upstream order ID, retries must
+    // query that order. Never submit it again: that can create duplicate top-ups.
+    if (task.upstreamOrderId || ["processing", "submitting", "uncertain"].includes(task.state)) {
+      if (!task.upstreamOrderId) {
+        await db.update(supplierOrder).set({
+          state: "uncertain",
+          lastErrorCode: "supplier_submission_uncertain_no_order_id",
+          nextRetryAt: new Date(Date.now() + 30 * 60_000),
+          updatedAt: new Date(),
+        }).where(eq(supplierOrder.id, task.id));
+        return { status: "uncertain" as const, errorCode: "supplier_submission_uncertain_no_order_id" };
+      }
+      result = await adapter.reconcileOrder({
+        upstreamOrderId: task.upstreamOrderId,
+        skuId: sourceBinding.upstreamSkuId,
+        quantity: task.quantity,
+        requestNo,
+        callbackUrl: "",
+        traceId: requestNo,
+        purchaseContext,
+      });
+    } else {
+      const [connection, remoteSku] = await Promise.all([
+        adapter.testConnection(),
+        adapter.getSku(sourceBinding.upstreamProductId, sourceBinding.upstreamSkuId),
+      ]);
+      if (!remoteSku.active || remoteSku.stockQuantity < task.quantity) throw new Error("supplier_stock_insufficient");
+      purchaseContext = remoteSku.purchaseContext ?? purchaseContext;
+
+      const liveQuote = adapter.quote
+        ? await adapter.quote({ skuId: sourceBinding.upstreamSkuId, quantity: task.quantity, purchaseContext })
+        : null;
+      const unitCostMinor = liveQuote?.unitCostMinor ?? remoteSku.costMinor;
+      const totalCostMinor = liveQuote?.totalCostMinor
+        ?? (BigInt(unitCostMinor) * BigInt(task.quantity)).toString();
+      if (!isNonNegativeMinor(unitCostMinor) || !isNonNegativeMinor(totalCostMinor)) {
+        throw new Error("supplier_live_quote_invalid");
+      }
+      if (BigInt(unitCostMinor) > BigInt(sourceBinding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
+      if (account.maxOrderCostMinor !== null && BigInt(totalCostMinor) > BigInt(account.maxOrderCostMinor)) {
+        throw new Error("supplier_account_cost_limit");
+      }
+      if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < BigInt(totalCostMinor)) {
+        throw new Error("supplier_balance_insufficient");
+      }
+
+      totalCostForCogs = totalCostMinor;
+      currencyForCogs = account.currency;
+      const now = new Date();
+      await db.update(supplierAccount).set({
+        balanceMinor: connection.balance.amountMinor,
+        balanceSyncedAt: now,
+        healthStatus: "healthy",
+        consecutiveFailures: 0,
+        lastErrorCode: null,
+        lastErrorAt: null,
+        lastSelectedAt: now,
+        updatedAt: now,
+      }).where(eq(supplierAccount.id, account.id));
+      await db.update(supplierBinding).set({
+        referenceCostMinor: unitCostMinor,
+        stockQuantity: remoteSku.stockQuantity,
+        remoteStatus: remoteSku.active ? "active" : "inactive",
+        purchaseContextJson: purchaseContext ? JSON.stringify(purchaseContext) : null,
+        lastSyncedAt: now,
+        lastErrorCode: null,
+        updatedAt: now,
+      }).where(eq(supplierBinding.id, binding.id));
+
+      const claimed = await db.update(supplierOrder).set({
+        selectedAccountId: account.id,
+        selectedCredentialsRevision: account.credentialsRevision,
+        providerRequestNo: requestNo,
+        quotedUnitCostMinor: unitCostMinor,
+        totalCostMinor,
+        currency: account.currency,
+        state: "submitting",
+        attemptCount: task.attemptCount + 1,
+        submittedAt: now,
+        lastErrorCode: null,
+        lastErrorMessage: null,
+        updatedAt: now,
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      )).returning({ id: supplierOrder.id });
+      if (!claimed.length) {
+        const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+          .where(eq(supplierOrder.id, task.id)).limit(1);
+        return latest?.state === "supplied"
+          ? { status: "supplied" as const }
+          : { status: "pending" as const, errorCode: "supplier_order_claimed_elsewhere" };
+      }
+
+      submitRequestStarted = true;
+      result = await adapter.submitOrder({
+        skuId: sourceBinding.upstreamSkuId,
+        quantity: task.quantity,
+        requestNo,
+        callbackUrl: await resolveSupplierCallbackUrl(database, account),
+        traceId: requestNo,
+        purchaseContext,
+        fields: buyerFields,
+      });
+    }
+
     if (result.status === "supplied") {
       await markAccountSuccess(db, account.id);
-      await db.update(supplierOrder).set({ state: "supplied", upstreamOrderId: result.upstreamOrderId, updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
-      if (task.orderId) {
-        await db.update(order).set({ status: "DELIVERED", deliveryStatus: "DELIVERED", deliveredAt: new Date(), updatedAt: new Date() }).where(eq(order.id, task.orderId));
-        await enqueueOrderEvent(database, task.orderId, "DELIVERY_SUCCESS");
-      }
-      return { status: "supplied" as const };
+      return persistSupplierDelivery(database, task.id, result.upstreamOrderId, result.cards);
     }
     if (result.status === "definitively_failed") {
       await markAccountFailure(db, account.id, result.errorCode ?? "supplier_order_failed");
-      return failTask(db, task.id, result.errorCode ?? "supplier_order_failed", true);
+      return failTask(database, db, task.id, result.errorCode ?? "supplier_order_failed", true);
     }
-    await db.update(supplierOrder).set({ state: "processing", upstreamOrderId: result.upstreamOrderId, nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS), updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
-    return { status: "processing" as const };
+    const nextState = result.status === "uncertain" ? "uncertain" : "processing";
+    await db.update(supplierOrder).set({
+      state: nextState,
+      upstreamOrderId: result.upstreamOrderId,
+      lastErrorCode: result.status === "uncertain" ? result.errorCode : null,
+      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      updatedAt: new Date(),
+    }).where(and(
+      eq(supplierOrder.id, task.id),
+      ne(supplierOrder.state, "supplied"),
+    ));
+    const [latest] = await db.select({ state: supplierOrder.state }).from(supplierOrder)
+      .where(eq(supplierOrder.id, task.id)).limit(1);
+    if (latest?.state === "supplied") return { status: "supplied" as const };
+    // A supplier order ID confirms that the upstream purchase was accepted.
+    // Record its COGS even while delivery is still processing; the helper is
+    // idempotent so repeated reconciliation does not duplicate the accounting entry.
+    if (result.upstreamOrderId) {
+      await applySupplierOrderCogs(database, {
+        orderId: task.orderId,
+        selectedAccountId: account.id,
+        totalCostMinor: totalCostForCogs,
+        currency: currencyForCogs,
+      });
+    }
+    return result.status === "uncertain"
+      ? { status: "uncertain" as const, errorCode: result.errorCode }
+      : { status: "processing" as const };
   } catch (cause) {
     const code = errorCode(cause);
-    if (isSupplierAccountFailureCode(code) || isBusinessQuoteFailure(code)) {
+    if (isSupplierAccountFailureCode(code)) {
       await markAccountFailure(db, account.id, code);
     }
-    return failTask(db, task.id, code, isBusinessQuoteFailure(code));
+    if (submitRequestStarted || task.upstreamOrderId) {
+      return failTask(database, db, task.id, code, false);
+    }
+    if (isBusinessQuoteFailure(code)) {
+      return failTask(database, db, task.id, code, true);
+    }
+    await db.update(supplierOrder).set({
+      state: "pending",
+      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      lastErrorCode: code,
+      updatedAt: new Date(),
+    }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
+    return { status: "pending" as const, errorCode: code };
   }
 }
 
 export async function processPendingSupplierOrders(database: D1Database, runtime: Runtime) {
-  try {
-    const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
-    const switches = await getOpsKillSwitches(database);
-    if (!switches.autoFulfillEnabled) {
-      return { processed: 0, failed: 0, paused: true as const };
-    }
-  } catch {
-  }
 
   const db = createDrizzleDb(database);
   const now = new Date();
-  const pending = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(sql`${supplierOrder.state} in ('pending','processing','submitting','uncertain')`, or(isNull(supplierOrder.nextRetryAt), lte(supplierOrder.nextRetryAt, now)))).orderBy(asc(supplierOrder.id)).limit(20);
+  const pending = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(
+    or(
+      eq(supplierOrder.state, "pending"),
+      eq(supplierOrder.state, "processing"),
+      eq(supplierOrder.state, "submitting"),
+      eq(supplierOrder.state, "uncertain"),
+      and(eq(supplierOrder.state, "supplied"), eq(supplierOrder.lastErrorCode, "supplier_cogs_failed")),
+    ),
+    or(isNull(supplierOrder.nextRetryAt), lte(supplierOrder.nextRetryAt, now)),
+  )).orderBy(asc(supplierOrder.id)).limit(20);
   const results = [];
   for (const row of pending) {
     try {

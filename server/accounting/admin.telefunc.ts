@@ -1,5 +1,5 @@
-import { and, desc, eq } from "drizzle-orm";
-import { order, productSku, productV2 } from "@/database/drizzle/schema";
+import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
+import { order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
 import { auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { telefuncAction } from "@/server/telefunc-action";
@@ -8,7 +8,7 @@ import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { deliverPaidOrder } from "@/server/order/service";
 import { generateOrderNo } from "@/server/order/order-number";
-import { notifyOrderEmailEvents } from "@/server/email/order-events";
+import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { recordAcctSaleFromPaidOrder } from "./settlement";
 import { allocateInvoiceNo } from "./invoice";
@@ -85,6 +85,56 @@ export const onListAuditLog = telefuncAction(async (input?: {
   return { items, page, pageSize };
 });
 
+export const onSearchManualBankOrderSkus = telefuncAction(async (input: { query?: string; limit?: number } = {}) => {
+  const { db } = await requireAdminSecure();
+  if (input.query !== undefined && typeof input.query !== "string") appError("ORDER_INPUT_INVALID");
+  if (input.limit !== undefined && (!Number.isInteger(input.limit) || input.limit < 1)) appError("ORDER_INPUT_INVALID");
+  const query = input.query?.trim().slice(0, 120) ?? "";
+  const conditions = [
+    eq(productSku.status, "ACTIVE"),
+    eq(productV2.status, "ACTIVE"),
+  ];
+  if (query) {
+    const matches = [
+      like(productV2.name, `%${query}%`),
+      like(productSku.name, `%${query}%`),
+    ];
+    if (/^\d+$/.test(query)) {
+      const id = Number(query);
+      if (Number.isSafeInteger(id) && id > 0) matches.push(eq(productSku.id, id));
+    }
+    conditions.push(or(...matches)!);
+  }
+  const items = await db.select({
+    id: productSku.id,
+    productName: productV2.name,
+    skuName: productSku.name,
+    price: productSku.price,
+    minBuy: productSku.minBuy,
+    maxBuy: productSku.maxBuy,
+    fulfillmentSource: productSku.fulfillmentSource,
+    deliveryType: productSku.deliveryType,
+  }).from(productSku)
+    .innerJoin(productV2, eq(productV2.id, productSku.productId))
+    .where(and(...conditions))
+    .orderBy(asc(productV2.name), asc(productSku.sort), asc(productSku.id))
+    .limit(Math.min(100, input.limit ?? 50));
+  const supplierSkuIds = items
+    .filter((item) => item.fulfillmentSource === "SUPPLIER")
+    .map((item) => item.id);
+  if (!supplierSkuIds.length) return { items };
+  const bindings = await db.select({ productSkuId: supplierBinding.productSkuId })
+    .from(supplierBinding)
+    .where(and(
+      inArray(supplierBinding.productSkuId, supplierSkuIds),
+      eq(supplierBinding.enabled, true),
+    ));
+  const enabledSupplierSkuIds = new Set(bindings.map((binding) => binding.productSkuId));
+  return {
+    items: items.filter((item) => item.fulfillmentSource !== "SUPPLIER" || enabledSupplierSkuIds.has(item.id)),
+  };
+});
+
 export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { productSkuId: number }) => {
   const { db } = await requireAdminSecure();
   if (!Number.isInteger(input?.productSkuId) || input.productSkuId <= 0) appError("PRODUCT_SKU_NOT_FOUND");
@@ -95,9 +145,15 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
     buyerFormJson: productV2.buyerFormJson,
   }).from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
-    .where(eq(productSku.id, input.productSkuId))
+    .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
-  if (!record) appError("PRODUCT_SKU_NOT_FOUND");
+  if (!record) appError("PRODUCT_SKU_NOT_AVAILABLE");
+  if (record.fulfillmentSource === "SUPPLIER") {
+    const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
+      .where(and(eq(supplierBinding.productSkuId, input.productSkuId), eq(supplierBinding.enabled, true)))
+      .limit(1);
+    if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
+  }
   return { productName: record.productName, skuName: record.skuName, fulfillmentSource: record.fulfillmentSource ?? "LOCAL", fields: parseBuyerFormJson(record.buyerFormJson).fields };
 });
 export const onCreateManualBankOrder = telefuncAction(async (input: {
@@ -121,6 +177,8 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       productId: productSku.productId,
       name: productSku.name,
       price: productSku.price,
+      minBuy: productSku.minBuy,
+      maxBuy: productSku.maxBuy,
       deliveryType: productSku.deliveryType,
       fulfillmentSource: productSku.fulfillmentSource,
       fixedDeliveryContent: productSku.fixedDeliveryContent,
@@ -130,9 +188,16 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     })
     .from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
-    .where(eq(productSku.id, input.productSkuId))
+    .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
-  if (!sku) appError("PRODUCT_SKU_NOT_FOUND");
+  if (!sku) appError("PRODUCT_SKU_NOT_AVAILABLE");
+  if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
+    const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
+      .where(and(eq(supplierBinding.productSkuId, sku.id), eq(supplierBinding.enabled, true)))
+      .limit(1);
+    if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
+  }
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
   const buyerFormDefinition = parseBuyerFormJson(sku.buyerFormJson);
   let buyerFormValues: Record<string, string>;
   try {
@@ -146,6 +211,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   const unitPrice = sku.price;
   const quantity = input.quantity;
   const amount = input.amountCents ?? unitPrice * quantity;
+  if (!Number.isSafeInteger(amount) || amount < 1) appError("ORDER_AMOUNT_INVALID");
   const orderCurrency = (input.currency || "MYR").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "MYR";
   const orderNo = await generateOrderNo(database);
   const invoiceNo = await allocateInvoiceNo(database);
@@ -216,18 +282,48 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch (e) {
     console.error("tax-category-manual", e);
   }
+  let supplierFulfillmentException = false;
   try {
     if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, created.id);
-      if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id, runtime);
+      if (supplierTask?.id) {
+        await processSupplierOrder(database, supplierTask.id, runtime);
+      } else {
+        supplierFulfillmentException = true;
+        await db.update(order).set({
+          status: "CLOSED",
+          deliveryStatus: "FAILED",
+          updatedAt: new Date(),
+        }).where(and(eq(order.id, created.id), eq(order.paymentStatus, "PAID")));
+        await writeAuditLog(database, {
+          actorUserId: user.id,
+          action: "MANUAL_BANK_ORDER_SUPPLIER_BINDING_MISSING",
+          entityType: "order",
+          entityId: String(created.id),
+          note: "Supplier order could not be queued because its binding was disabled or missing.",
+        });
+        await enqueueOrderEvent(database, {
+          eventKey: `manual-bank-supplier-binding-missing:${created.id}`,
+          orderId: created.id,
+          scene: "PAYMENT_EXCEPTION",
+          errorMessage: "Supplier binding disabled or missing after manual order creation.",
+        });
+      }
     } else {
-      await deliverPaidOrder(database, created.id, runtime);
+      await deliverPaidOrder(database, created.id);
     }
   } catch (cause) {
     console.error("manual bank fulfill", cause);
   }
   try {
-    await notifyOrderEmailEvents(database, created.id, "PAID");
+    if (!supplierFulfillmentException) {
+      await enqueueOrderEvent(database, {
+        eventKey: `manual-bank-order-paid:${created.id}`,
+        orderId: created.id,
+        scene: "ORDER_PAID",
+      });
+    }
+    await notifyOrderEmailEvents(database, runtime);
   } catch {
     /* non-fatal */
   }

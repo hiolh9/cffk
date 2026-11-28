@@ -180,7 +180,7 @@ export class PaymentFlowService {
     if (paymentAttemptId && result.outcome !== "NOT_PAYABLE") await repository.markAttemptPaid(paymentAttemptId);
 
     // Lock LHDN accounting revenue at transaction-date monthly average FX
-    if (result.outcome === "CONFIRMED" || result.outcome === "ALREADY_PAID" || result.outcome === "DELIVERY_PENDING" || result.outcome === "DELIVERY_FAILED") {
+    if (result.outcome === "CONFIRMED" || result.outcome === "ALREADY_PAID" || result.outcome === "DELIVERY_PENDING" || result.outcome === "DELIVERY_FAILED" || result.outcome === "PAYMENT_EXCEPTION") {
       try {
         const { recordAcctSaleFromPaidOrder } = await import("@/server/accounting/settlement");
         await recordAcctSaleFromPaidOrder(this.database, record.id);
@@ -191,7 +191,11 @@ export class PaymentFlowService {
 
     let outcome = result.outcome;
     let exceptionMessage: string | null = null;
-    if (result.outcome === "PAYMENT_EXCEPTION") exceptionMessage = "订单关闭后收到付款，请人工核对支付流水并退款或处理。";
+    if (result.outcome === "PAYMENT_EXCEPTION") {
+      exceptionMessage = result.deliveryError === "PRODUCT_OR_SKU_DISABLED"
+        ? "商品、SKU 或供应商绑定已停用后仍收到付款，请人工核对支付流水并退款或处理。"
+        : "订单关闭后收到付款，请人工核对支付流水并退款或处理。";
+    }
     else if (duplicatePayment) {
       outcome = "PAYMENT_EXCEPTION";
       exceptionMessage = "同一订单收到多个支付尝试的付款，请人工核对并处理重复收款。";

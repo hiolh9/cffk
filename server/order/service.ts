@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelivery, productV2, productSku, supplierOrder } from "@/database/drizzle/schema";
+import { automaticDeliveryJob, customerAddress, discountCode, order, orderDelivery, productV2, productSku, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { getProductSku } from "@/server/catalog/sku";
 import { appError } from "@/lib/app-error";
 import { isJsonFormEmail } from "@/lib/json-form-values";
@@ -236,25 +236,137 @@ export type PaymentConfirmationResult = {
 
 export async function confirmOrderPayment(database: D1Database, orderId: number): Promise<PaymentConfirmationResult> {
   const db = createDrizzleDb(database);
-  const [record] = await db.select({ status: order.status, paymentStatus: order.paymentStatus, amount: order.amount, discountCodeId: order.discountCodeId, fulfillmentSource: order.fulfillmentSourceSnapshot, deliveryType: order.deliveryTypeSnapshot, productSkuId: order.productSkuId, quantity: order.quantity }).from(order).where(eq(order.id, orderId)).limit(1);
+  const [record] = await db.select({
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    deliveryStatus: order.deliveryStatus,
+    amount: order.amount,
+    discountCodeId: order.discountCodeId,
+    physicalStockReserved: order.physicalStockReserved,
+    fulfillmentSource: order.fulfillmentSourceSnapshot,
+    deliveryType: order.deliveryTypeSnapshot,
+    productSkuId: order.productSkuId,
+    quantity: order.quantity,
+  }).from(order).where(eq(order.id, orderId)).limit(1);
   if (!record) fail("ORDER_NOT_FOUND");
   if (record.paymentStatus === "PAID") {
+    // A verified payment can arrive after the SKU was deactivated. Keep that
+    // paid-but-closed exception out of the supplier fulfillment path on retries.
+    if (record.status === "CLOSED" && record.deliveryStatus === "FAILED") {
+      return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
+    }
     if (record.fulfillmentSource === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, orderId);
-      if (supplierTask?.id) await processSupplierOrder(database, supplierTask.id);
+      if (!supplierTask?.id) {
+        await db.update(order).set({
+          status: "CLOSED",
+          deliveryStatus: "FAILED",
+          updatedAt: new Date(),
+        }).where(and(eq(order.id, orderId), eq(order.paymentStatus, "PAID")));
+        return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
+      }
+      const supplierResult = await processSupplierOrder(database, supplierTask.id);
+      if (supplierResult.status === "failed") {
+        return { outcome: "DELIVERY_FAILED", deliveryError: supplierResult.errorCode };
+      }
     }
     const delivery = await deliverPaidOrder(database, orderId);
     return { outcome: delivery.status === "FAILED" ? "DELIVERY_FAILED" : "ALREADY_PAID", deliveryError: delivery.errorCode };
   }
-  if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") return { outcome: "PAYMENT_EXCEPTION" };
+  if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") {
+    // A late, verified gateway callback is still a real receipt even when the
+    // local order expired first. Keep the order closed, mark delivery failed,
+    // and let PaymentFlow record the receipt for manual refund/review.
+    const now = Date.now();
+    const [updated] = await db.update(order).set({
+      paymentStatus: "PAID",
+      deliveryStatus: "FAILED",
+      paidAt: new Date(now),
+      updatedAt: new Date(now),
+    }).where(and(
+      eq(order.id, orderId),
+      eq(order.status, "CLOSED"),
+      eq(order.paymentStatus, "UNPAID"),
+    )).returning({ id: order.id });
+    if (updated) return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    const [latest] = await db.select({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      deliveryStatus: order.deliveryStatus,
+    }).from(order).where(eq(order.id, orderId)).limit(1);
+    if (latest?.paymentStatus === "PAID" && latest.status === "CLOSED") {
+      return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    }
+    return { outcome: "NOT_PAYABLE" };
+  }
   if (!canConfirmPayment(record.status, record.paymentStatus)) return { outcome: "NOT_PAYABLE" };
 
-  // Do not mark a supplier order paid until the same live quote used for
-  // purchase confirms that the upstream SKU is currently orderable.
-  if (record.fulfillmentSource === "SUPPLIER") {
-    if (record.productSkuId === null) return { outcome: "DELIVERY_FAILED", deliveryError: "SUPPLIER_SKU_MISSING" };
-    await assertSupplierSkuOrderable(database, record.productSkuId, record.quantity);
+  // Re-check the live catalog state when payment arrives. A customer may have
+  // created a pending order before an admin deactivated its product or SKU.
+  // Do not accept payment and fulfill a now-disabled listing.
+  const [availableSku] = record.productSkuId !== null
+    ? await db.select({ id: productSku.id })
+        .from(productSku)
+        .innerJoin(productV2, eq(productV2.id, productSku.productId))
+        .where(and(
+          eq(productSku.id, record.productSkuId),
+          eq(productSku.status, "ACTIVE"),
+          eq(productV2.status, "ACTIVE"),
+        ))
+        .limit(1)
+    : [];
+  const [enabledSupplierBinding] = record.fulfillmentSource === "SUPPLIER" && record.productSkuId !== null
+    ? await db.select({ id: supplierBinding.id }).from(supplierBinding)
+        .where(and(
+          eq(supplierBinding.productSkuId, record.productSkuId),
+          eq(supplierBinding.enabled, true),
+        ))
+        .limit(1)
+    : [];
+  if (!availableSku || (record.fulfillmentSource === "SUPPLIER" && !enabledSupplierBinding)) {
+    // The gateway has already verified payment. Do not close this as unpaid:
+    // retain the cash receipt for accounting, mark delivery failed for manual
+    // refund/review, and release reservations in the same D1 batch.
+    const now = Date.now();
+    const exceptionStatements: D1PreparedStatement[] = [];
+    if (record.physicalStockReserved && record.productSkuId !== null) {
+      exceptionStatements.push(database.prepare(
+        "UPDATE productSku SET physicalStock = physicalStock + ?, updatedAt = ? WHERE id = ? AND EXISTS (SELECT 1 FROM `order` WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID' AND physicalStockReserved = 1)",
+      ).bind(record.quantity, now, record.productSkuId, orderId));
+    }
+    if (record.discountCodeId !== null) {
+      exceptionStatements.push(database.prepare(
+        "UPDATE discountCode SET reservedCount = CASE WHEN reservedCount > 0 THEN reservedCount - 1 ELSE 0 END, updatedAt = ? WHERE id = ? AND EXISTS (SELECT 1 FROM `order` WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID')",
+      ).bind(now, record.discountCodeId, orderId));
+    }
+    const orderUpdateIndex = exceptionStatements.length;
+    exceptionStatements.push(database.prepare(
+      "UPDATE `order` SET status = 'CLOSED', paymentStatus = 'PAID', deliveryStatus = 'FAILED', physicalStockReserved = 0, paidAt = ?, closedAt = ?, deliveredAt = NULL, updatedAt = ? WHERE id = ? AND status = 'PENDING' AND paymentStatus = 'UNPAID'",
+    ).bind(now, now, now, orderId));
+    exceptionStatements.push(
+      database.prepare("INSERT INTO transactionGuard (id, value) VALUES (1, changes()) ON CONFLICT(id) DO UPDATE SET value = excluded.value"),
+    );
+    const result = await database.batch(exceptionStatements);
+    if (result[orderUpdateIndex]?.meta.changes !== 1) {
+      const [latest] = await db.select({
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        deliveryStatus: order.deliveryStatus,
+      }).from(order).where(eq(order.id, orderId)).limit(1);
+      if (latest?.paymentStatus === "PAID") {
+        return latest.status === "CLOSED" && latest.deliveryStatus === "FAILED"
+          ? { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" }
+          : { outcome: "ALREADY_PAID" };
+      }
+      return { outcome: "NOT_PAYABLE" };
+    }
+    return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
   }
+
+  // Supplier balance was checked when the customer created the order.
+  // The verified payment callback must not reject money already received just
+  // because wallet liquidity changed afterwards; fulfillment rechecks live
+  // stock, quote and balance immediately before the upstream purchase.
 
   const now = Date.now();
   const statements: D1PreparedStatement[] = [];

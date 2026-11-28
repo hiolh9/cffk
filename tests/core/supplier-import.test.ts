@@ -5,6 +5,9 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "../../database/drizzle";
 import { category, order, productSku, productV2, supplierAccount, supplierBinding } from "../../database/drizzle/schema";
 import { importSupplierProduct } from "../../server/supplier/import";
+import { confirmOrderPayment } from "../../server/order/service";
+import { recordAcctSaleFromPaidOrder } from "../../server/accounting/settlement";
+import { acctSale } from "../../database/drizzle/schema-settlement";
 import { assertSupplierSkuOrderable, assertSupplierSkuPublishable } from "../../server/supplier/eligibility";
 import { getPublicProductDetail } from "../../server/catalog/public";
 import { createOrder } from "../../server/order/service";
@@ -53,6 +56,115 @@ function mockSupplierPublicationRefresh(balance: string, stock: number) {
 }
 
 describe("supplier import", () => {
+  test("accounts for a verified payment received after an unpaid order was closed", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'LOCAL', 'MANUAL', 1, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-LATE-CLOSED-1', 1, 1, 'Local product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'LOCAL', 'MANUAL', 'CLOSED', 'UNPAID', 'FAILED', ?, ?)").run(now, now);
+
+      const result = await confirmOrderPayment(database, 1);
+      await recordAcctSaleFromPaidOrder(database, 1);
+
+      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+        status: string;
+        paymentStatus: string;
+        deliveryStatus: string;
+      };
+      const sales = sqlite.query("SELECT orderId FROM acctSale WHERE sourceOrderPk = 1").all();
+
+      expect(result).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" });
+      expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
+      expect(sales).toHaveLength(1);
+    } finally {
+      close();
+    }
+  });
+
+  test("blocks customer checkout when an admin-disabled SKU is opened directly", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'Disabled SKU', 100, 'INACTIVE', 'LOCAL', 'MANUAL', 1, 1, 10, 0, ?, ?)").run(now, now);
+
+      await expect(createOrder(database, {
+        productId: 1,
+        productSkuId: 1,
+        quantity: 1,
+        paymentProvider: "ALIPAY",
+        contactType: "EMAIL",
+        contactValue: "buyer@example.com",
+        allowPendingPayment: true,
+      }, null)).rejects.toMatchObject({ code: "PRODUCT_SKU_NOT_AVAILABLE" });
+    } finally {
+      close();
+    }
+  });
+
+  test("records payment as an exception when supplier binding was disabled before payment", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, remoteStatus, enabled, createdAt, updatedAt) VALUES (1, 1, 'moogold', 'https://moogold.com', 'moogold_v1', 'product-1', 'sku-1', 'Supplier product', 'SKU', '100', '200', 'active', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-BINDING-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'SUPPLIER', 'SUPPLIER', 'PENDING', 'UNPAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+
+      const result = await confirmOrderPayment(database, 1);
+      await recordAcctSaleFromPaidOrder(database, 1);
+
+      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+        status: string;
+        paymentStatus: string;
+        deliveryStatus: string;
+      };
+      const sales = sqlite.query("SELECT orderId FROM acctSale WHERE sourceOrderPk = 1").all();
+
+      expect(result).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" });
+      expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
+      expect(sales).toHaveLength(1);
+      expect(sqlite.query("SELECT id FROM supplierOrder WHERE orderId = 1").all()).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
+  test("records a verified late payment as a closed exception after SKU deactivation", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'INACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-LATE-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'SUPPLIER', 'SUPPLIER', 'PENDING', 'UNPAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+
+      const first = await confirmOrderPayment(database, 1);
+      expect(first).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" });
+
+      const second = await confirmOrderPayment(database, 1);
+      expect(second).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" });
+
+      await recordAcctSaleFromPaidOrder(database, 1);
+      const db = createDrizzleDb(database);
+      const [paidOrder] = await db.select({
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        deliveryStatus: order.deliveryStatus,
+      }).from(order).where(eq(order.id, 1));
+      const [sale] = await db.select({
+        orderId: acctSale.orderId,
+        revenueMyr: acctSale.revenueMyr,
+      }).from(acctSale).where(eq(acctSale.sourceOrderPk, 1));
+
+      expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
+      expect(sale).toMatchObject({ orderId: "ORDER-LATE-1", revenueMyr: 1 });
+      expect(sqlite.query("SELECT id FROM supplierOrder WHERE orderId = 1").all()).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
   test("imports supplier SKUs as a draft with explicit fulfillment", async () => {
     const { database, close } = createTestDatabase();
     try {

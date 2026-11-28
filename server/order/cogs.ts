@@ -147,31 +147,70 @@ export async function applySupplierCostToOrder(
   input: {
     orderId: number;
     totalCostMinor: string;
-    currency: string;
+    currency?: string;
     currencyDecimals: number;
     provider?: string;
   },
 ) {
-  const decimals = input.currencyDecimals ?? 2;
-  const minor = BigInt(input.totalCostMinor || "0");
+  const decimals = Math.max(0, Math.min(8, Math.trunc(input.currencyDecimals ?? 2)));
+  if (!/^(0|[1-9]\d*)$/.test(input.totalCostMinor)) throw new Error("SUPPLIER_COST_INVALID");
+  const minor = BigInt(input.totalCostMinor);
   const major = decimals === 0 ? Number(minor) : Number(minor) / 10 ** decimals;
+  if (!Number.isFinite(major) || major < 0) throw new Error("SUPPLIER_COST_INVALID");
   const ccy = (input.currency || "MYR").toUpperCase();
+
+  const db = createDrizzleDb(database);
+  const [paidOrder] = await db
+    .select({ paidAt: order.paidAt, createdAt: order.createdAt, invoiceNo: order.invoiceNo, orderNo: order.orderNo })
+    .from(order)
+    .where(eq(order.id, input.orderId))
+    .limit(1);
+  if (!paidOrder) throw new Error("ORDER_NOT_FOUND");
+  const transactionTime = (paidOrder.paidAt ?? paidOrder.createdAt).getTime();
 
   let cogsMyr = major;
   if (ccy !== "MYR") {
-    try {
-      const { rate } = await resolveTransactionFxRate(database, ccy, Date.now());
-      cogsMyr = major * rate;
-    } catch {
-      // leave as major if rate missing (admin can correct)
-      cogsMyr = major;
+    // Missing FX must stay retryable. Recording zero MYR COGS would make a
+    // completed supplier order look fully accounted when it is not.
+    const { rate } = await resolveTransactionFxRate(database, ccy, transactionTime);
+    cogsMyr = major * rate;
+  }
+
+  const cogsSource = ccy === "MYR" ? "LOCAL_PREPAID" as const : "CROSS_BORDER" as const;
+  const expectedCogsCents = Math.round(round2(cogsMyr) * 100);
+  const expectedOriginalCnyMinor = ccy === "CNY" ? String(Math.round(round2(major) * 100)) : null;
+  const [existing] = await db.select({
+    cogsAmountMyrCents: order.cogsAmountMyrCents,
+    cogsSource: order.cogsSource,
+    cogsOriginalCurrency: order.cogsOriginalCurrency,
+    cogsOriginalAmountMinor: order.cogsOriginalAmountMinor,
+  }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  if (
+    existing
+    && existing.cogsAmountMyrCents === expectedCogsCents
+    && existing.cogsSource === cogsSource
+    && existing.cogsOriginalCurrency === (ccy === "CNY" ? "CNY" : null)
+    && existing.cogsOriginalAmountMinor === expectedOriginalCnyMinor
+  ) {
+    const orderIdKey = (paidOrder.invoiceNo || paidOrder.orderNo || "").trim();
+    if (orderIdKey) {
+      await db.update(acctSale)
+        .set({ cogsMyr: round2(expectedCogsCents / 100), updatedAt: new Date() })
+        .where(eq(acctSale.orderId, orderIdKey));
     }
+    return {
+      orderId: input.orderId,
+      cogsAmountMyrCents: expectedCogsCents,
+      cogsMyr: round2(expectedCogsCents / 100),
+      cogsSource,
+      already: true as const,
+    };
   }
 
   return setOrderCogs(database, {
     orderId: input.orderId,
     cogsAmountMyr: cogsMyr,
-    cogsSource: input.provider === "moogold" ? "LOCAL_PREPAID" : "LOCAL_PREPAID",
+    cogsSource,
     cogsOriginalCny: ccy === "CNY" ? major : null,
     note: `supplier:${input.provider ?? "api"}:${ccy}:${input.totalCostMinor}`,
   });
