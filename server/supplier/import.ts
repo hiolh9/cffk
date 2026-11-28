@@ -7,6 +7,7 @@ import type { requireAdmin } from "@/server/telefunc-context";
 import type { SupplierProduct } from "./providers/types";
 import type { SupplierProvider } from "./schema";
 import { assertSupplierSkuPublishable } from "./eligibility";
+import { serializeBuyerForm } from "@/lib/buyer-form";
 
 export type SupplierDb = ReturnType<typeof requireAdmin>["db"];
 
@@ -116,6 +117,25 @@ export async function importSupplierProduct(
     localProduct = created;
   }
   if (!localProduct) appError("SUPPLIER_IMPORT_FAILED");
+
+  // Persist the fields detected by the provider (including Server List options).
+  // Keep any merchant-edited form intact on subsequent imports.
+  const isMoogoldDirectTopup = input.provider === "moogold" && selected.some((sku) =>
+    String(sku.purchaseContext?.code ?? sku.purchaseContext?.widget?.category ?? "") === "50",
+  );
+  if (isMoogoldDirectTopup && !localProduct.buyerFormJson?.trim()) {
+    const detectedFields = catalogProduct.buyerFields?.length ? catalogProduct.buyerFields : [{
+      key: "user_id",
+      label: "User ID",
+      type: "text" as const,
+      required: true,
+      placeholder: "Enter the account / player User ID",
+      supplierKey: "User ID",
+      passToSupplier: true,
+    }];
+    const buyerFormJson = serializeBuyerForm(detectedFields);
+    await db.update(productV2).set({ buyerFormJson, updatedAt: now }).where(eq(productV2.id, localProduct.id));
+  }
 
   const productBindings = await db
     .select({

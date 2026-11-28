@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { order, productV2, siteSetting, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapter } from "./providers/factory";
 import { loadSupplierCredentials } from "./credentials";
 import { enqueueOrderEvent } from "@/server/email/order-events";
@@ -201,6 +202,23 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       attemptCount: task.attemptCount + 1,
       updatedAt: new Date(),
     }).where(eq(supplierOrder.id, task.id));
+    let buyerFields: Record<string, string> = {};
+    if (task.orderId != null) {
+      const [orderSnapshot] = await db.select({
+        productId: order.productId,
+        buyerFormValuesJson: order.buyerFormValuesJson,
+      }).from(order).where(eq(order.id, task.orderId)).limit(1);
+      if (orderSnapshot?.productId && orderSnapshot.buyerFormValuesJson) {
+        const [productSnapshot] = await db.select({ buyerFormJson: productV2.buyerFormJson })
+          .from(productV2).where(eq(productV2.id, orderSnapshot.productId)).limit(1);
+        try {
+          const values = JSON.parse(orderSnapshot.buyerFormValuesJson) as Record<string, string>;
+          buyerFields = mapBuyerFormValuesToSupplier(parseBuyerFormJson(productSnapshot?.buyerFormJson), values);
+        } catch {
+          buyerFields = {};
+        }
+      }
+    }
     const result = await adapter.submitOrder({
       upstreamProductId: binding.upstreamProductId,
       upstreamSkuId: binding.upstreamSkuId,
@@ -208,6 +226,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       requestNo,
       callbackUrl: "",
       traceId: requestNo,
+      fields: buyerFields,
     });
     if (result.status === "supplied") {
       await markAccountSuccess(db, account.id);

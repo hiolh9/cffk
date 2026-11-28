@@ -38,7 +38,16 @@
           <option value="number">数字</option>
           <option value="textarea">多行</option>
           <option value="password">密码（脱敏展示）</option>
+          <option value="select">下拉选择</option>
         </select>
+      </div>
+      <div v-if="field.type === 'select'" class="space-y-1 sm:col-span-2">
+        <label class="text-xs">下拉选项（每行一项；可写成 显示名称|API 值）</label>
+        <textarea v-model="field.optionsText" rows="4" class="w-full rounded-md border bg-background px-3 py-2 text-sm" placeholder="Asia|asia" @input="updateOptions(field)" />
+      </div>
+      <div class="space-y-1">
+        <label class="text-xs">供应商 API 参数名（例如 User ID）</label>
+        <Input v-model="field.supplierKey" placeholder="留空则使用 Field Key" />
       </div>
       <div class="space-y-1">
         <label class="text-xs">占位提示</label>
@@ -70,14 +79,14 @@ import { Input } from "@/components/ui/input";
 import type { BuyerFormField } from "@/lib/buyer-form";
 import { isValidBuyerFormKey, parseBuyerFormJson, serializeBuyerForm } from "@/lib/buyer-form";
 
-type FieldRow = BuyerFormField & { _uid: string };
+type FieldRow = BuyerFormField & { _uid: string; optionsText?: string };
 
 const props = defineProps<{ modelValue?: string | null }>();
 const emit = defineEmits<{ "update:modelValue": [string] }>();
 
 let uidSeq = 0;
 function withUid(f: BuyerFormField): FieldRow {
-  return { ...f, _uid: `bf_${++uidSeq}` };
+  return { ...f, optionsText: f.options?.map((option) => `${option.label}|${option.value}`).join("\n") ?? "", _uid: `bf_${++uidSeq}` };
 }
 
 const fields = ref<FieldRow[]>(parseBuyerFormJson(props.modelValue).fields.map(withUid));
@@ -97,6 +106,21 @@ function addField() {
   );
 }
 
+function updateOptions(field: FieldRow) {
+  field.options = (field.optionsText ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const separator = line.indexOf("|");
+      if (separator < 0) return { label: line, value: line };
+      const label = line.slice(0, separator).trim();
+      const value = line.slice(separator + 1).trim();
+      return label && value ? { label, value } : null;
+    })
+    .filter((option): option is { label: string; value: string } => option !== null);
+}
+
 function removeField(index: number) {
   fields.value.splice(index, 1);
 }
@@ -105,7 +129,7 @@ function removeField(index: number) {
 watch(
   fields,
   () => {
-    const payload = fields.value.map(({ _uid, ...rest }) => rest);
+    const payload = fields.value.map(({ _uid, optionsText, ...rest }) => rest);
     emit("update:modelValue", serializeBuyerForm({ version: 1, fields: payload }));
   },
   { deep: true },
@@ -117,7 +141,7 @@ watch(
   () => props.modelValue,
   (v) => {
     const next = parseBuyerFormJson(v).fields;
-    const current = fields.value.map(({ _uid, ...rest }) => rest);
+    const current = fields.value.map(({ _uid, optionsText, ...rest }) => rest);
     if (JSON.stringify(next) === JSON.stringify(current)) return;
     // Avoid wiping while user is mid-edit: only sync if field count or keys differ a lot
     const nextKeys = next.map((f) => f.key).join("|");
