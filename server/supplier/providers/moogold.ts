@@ -289,7 +289,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
     // MooGold exposes server options through a separate endpoint. Keep it best-effort:
     // products without server selection remain usable with a simple User ID field.
-    const buyerFields: BuyerFormField[] = [{
+    const buyerFields: BuyerFormField[] = categoryId === 50 ? [{
       key: "user_id",
       label: "User ID",
       type: "text",
@@ -297,10 +297,11 @@ export class MoogoldAdapter implements SupplierAdapter {
       placeholder: "Enter the account / player User ID",
       supplierKey: "User ID",
       passToSupplier: true,
-    }];
+    }] : [];
     try {
+      if (categoryId !== 50) throw new Error("Server List is only used for direct top-ups");
       const serverBody = await this.reqFlat("product/server_list", {
-        product_id: /^\\d+$/.test(productId) ? Number(productId) : productId,
+        product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
       });
       const serverRecord = unwrap(serverBody);
       const serverOptions = Object.entries(serverRecord)
