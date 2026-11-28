@@ -260,8 +260,15 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     })
     .returning();
   if (!created) appError("ORDER_CREATE_FAILED");
-  const invoiceNo = await ensureOrderInvoiceNo(database, created.id);
-  if (!invoiceNo) appError("INVOICE_NUMBER_ASSIGNMENT_FAILED");
+  let invoiceNo: string | null = null;
+  try {
+    invoiceNo = await ensureOrderInvoiceNo(database, created.id);
+  } catch (cause) {
+    console.error("manual-order-invoice-number", {
+      orderId: created.id,
+      error: cause instanceof Error ? cause.message : String(cause),
+    });
+  }
   await writeAuditLog(database, {
     actorUserId: user.id,
     action: "MANUAL_BANK_ORDER_CREATED",
