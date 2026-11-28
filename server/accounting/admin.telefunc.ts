@@ -435,7 +435,11 @@ export const onGetSupplierWalletStatement = telefuncAction(async (input: {
   const { database } = requireAdmin();
   if (!input?.yearMonth || !/^\d{4}-\d{2}$/.test(input.yearMonth.trim())) appError("DATE_INVALID");
   const supplierKey = (input.supplierKey || "moogold").trim();
-  const opening = Number.isFinite(input.openingBalanceMyr as number) ? Number(input.openingBalanceMyr) : 0;
+  const opening =
+    input.openingBalanceMyr === undefined || input.openingBalanceMyr === null
+      ? undefined
+      : Number(input.openingBalanceMyr);
+  if (opening !== undefined && !Number.isFinite(opening)) appError("VALIDATION_FAILED");
   const stmt = await buildStatementWithOpening(database, input.yearMonth.trim(), supplierKey, opening);
   return { ...stmt, text: formatWalletStatementText(stmt) };
 });
