@@ -76,7 +76,7 @@
           <div v-if="manualFieldsError" class="text-sm text-destructive">{{ manualFieldsError }}</div>
           <div class="grid gap-1">
             <Label>数量</Label>
-            <Input v-model.number="manual.quantity" type="number" min="1" max="100" />
+            <Input v-model.number="manual.quantity" type="number" :min="manualSkuMinBuy" :max="manualSkuMaxBuy" />
           </div>
           <div class="grid gap-1">
             <Label>客户邮箱</Label>
@@ -169,6 +169,8 @@ const manualSkuSearchError = ref("");
 const loadingManualSkuOptions = ref(false);
 const manualFieldsError = ref("");
 const loadingManualFields = ref(false);
+const manualSkuMinBuy = ref(1);
+const manualSkuMaxBuy = ref(100);
 
 async function openManualOrder() {
   manualOpen.value = true;
@@ -177,6 +179,9 @@ async function openManualOrder() {
   manualSkuSearchDone.value = false;
   manualSkuSearchError.value = "";
   manual.productSkuId = 0;
+  manual.quantity = 1;
+  manualSkuMinBuy.value = 1;
+  manualSkuMaxBuy.value = 100;
   manualSkuLabel.value = "";
   manualBuyerFields.value = [];
   manual.validateFields = {};
@@ -205,6 +210,9 @@ async function searchManualSkus() {
 
 function selectManualSku(sku: ManualSkuOption) {
   manual.productSkuId = sku.id;
+  manual.quantity = sku.minBuy;
+  manualSkuMinBuy.value = sku.minBuy;
+  manualSkuMaxBuy.value = sku.maxBuy;
   manualSkuLabel.value = `${sku.productName} · ${sku.skuName} · #${sku.id} · ${sku.fulfillmentSource}`;
   manual.validateFields = {};
   manualBuyerFields.value = [];
@@ -217,6 +225,9 @@ async function loadManualBuyerFields() {
     manualBuyerFields.value = [];
     manualSkuLabel.value = "";
     manual.productSkuId = 0;
+    manual.quantity = 1;
+    manualSkuMinBuy.value = 1;
+    manualSkuMaxBuy.value = 100;
     manual.validateFields = {};
     manualBuyerFields.value = [];
     return;
