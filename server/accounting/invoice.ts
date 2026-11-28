@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 
-/** Fixed width for the sequential part: INV-2026-000001 … INV-2026-999999 */
 const INVOICE_SEQ_DIGITS = 6;
 const INVOICE_TIME_ZONE = "Asia/Kuala_Lumpur";
 
@@ -14,19 +13,23 @@ function invoiceYear(at: Date) {
 }
 
 /**
- * Assign an invoice number to a paid order without leaving a sequence gap.
+ * Assign a number to an already-paid order.
  *
- * Sequence advancement and order update run in one D1 batch transaction.
- * The sequence row is keyed by year, so late callbacks for a prior year do
- * not reset or reuse another year's sequence.
+ * Incrementing the sequence and attaching the number to the order happen in
+ * the same D1 batch transaction. Concurrent retries for the same order will
+ * only advance the sequence once, and a failed order update rolls back the
+ * sequence increment.
  */
-export async function ensureOrderInvoiceNo(database: D1Database, orderId: number): Promise<string | null> {
+export async function ensureOrderInvoiceNo(
+  database: D1Database,
+  orderId: number,
+  issuedAt = new Date(),
+): Promise<string | null> {
   const db = createDrizzleDb(database);
   const [record] = await db
     .select({
       invoiceNo: order.invoiceNo,
       paymentStatus: order.paymentStatus,
-      paidAt: order.paidAt,
     })
     .from(order)
     .where(eq(order.id, orderId))
@@ -35,13 +38,12 @@ export async function ensureOrderInvoiceNo(database: D1Database, orderId: number
   if (!record || record.paymentStatus !== "PAID") return null;
   if (record.invoiceNo) return record.invoiceNo;
 
-  const year = invoiceYear(record.paidAt ?? new Date());
-  const updatedAt = Date.now();
+  const year = invoiceYear(issuedAt);
 
   await database.batch([
     database.prepare(`
       INSERT INTO "invoiceSequence" ("id", "year", "nextValue")
-      SELECT ?, ?, 2
+      SELECT 1, ?, 2
       WHERE EXISTS (
         SELECT 1 FROM "order"
         WHERE "id" = ? AND "paymentStatus" = 'PAID' AND "invoiceNo" IS NULL
@@ -53,17 +55,17 @@ export async function ensureOrderInvoiceNo(database: D1Database, orderId: number
             THEN "invoiceSequence"."nextValue" + 1
           ELSE 2
         END
-    `).bind(year, year, orderId),
+    `).bind(year, orderId),
     database.prepare(`
       UPDATE "order"
       SET "invoiceNo" = (
         SELECT 'INV-' || "year" || '-' || printf('%06d', "nextValue" - 1)
         FROM "invoiceSequence"
-        WHERE "id" = ?
+        WHERE "id" = 1
       ),
       "updatedAt" = ?
       WHERE "id" = ? AND "paymentStatus" = 'PAID' AND "invoiceNo" IS NULL
-    `).bind(year, updatedAt, orderId),
+    `).bind(issuedAt.getTime(), orderId),
   ]);
 
   const [latest] = await db
