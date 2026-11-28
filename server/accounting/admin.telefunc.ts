@@ -1,5 +1,5 @@
-import { and, asc, desc, eq, like, or } from "drizzle-orm";
-import { order, productSku, productV2 } from "@/database/drizzle/schema";
+import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
+import { order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
 import { auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { telefuncAction } from "@/server/telefunc-action";
@@ -119,7 +119,20 @@ export const onSearchManualBankOrderSkus = telefuncAction(async (input: { query?
     .where(and(...conditions))
     .orderBy(asc(productV2.name), asc(productSku.sort), asc(productSku.id))
     .limit(Math.min(100, input.limit ?? 50));
-  return { items };
+  const supplierSkuIds = items
+    .filter((item) => item.fulfillmentSource === "SUPPLIER")
+    .map((item) => item.id);
+  if (!supplierSkuIds.length) return { items };
+  const bindings = await db.select({ productSkuId: supplierBinding.productSkuId })
+    .from(supplierBinding)
+    .where(and(
+      inArray(supplierBinding.productSkuId, supplierSkuIds),
+      eq(supplierBinding.enabled, true),
+    ));
+  const enabledSupplierSkuIds = new Set(bindings.map((binding) => binding.productSkuId));
+  return {
+    items: items.filter((item) => item.fulfillmentSource !== "SUPPLIER" || enabledSupplierSkuIds.has(item.id)),
+  };
 });
 
 export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { productSkuId: number }) => {
@@ -135,6 +148,12 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
     .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
   if (!record) appError("PRODUCT_SKU_NOT_AVAILABLE");
+  if (record.fulfillmentSource === "SUPPLIER") {
+    const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
+      .where(and(eq(supplierBinding.productSkuId, input.productSkuId), eq(supplierBinding.enabled, true)))
+      .limit(1);
+    if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
+  }
   return { productName: record.productName, skuName: record.skuName, fulfillmentSource: record.fulfillmentSource ?? "LOCAL", fields: parseBuyerFormJson(record.buyerFormJson).fields };
 });
 export const onCreateManualBankOrder = telefuncAction(async (input: {
@@ -172,6 +191,12 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
   if (!sku) appError("PRODUCT_SKU_NOT_AVAILABLE");
+  if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
+    const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
+      .where(and(eq(supplierBinding.productSkuId, sku.id), eq(supplierBinding.enabled, true)))
+      .limit(1);
+    if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
+  }
   if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
   const buyerFormDefinition = parseBuyerFormJson(sku.buyerFormJson);
   let buyerFormValues: Record<string, string>;
