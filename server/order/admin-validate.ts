@@ -4,7 +4,8 @@
  */
 import { and, eq, isNull, lte, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { supplierAccount, supplierBinding, productSku } from "@/database/drizzle/schema";
+import { supplierAccount, supplierBinding, productSku, productV2 } from "@/database/drizzle/schema";
+import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
 import { appError } from "@/lib/app-error";
@@ -26,7 +27,7 @@ export async function assertAdminSupplierValidate(
 ) {
   const db = createDrizzleDb(database);
   const [sku] = await db
-    .select({ id: productSku.id, fulfillmentSource: productSku.fulfillmentSource })
+    .select({ id: productSku.id, productId: productSku.productId, fulfillmentSource: productSku.fulfillmentSource })
     .from(productSku)
     .where(eq(productSku.id, productSkuId))
     .limit(1);
@@ -37,6 +38,11 @@ export async function assertAdminSupplierValidate(
     Object.entries(fields || {}).map(([k, v]) => [k, String(v ?? "").trim()]).filter(([, v]) => v),
   );
   if (!Object.keys(filled).length) appError("SUPPLIER_VALIDATE_FIELDS_REQUIRED");
+
+  const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
+    .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
+  const supplierFields = mapBuyerFormValuesToSupplier(parseBuyerFormJson(product?.buyerFormJson), filled);
+  if (!Object.keys(supplierFields).length) appError("SUPPLIER_VALIDATE_FIELDS_REQUIRED");
 
   const [binding] = await db
     .select()
@@ -70,7 +76,7 @@ export async function assertAdminSupplierValidate(
     try {
       const adapter = await createSupplierAdapterFromAccount(account);
       if (!(adapter instanceof MoogoldAdapter)) continue;
-      const result = await adapter.validateAccount({ productId, fields: filled });
+      const result = await adapter.validateAccount({ productId, fields: supplierFields });
       if (result.ok) return { skipped: false as const, username: result.username, message: result.message };
       lastMessage = result.message;
       appError("SUPPLIER_VALIDATE_FAILED");
