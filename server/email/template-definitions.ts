@@ -80,8 +80,8 @@ export const emailTemplateDefinitions: readonly EmailTemplateDefinition[] = [
   },
   {
     scene: "DELIVERY_SUCCESS",
-    title: "订单发货成功",
-    description: "订单自动或人工发货完成后发送给客户和管理员。",
+    title: "发票与订单完成通知",
+    description: "数字商品完成自动或人工履约后发送，包含发票明细、客户资料和履约状态。",
     variables: [
       { key: "siteName", label: "站点名称", example: "Sparkpay" },
       { key: "sellerName", label: "商家名称", example: "Sparkpay Digital Services" },
