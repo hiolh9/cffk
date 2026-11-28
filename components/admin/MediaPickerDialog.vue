@@ -58,6 +58,7 @@
                   :alt="item.originalName"
                   class="h-full w-full object-cover transition group-hover:scale-105"
                   loading="lazy"
+      decoding="async"
                 />
               </div>
               <div class="px-2 py-2">
@@ -127,6 +128,11 @@ watch(() => props.open, (open) => {
   }
 });
 
+function getScrollAreaViewport(): Element | null {
+  const component = scrollAreaRef.value as unknown as { $el?: HTMLElement } | undefined;
+  return component?.$el?.querySelector('[data-slot="scroll-area-viewport"]') ?? null;
+}
+
 // 设置 Intersection Observer 用于无限滚动
 function setupIntersectionObserver() {
   cleanupObserver();
@@ -142,9 +148,9 @@ function setupIntersectionObserver() {
         }
       },
       {
-        root: null,
+        root: getScrollAreaViewport(),
         rootMargin: "200px",
-        threshold: 0.1
+        threshold: 0.1,
       }
     );
     
