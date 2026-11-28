@@ -4,6 +4,7 @@ import { decimalToMinor } from "../money";
 import type { SupplierPurchaseResult } from "../schema";
 import { supplierFetchJson } from "./http";
 import type { SupplierAdapter, SupplierProduct, SupplierPurchaseContext, SupplierSku } from "./types";
+import type { BuyerFormField } from "@/lib/buyer-form";
 
 /**
  * Official category IDs from MooGold API documentation (list_product.category_id).
@@ -286,6 +287,42 @@ export class MoogoldAdapter implements SupplierAdapter {
     if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
 
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
+    // MooGold exposes server options through a separate endpoint. Keep it best-effort:
+    // products without server selection remain usable with a simple User ID field.
+    const buyerFields: BuyerFormField[] = [{
+      key: "user_id",
+      label: "User ID",
+      type: "text",
+      required: true,
+      placeholder: "Enter the account / player User ID",
+      supplierKey: "User ID",
+      passToSupplier: true,
+    }];
+    try {
+      const serverBody = await this.reqFlat("product/server_list", {
+        product_id: /^\\d+$/.test(productId) ? Number(productId) : productId,
+      });
+      const serverRecord = unwrap(serverBody);
+      const serverOptions = Object.entries(serverRecord)
+        .filter(([label, value]) => label && (typeof value === "string" || typeof value === "number"))
+        .map(([label, value]) => ({ label, value: String(value) }))
+        .filter((option) => option.value.trim());
+      if (serverOptions.length) {
+        buyerFields.push({
+          key: "server",
+          label: "Server",
+          type: "select",
+          required: true,
+          placeholder: "Select server",
+          supplierKey: "Server",
+          passToSupplier: true,
+          options: serverOptions,
+        });
+      }
+    } catch {
+      // Server List is optional in MooGold; merchant can add product-specific fields manually.
+    }
+    product.buyerFields = buyerFields;
     sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
     if (sharedDetailCache.size > 5_000) {
       const oldestKey = sharedDetailCache.keys().next().value;
