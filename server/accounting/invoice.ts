@@ -2,7 +2,6 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 
-const INVOICE_SEQ_DIGITS = 6;
 const INVOICE_TIME_ZONE = "Asia/Kuala_Lumpur";
 
 function invoiceYear(at: Date) {
