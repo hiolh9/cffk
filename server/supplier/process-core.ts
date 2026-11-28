@@ -597,14 +597,6 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
 }
 
 export async function processPendingSupplierOrders(database: D1Database, runtime: Runtime) {
-  try {
-    const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
-    const switches = await getOpsKillSwitches(database);
-    if (!switches.autoFulfillEnabled) {
-      return { processed: 0, failed: 0, paused: true as const };
-    }
-  } catch {
-  }
 
   const db = createDrizzleDb(database);
   const now = new Date();
