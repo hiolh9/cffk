@@ -11,7 +11,7 @@ import { generateOrderNo } from "@/server/order/order-number";
 import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { recordAcctSaleFromPaidOrder } from "./settlement";
-import { allocateInvoiceNo } from "./invoice";
+import { ensureOrderInvoiceNo } from "./invoice";
 import { ledgerToCsv, listLedgerRows } from "./ledger";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
 import {
@@ -215,7 +215,6 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   if (!Number.isSafeInteger(amount) || amount < 1) appError("ORDER_AMOUNT_INVALID");
   const orderCurrency = (input.currency || "MYR").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "MYR";
   const orderNo = await generateOrderNo(database);
-  const invoiceNo = await allocateInvoiceNo(database);
   const now = new Date();
   const productTaxCategory =
     sku.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods";
@@ -261,6 +260,8 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     })
     .returning();
   if (!created) appError("ORDER_CREATE_FAILED");
+  const invoiceNo = await ensureOrderInvoiceNo(database, created.id);
+  if (!invoiceNo) appError("INVOICE_NUMBER_ASSIGNMENT_FAILED");
   await writeAuditLog(database, {
     actorUserId: user.id,
     action: "MANUAL_BANK_ORDER_CREATED",
@@ -328,7 +329,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch {
     /* non-fatal */
   }
-  return { orderId: created.id, orderNo: created.orderNo, invoiceNo: created.invoiceNo };
+  return { orderId: created.id, orderNo: created.orderNo, invoiceNo };
 });
 
 export const onRecordSupplierTopup = telefuncAction(async (input: {
