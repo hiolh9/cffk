@@ -5,6 +5,9 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "../../database/drizzle";
 import { category, order, productSku, productV2, supplierAccount, supplierBinding } from "../../database/drizzle/schema";
 import { importSupplierProduct } from "../../server/supplier/import";
+import { confirmOrderPayment } from "../../server/order/service";
+import { recordAcctSaleFromPaidOrder } from "../../server/accounting/settlement";
+import { acctSale } from "../../database/drizzle/schema-settlement";
 import { assertSupplierSkuOrderable, assertSupplierSkuPublishable } from "../../server/supplier/eligibility";
 import { getPublicProductDetail } from "../../server/catalog/public";
 import { createOrder } from "../../server/order/service";
@@ -53,6 +56,40 @@ function mockSupplierPublicationRefresh(balance: string, stock: number) {
 }
 
 describe("supplier import", () => {
+  test("records a verified late payment as a closed exception after SKU deactivation", async () => {
+    const { database, sqlite, close } = createTestDatabase();
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'INACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO `order` (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, 'ORDER-LATE-1', 1, 1, 'Supplier product', 'SKU', 100, 1, 100, 'EMAIL', 'ALIPAY', 'SUPPLIER', 'SUPPLIER', 'PENDING', 'UNPAID', 'NOT_DELIVERED', ?, ?)").run(now, now);
+
+      const first = await confirmOrderPayment(database, 1);
+      expect(first).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" });
+
+      const second = await confirmOrderPayment(database, 1);
+      expect(second).toEqual({ outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" });
+
+      await recordAcctSaleFromPaidOrder(database, 1);
+      const db = createDrizzleDb(database);
+      const [paidOrder] = await db.select({
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        deliveryStatus: order.deliveryStatus,
+      }).from(order).where(eq(order.id, 1));
+      const [sale] = await db.select({
+        orderId: acctSale.orderId,
+        revenueMyr: acctSale.revenueMyr,
+      }).from(acctSale).where(eq(acctSale.sourceOrderPk, 1));
+
+      expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
+      expect(sale).toMatchObject({ orderId: "ORDER-LATE-1", revenueMyr: 1 });
+      expect(sqlite.query("SELECT id FROM supplierOrder WHERE orderId = 1").all()).toHaveLength(0);
+    } finally {
+      close();
+    }
+  });
+
   test("imports supplier SKUs as a draft with explicit fulfillment", async () => {
     const { database, close } = createTestDatabase();
     try {
