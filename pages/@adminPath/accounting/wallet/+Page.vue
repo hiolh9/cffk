@@ -9,7 +9,8 @@
 
     <section class="space-y-3 rounded-xl border p-4">
       <h2 class="font-semibold">1. 记录充值 (Top-up)</h2>
-      <p class="text-xs text-muted-foreground">银行实付 = 充值金额 + 渠道手续费。钱包只加充值金额；手续费进费用（块 MYR）。</p>
+      <p v-if="topup.fundedBy === 'company'" class="text-xs text-muted-foreground">公司银行实付 = 充值金额 + 渠道手续费。钱包只增加充值金额；手续费单独记为费用（MYR）。</p>
+      <p v-else class="text-xs text-muted-foreground">老板个人账户支付充值及所填手续费。充值增加预付款资产和 Owner Advance 负债；手续费另记为个人垫付费用。</p>
       <div class="grid gap-2 sm:grid-cols-2">
         <label class="grid gap-1 text-sm">日期<input v-model="topup.date" type="date" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">充值金额 MYR（块）<input v-model.number="topup.amount" type="number" step="0.01" min="0" class="h-9 rounded-md border px-2" placeholder="1000.00" /></label>
