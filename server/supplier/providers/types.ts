@@ -68,6 +68,8 @@ export interface SupplierAdapter {
 		callbackUrl: string;
 		traceId: string;
 		purchaseContext?: SupplierPurchaseContext;
+		/** Buyer-provided account fields, already mapped to provider parameter names. */
+		fields?: Record<string, string>;
 	}): Promise<SupplierPurchaseResult>;
 	reconcileOrder(input: {
 		upstreamOrderId: string | null;
