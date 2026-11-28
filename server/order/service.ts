@@ -262,7 +262,32 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     const delivery = await deliverPaidOrder(database, orderId);
     return { outcome: delivery.status === "FAILED" ? "DELIVERY_FAILED" : "ALREADY_PAID", deliveryError: delivery.errorCode };
   }
-  if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") return { outcome: "PAYMENT_EXCEPTION" };
+  if (record.status === "CLOSED" && record.paymentStatus === "UNPAID") {
+    // A late, verified gateway callback is still a real receipt even when the
+    // local order expired first. Keep the order closed, mark delivery failed,
+    // and let PaymentFlow record the receipt for manual refund/review.
+    const now = Date.now();
+    const [updated] = await db.update(order).set({
+      paymentStatus: "PAID",
+      deliveryStatus: "FAILED",
+      paidAt: new Date(now),
+      updatedAt: new Date(now),
+    }).where(and(
+      eq(order.id, orderId),
+      eq(order.status, "CLOSED"),
+      eq(order.paymentStatus, "UNPAID"),
+    )).returning({ id: order.id });
+    if (updated) return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    const [latest] = await db.select({
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      deliveryStatus: order.deliveryStatus,
+    }).from(order).where(eq(order.id, orderId)).limit(1);
+    if (latest?.paymentStatus === "PAID" && latest.status === "CLOSED") {
+      return { outcome: "PAYMENT_EXCEPTION", deliveryError: "ORDER_CLOSED_BEFORE_PAYMENT" };
+    }
+    return { outcome: "NOT_PAYABLE" };
+  }
   if (!canConfirmPayment(record.status, record.paymentStatus)) return { outcome: "NOT_PAYABLE" };
 
   // Re-check the live catalog state when payment arrives. A customer may have
