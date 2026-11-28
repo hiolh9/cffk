@@ -110,7 +110,24 @@ describe("MooGold catalog response handling", () => {
       { context: "MooGold product detail" },
     )).rejects.toMatchObject({
       code: "supplier_network_error",
-      message: "MooGold product detail network request failed (TypeError)",
+      message: "MooGold product detail network request failed (TypeError: connection reset)",
+    });
+  });
+
+  test("preserves nested fetch failure causes for actionable network diagnostics", async () => {
+    const fetchError = new Error("fetch failed");
+    Object.defineProperty(fetchError, "cause", {
+      value: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }),
+    });
+
+    await expect(supplierFetchJson(
+      async () => { throw fetchError; },
+      "https://supplier.example/catalog",
+      {},
+      { context: "MooGold product detail" },
+    )).rejects.toMatchObject({
+      code: "supplier_network_error",
+      message: "MooGold product detail network request failed (Error: fetch failed <- ECONNRESET: socket hang up)",
     });
   });
 
