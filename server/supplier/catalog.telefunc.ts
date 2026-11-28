@@ -14,7 +14,7 @@ import { switchSupplierBinding } from "./import";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
 import { productSku, productV2, supplierAccount, supplierBinding, supplierSyncSettings } from "@/database/drizzle/schema";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
-import { MOOGOLD_CATEGORY_IDS, MOOGOLD_CATEGORY_OPTIONS } from "./providers/moogold";
+import { MOOGOLD_CATEGORY_IDS } from "./providers/moogold";
 
 /** Read-only catalog views only need basic admin (2FA not required to browse). */
 export const onListSupplierSources = telefuncAction(async () => {
@@ -55,9 +55,26 @@ export const onListSupplierProducts = telefuncAction(async (input: unknown) => {
   return fetchSupplierCatalog(db, source, source.search, source.page, 20, source.forceRefresh);
 });
 
-export const onListMooGoldCategories = telefuncAction(async () => {
-  requireAdmin();
-  return MOOGOLD_CATEGORY_OPTIONS;
+export const onListMooGoldCategories = telefuncAction(async (input: unknown) => {
+  const { db } = requireAdmin();
+  const source = parseSupplierSourceInput(input);
+  if (source.provider !== "moogold") appError("SUPPLIER_SOURCE_INPUT_INVALID");
+
+  const [account] = await db
+    .select()
+    .from(supplierAccount)
+    .where(and(
+      eq(supplierAccount.provider, source.provider),
+      eq(supplierAccount.normalizedApiOrigin, source.normalizedApiOrigin),
+      eq(supplierAccount.protocolVersion, source.protocolVersion),
+      eq(supplierAccount.enabled, true),
+    ))
+    .limit(1);
+  if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!adapter.listProductCategories) appError("SUPPLIER_PRODUCT_DIRECTORY_UNAVAILABLE");
+  return adapter.listProductCategories();
 });
 
 export const onListSupplierProductDirectory = telefuncAction(async (input: unknown) => {
