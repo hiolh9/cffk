@@ -53,6 +53,8 @@ export interface SupplierAdapter {
 		/** Bypass any provider catalog snapshot and fetch the latest upstream directory. */
 		forceRefresh?: boolean;
 	}): Promise<{ products: SupplierProduct[]; total: number; warnings?: string[] }>;
+	/** Fetch one upstream product without reloading its surrounding catalog page. */
+	getProduct?(productId: string, categoryIdHint?: number): Promise<SupplierProduct>;
 	getSku(productId: string, skuId: string): Promise<SupplierSku>;
 	quote?(input: {
 		skuId: string;
