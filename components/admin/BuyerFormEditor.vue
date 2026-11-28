@@ -41,6 +41,10 @@
         </select>
       </div>
       <div class="space-y-1">
+        <label class="text-xs">供应商 API 参数名（例如 User ID）</label>
+        <Input v-model="field.supplierKey" placeholder="留空则使用 Field Key" />
+      </div>
+      <div class="space-y-1">
         <label class="text-xs">占位提示</label>
         <Input v-model="field.placeholder" placeholder="请输入…" />
       </div>
