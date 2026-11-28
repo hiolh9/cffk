@@ -68,7 +68,7 @@ async function runStorefrontFlow(identity: FlowIdentity) {
   expect(await confirmOrderPayment(context.database, created.id)).toEqual({ outcome: "CONFIRMED" });
   const order = context.sqlite.query("SELECT ownerUserId, status, paymentStatus, deliveryStatus, invoiceNo FROM `order` WHERE id = ?").get(created.id) as { ownerUserId: string | null; status: string; paymentStatus: string; deliveryStatus: string; invoiceNo: string | null };
   expect(order).toMatchObject({ ownerUserId: identity.ownerUserId, status: "DELIVERED", paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
-  expect(order.invoiceNo).toMatch(/^INV-\\d{4}-\\d{6}$/);
+  expect(order.invoiceNo).toMatch(/^INV-\d{4}-\d{6}$/);
   expect(context.sqlite.query("SELECT usedCount, reservedCount FROM discountCode WHERE code = ?").get(discountCode)).toEqual({ usedCount: 1, reservedCount: 0 });
 
   const eventResult = await processOrderEvents(context.database, {
