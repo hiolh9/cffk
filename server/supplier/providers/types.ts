@@ -1,4 +1,5 @@
 import type { SupplierPurchaseResult } from "../schema";
+import type { BuyerFormField } from "@/lib/buyer-form";
 
 export type SupplierBalance = {
 	amountMinor: string;
@@ -39,6 +40,8 @@ export type SupplierProduct = {
 	active: boolean;
 	updatedAt?: string | null;
 	/** Why the supplier detail endpoint could not return this product's SKUs. */
+	/** Buyer account fields detected from provider metadata, when available. */
+	buyerFields?: BuyerFormField[];
 	detailError?: string;
 	skus: SupplierSku[];
 };
