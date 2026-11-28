@@ -42,20 +42,28 @@ export async function createSupplierOrder(database: D1Database, orderId: number)
   if (!binding) return null;
 
   const now = new Date();
-  const [created] = await db.insert(supplierOrder).values({
-    orderId,
-    productSkuId: record.productSkuId,
-    supplierBindingId: binding.id,
-    quantity: record.quantity,
-    quotedUnitCostMinor: binding.referenceCostMinor,
-    totalCostMinor: (BigInt(binding.referenceCostMinor) * BigInt(record.quantity)).toString(),
-    bindingSnapshotJson: JSON.stringify({ provider: binding.provider, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: binding.protocolVersion, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, upstreamProductName: binding.upstreamProductName, upstreamSkuName: binding.upstreamSkuName, purchaseContextJson: binding.purchaseContextJson, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor }),
-    state: "pending",
-    createdAt: now,
-    updatedAt: now,
-  }).returning({ id: supplierOrder.id, state: supplierOrder.state });
-  if (created) return { created: true, id: created.id, state: created.state };
+  try {
+    const [created] = await db.insert(supplierOrder).values({
+      orderId,
+      productSkuId: record.productSkuId,
+      supplierBindingId: binding.id,
+      quantity: record.quantity,
+      quotedUnitCostMinor: binding.referenceCostMinor,
+      totalCostMinor: (BigInt(binding.referenceCostMinor) * BigInt(record.quantity)).toString(),
+      bindingSnapshotJson: JSON.stringify({ provider: binding.provider, normalizedApiOrigin: binding.normalizedApiOrigin, protocolVersion: binding.protocolVersion, upstreamProductId: binding.upstreamProductId, upstreamSkuId: binding.upstreamSkuId, upstreamProductName: binding.upstreamProductName, upstreamSkuName: binding.upstreamSkuName, purchaseContextJson: binding.purchaseContextJson, referenceCostMinor: binding.referenceCostMinor, maxCostMinor: binding.maxCostMinor }),
+      state: "pending",
+      createdAt: now,
+      updatedAt: now,
+    }).returning({ id: supplierOrder.id, state: supplierOrder.state });
+    if (created) return { created: true, id: created.id, state: created.state };
+  } catch (cause) {
+    const [race] = await db.select({ id: supplierOrder.id, state: supplierOrder.state })
+      .from(supplierOrder).where(eq(supplierOrder.orderId, orderId)).limit(1);
+    if (race) return { created: false, id: race.id, state: race.state };
+    throw cause;
+  }
 
-  const [race] = await db.select({ id: supplierOrder.id, state: supplierOrder.state }).from(supplierOrder).where(eq(supplierOrder.orderId, orderId)).limit(1);
+  const [race] = await db.select({ id: supplierOrder.id, state: supplierOrder.state })
+    .from(supplierOrder).where(eq(supplierOrder.orderId, orderId)).limit(1);
   return race ? { created: false, id: race.id, state: race.state } : appError("SUPPLIER_ORDER_CREATE_FAILED");
 }
