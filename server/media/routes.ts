@@ -51,30 +51,79 @@ export function registerMediaRoutes(app: Hono<{ Bindings: Bindings }>) {
   });
   app.get("/media/proxy/*", async (context: Context<{ Bindings: Bindings }>) => {
     const request = context.req.raw;
-    if (new URL(request.url).search) return context.text("Not Found", 404);
+    const noStore = { "cache-control": "no-store, max-age=0", "x-content-type-options": "nosniff" };
+    const notFound = () => new Response("Not Found", { status: 404, headers: noStore });
+    const badGateway = () => new Response("Bad Gateway", { status: 502, headers: noStore });
+
+    if (new URL(request.url).search) return notFound();
     const fileKey = cleanFileKey(fileKeyFromProxyPath(context.req.path) ?? "");
-    if (!fileKey) return context.text("Not Found", 404);
-    const [record] = await createDrizzleDb(context.env.DB).select().from(media).where(eq(media.fileKey, fileKey)).limit(1);
-    if (!record) return context.text("Not Found", 404);
+    if (!fileKey) return notFound();
+
+    const [record] = await createDrizzleDb(context.env.DB)
+      .select()
+      .from(media)
+      .where(eq(media.fileKey, fileKey))
+      .limit(1);
+    if (!record) return notFound();
+
     const cache = (caches as unknown as { default: Cache }).default;
-   const cached = await readMediaCache(cache, canonicalProxyRequest(fileKey, request.url));
-if (cached) {
-  return new Response(cached.body, {
-    status: cached.status,
-    statusText: cached.statusText,
-    headers: new Headers(cached.headers),
-  });
-}
-    const { config, client } = await (await import("./service")).storage(context.env.DB, context.env);
-    const response = await storageFetchWithRetry(client, objectRequestUrl(config, record.fileKey), { method: "GET" });
-    if (response.status === 404) return context.text("Not Found", 404);
-    if (response.status === 403) return context.text("Bad Gateway", 502);
-    if (!response.ok) return context.text("Bad Gateway", 502);
-    const bytes = await response.arrayBuffer();
-    const headers = new Headers({ "content-type": record.mimeType, "content-length": String(bytes.byteLength), "cache-control": config.cacheControl, "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(record.originalName)}`, "x-content-type-options": "nosniff" });
-    const etag = response.headers.get("etag"); if (etag) headers.set("etag", etag);
-    const result = new Response(bytes, { headers });
-    context.executionCtx.waitUntil(writeMediaCache(cache, canonicalProxyRequest(fileKey, request.url), result));
-    return result;
+    const cacheRequest = canonicalProxyRequest(fileKey, request.url);
+    const cached = await readMediaCache(cache, cacheRequest);
+    if (cached) {
+      const headers = new Headers(cached.headers);
+      headers.set("x-media-cache", "HIT");
+      return new Response(cached.body, {
+        status: cached.status,
+        statusText: cached.statusText,
+        headers,
+      });
+    }
+
+    try {
+      const { config, client } = await (await import("./service")).storage(context.env.DB, context.env);
+      const response = await storageFetchWithRetry(
+        client,
+        objectRequestUrl(config, record.fileKey),
+        { method: "GET" },
+      );
+      if (response.status === 404) return notFound();
+      if (!response.ok) {
+        console.error("[media] object storage returned an unsuccessful response", {
+          status: response.status,
+          mediaId: record.id,
+          fileName: record.storedName,
+        });
+        return badGateway();
+      }
+
+      const bytes = await response.arrayBuffer();
+      const headers = new Headers({
+        "content-type": record.mimeType,
+        "content-length": String(bytes.byteLength),
+        "cache-control": config.cacheControl,
+        "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(record.originalName)}`,
+        "x-content-type-options": "nosniff",
+        "x-media-cache": "MISS",
+      });
+      const etag = response.headers.get("etag");
+      if (etag) headers.set("etag", etag);
+      const result = new Response(bytes, { headers });
+
+      // A cache write is an optimization only. If the execution context or
+      // Cache API is unavailable, still return the successfully fetched file.
+      try {
+        context.executionCtx.waitUntil(writeMediaCache(cache, cacheRequest, result));
+      } catch {
+        await writeMediaCache(cache, cacheRequest, result);
+      }
+      return result;
+    } catch (cause) {
+      console.error("[media] object storage request failed", {
+        mediaId: record.id,
+        fileName: record.storedName,
+        errorCode: errorCode(cause),
+      });
+      return badGateway();
+    }
   });
 }

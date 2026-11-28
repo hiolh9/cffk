@@ -31,7 +31,12 @@ export function canonicalProxyRequest(fileKey: string, requestUrl: string) {
 }
 
 export async function readMediaCache(cache: Cache, request: Request) {
-  return cache.match(request);
+  try {
+    return await cache.match(request);
+  } catch {
+    // Cache API failures must not prevent the origin S3 read.
+    return undefined;
+  }
 }
 
 export async function writeMediaCache(cache: Cache, request: Request, response: Response) {
@@ -55,15 +60,37 @@ export function createStorageClient(config: S3Config, credentials: { accessKeyId
   });
 }
 
-export async function storageFetchWithRetry(client: AwsClient, url: string, init: RequestInit) {
+export async function storageFetchWithRetry(
+  client: AwsClient,
+  url: string,
+  init: RequestInit,
+  options: { maxAttempts?: number; initialDelayMs?: number } = {},
+) {
+  const maxAttempts = Math.max(1, Math.min(5, Math.floor(options.maxAttempts ?? 3)));
+  const initialDelayMs = Math.max(0, Math.min(2_000, Math.floor(options.initialDelayMs ?? 120)));
+  const method = (init.method ?? "GET").toUpperCase();
   let response: Response | undefined;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
       response = await client.fetch(url, init);
-      if (response.status !== 429 && response.status < 500) return response;
+      const retryable =
+        response.status === 429
+        || response.status >= 500
+        // Some S3-compatible providers briefly return 404 immediately after
+        // a successful PUT. Retry GETs to absorb short read-after-write delays.
+        || (method === "GET" && response.status === 404);
+      if (!retryable || attempt === maxAttempts - 1) return response;
     } catch (error) {
-      if (attempt === 2) throw error;
+      lastError = error;
+      if (attempt === maxAttempts - 1) throw error;
     }
+
+    const delayMs = initialDelayMs * (2 ** attempt);
+    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
   }
-  return response!;
+
+  if (response) return response;
+  throw lastError instanceof Error ? lastError : new Error("S3_REQUEST_FAILED");
 }
