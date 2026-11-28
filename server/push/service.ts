@@ -1,6 +1,7 @@
 import { and, eq, lte, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { adminBootstrap, emailTemplate, order, orderDelivery, pushChannelConfig, pushLog, pushPolicy, pushRetry, siteSetting, user } from "@/database/drizzle/schema";
+import { parseBuyerFormJson } from "@/lib/buyer-form";
+import { adminBootstrap, emailTemplate, order, orderDelivery, productV2, pushChannelConfig, pushLog, pushPolicy, pushRetry, siteSetting, user } from "@/database/drizzle/schema";
 import { parseEmailTemplateConfig } from "@/lib/config-schemas";
 import { parseEmailProviderConfigForKind, type EmailProviderKind } from "@/server/push/provider-definitions";
 import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push/third-party-provider";
@@ -482,6 +483,165 @@ function formatMoneyMinor(amountMinor: number, currency: string) {
   }
 }
 
+export function formatOrderCustomFields(
+  valuesJson: string | null | undefined,
+  formDefinitionJson: string | null | undefined,
+) {
+  if (!valuesJson || !valuesJson.trim()) return "No additional customer details were provided.";
+
+  let values: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(valuesJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return "No additional customer details were provided.";
+    }
+    values = parsed as Record<string, unknown>;
+  } catch {
+    return "No additional customer details were provided.";
+  }
+
+  const fields = parseBuyerFormJson(formDefinitionJson).fields;
+  const fieldByKey = new Map(fields.map((field) => [field.key, field]));
+  const lines = Object.entries(values).flatMap(([key, rawValue]) => {
+    const field = fieldByKey.get(key);
+    const label = field && field.label.trim() ? field.label.trim() : key;
+    if (
+      (field && field.type === "password") ||
+      /password|passcode|secret|token|credential/i.test(key + " " + label)
+    ) return [];
+
+    const value = Array.isArray(rawValue)
+      ? rawValue.map((item) => String(item)).join(", ")
+      : rawValue == null
+        ? ""
+        : String(rawValue).trim();
+    if (!value) return [];
+    return [label + ": " + value];
+  });
+
+  return lines.length ? lines.join("\n") : "No additional customer details were provided.";
+}
+
+export function formatOrderFulfillmentSummary(input: {
+  fulfillmentSource: string | null | undefined;
+  deliveryType: string | null | undefined;
+  deliveryStatus: string | null | undefined;
+  deliveryItems: string | null | undefined;
+}) {
+  const source = String(input.fulfillmentSource || "").toUpperCase();
+  const deliveryType = String(input.deliveryType || "").toUpperCase();
+  const status = String(input.deliveryStatus || "").toUpperCase();
+  const isSupplier = source === "SUPPLIER" || deliveryType === "SUPPLIER";
+  const delivered = status === "DELIVERED" || status === "SUCCESS" || status === "FULFILLED";
+  const failed = status === "FAILED";
+  const processing = status === "DELIVERING" || status === "PROCESSING";
+
+  const method = isSupplier
+    ? "Automatic supplier API delivery"
+    : deliveryType === "MANUAL"
+      ? "Manual digital delivery"
+      : deliveryType === "EXPRESS"
+        ? "Express fulfillment"
+        : deliveryType === "CARD_AUTO" || deliveryType === "FIXED_CARD"
+          ? "Instant digital delivery"
+          : "Digital fulfillment";
+
+  const statusLabel = delivered
+    ? "Successfully delivered"
+    : failed
+      ? "Failed — support review required"
+      : processing
+        ? "In progress"
+        : "Pending";
+
+  let details = input.deliveryItems ? input.deliveryItems.trim() : "";
+  if (!details || details === "暂无发货内容") {
+    if (isSupplier && delivered) {
+      details = "The supplier confirmed successful fulfillment. Please check the recipient account.";
+    } else if (isSupplier && failed) {
+      details = "The supplier could not complete this top-up. Please contact customer support.";
+    } else if (isSupplier) {
+      details = "The top-up request is being processed by the supplier. You will be notified when it is completed.";
+    } else if (delivered) {
+      details = "The digital product has been delivered. No separate delivery code or file is required.";
+    } else {
+      details = "No separate delivery content is available at this stage.";
+    }
+  }
+
+  return [
+    "Fulfillment Method: " + method,
+    "Fulfillment Status: " + statusLabel,
+    "Fulfillment Details:\n" + details,
+  ].join("\n");
+}
+
+function formatInvoiceDate(value: Date | null | undefined) {
+  if (!value) return "";
+  return new Intl.DateTimeFormat("en-MY", {
+    timeZone: "Asia/Kuala_Lumpur",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(value);
+}
+
+function paymentMethodLabel(provider: string, channel: string | null, methodKind: string | null) {
+  if (methodKind === "DIRECT_TRANSFER") return "Direct bank transfer";
+  const channelValue = (channel || "").toLowerCase();
+  if (provider === "EPAY") {
+    if (channelValue === "wxpay") return "WeChat Pay (via EPay)";
+    if (channelValue === "alipay") return "Alipay (via EPay)";
+    return "EPay";
+  }
+  if (provider === "ALIPAY" && channelValue === "face_to_face") return "Alipay QR payment";
+  const labels: Record<string, string> = {
+    ALIPAY: "Alipay",
+    BEPUSDT: "USDT payment",
+    STRIPE: "Card payment (Stripe)",
+    HASHPAY: "HashPay",
+    PERPAY: "PerPay",
+  };
+  return labels[provider] ?? (provider || "Not recorded");
+}
+
+async function orderTaxSummary(database: D1Database, orderId: number) {
+  try {
+    const tax = await database.prepare(
+      'SELECT sstApplicable, sstAmountMyrCents, localTaxCollectedMyrCents, taxType FROM "order" WHERE id = ?',
+    ).bind(orderId).first<{
+      sstApplicable?: number | boolean;
+      sstAmountMyrCents?: number | null;
+      localTaxCollectedMyrCents?: number | null;
+      taxType?: string | null;
+    }>();
+    if (tax && tax.sstApplicable && Number(tax.sstAmountMyrCents || 0) > 0) {
+      return "MY SST included in order amount (MYR): " + formatMoneyMinor(Number(tax.sstAmountMyrCents), "MYR");
+    }
+    if (tax && Number(tax.localTaxCollectedMyrCents || 0) > 0) {
+      const type = tax.taxType && tax.taxType !== "None" ? tax.taxType : "Local tax";
+      return type + " recorded (MYR): " + formatMoneyMinor(Number(tax.localTaxCollectedMyrCents), "MYR");
+    }
+  } catch {
+    // Older installations may not yet have the optional tax snapshot columns.
+  }
+  return "No separate tax amount recorded for this order.";
+}
+
+async function orderPaymentMethod(database: D1Database, orderId: number, provider: string, channel: string | null) {
+  try {
+    const row = await database.prepare(
+      'SELECT paymentMethodKind FROM "order" WHERE id = ?',
+    ).bind(orderId).first<{ paymentMethodKind?: string | null }>();
+    return paymentMethodLabel(provider, channel, row ? row.paymentMethodKind || null : null);
+  } catch {
+    return paymentMethodLabel(provider, channel, null);
+  }
+}
+
 export async function orderPushVariables(database: D1Database, orderId: number) {
   const db = createDrizzleDb(database);
   const [[record], [settings], deliveries] = await Promise.all([
@@ -492,12 +652,23 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
         paymentStatus: order.paymentStatus,
         ownerUserId: order.ownerUserId,
         contactEmail: order.contactValue,
+        productId: order.productId,
         productName: order.productNameSnapshot,
+        productSkuName: order.productSkuNameSnapshot,
+        unitPrice: order.unitPrice,
         quantity: order.quantity,
         amount: order.amount,
+        originalAmount: order.originalAmount,
+        discountAmount: order.discountAmount,
         currency: order.currency,
         buyerNote: order.buyerNote,
+        buyerFormValuesJson: order.buyerFormValuesJson,
+        paymentProvider: order.paymentProvider,
+        paymentChannel: order.paymentChannel,
+        paidAt: order.paidAt,
+        createdAt: order.createdAt,
         fulfillmentSourceSnapshot: order.fulfillmentSourceSnapshot,
+        deliveryTypeSnapshot: order.deliveryTypeSnapshot,
         deliveryStatus: order.deliveryStatus,
       })
       .from(order)
@@ -528,37 +699,71 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
 
   const currency = (record.currency || "MYR").toUpperCase();
   const amountFormatted = formatMoneyMinor(record.amount, currency);
+  const subtotalMinor = record.originalAmount ?? record.unitPrice * record.quantity;
+  const discountMinor = record.discountAmount ?? 0;
   const snapshots = deliveries.flatMap((item) =>
     item.contentSnapshot ? [item.contentSnapshot] : [],
   );
-  let deliveryItems = deliveryItemsFromSnapshots(snapshots);
+  const deliveryItems = deliveryItemsFromSnapshots(snapshots);
 
-  if (
-    (!snapshots.length || deliveryItems === "暂无发货内容") &&
-    String(record.fulfillmentSourceSnapshot || "").toUpperCase().includes("SUPPLIER")
-  ) {
-    const delivered =
-      record.deliveryStatus === "DELIVERED" ||
-      record.deliveryStatus === "SUCCESS" ||
-      record.deliveryStatus === "FULFILLED";
-    deliveryItems = delivered
-      ? "Your order has been submitted to the provider. Please check your account. Contact support with your order number if it does not arrive."
-      : "Fulfillment is in progress. You will be notified when delivery completes.";
+  let buyerFormDefinitionJson: string | null = null;
+  if (record.productId !== null) {
+    try {
+      const [product] = await db
+        .select({ buyerFormJson: productV2.buyerFormJson })
+        .from(productV2)
+        .where(eq(productV2.id, record.productId))
+        .limit(1);
+      buyerFormDefinitionJson = product ? product.buyerFormJson : null;
+    } catch {
+      buyerFormDefinitionJson = null;
+    }
   }
+
+  const [taxSummary, paymentMethod] = await Promise.all([
+    orderTaxSummary(database, orderId),
+    orderPaymentMethod(database, orderId, record.paymentProvider, record.paymentChannel),
+  ]);
+  const unitPriceFormatted = formatMoneyMinor(record.unitPrice, currency);
 
   return {
     siteName: settings?.siteName || "Sparkpay",
+    sellerName: "Sparkpay Digital Services",
+    siteUrl: settings?.siteUrl || "https://sparkpay.my/",
     orderNo: record.orderNo,
     invoiceNo,
-    contactEmail: record.contactEmail || "未提供",
+    invoiceDate: formatInvoiceDate(record.paidAt || record.createdAt),
+    contactEmail: record.contactEmail || "Not provided",
     productName: record.productName,
+    productSku: record.productSkuName || "",
     quantity: record.quantity,
+    unitPrice: unitPriceFormatted,
+    invoiceItems: [
+      "Product: " + record.productName + (record.productSkuName ? " — " + record.productSkuName : ""),
+      "Quantity: " + record.quantity,
+      "Unit Price: " + unitPriceFormatted,
+      "Line Subtotal: " + formatMoneyMinor(subtotalMinor, currency),
+    ].join("\n"),
+    subtotal: formatMoneyMinor(subtotalMinor, currency),
+    discountTotal: formatMoneyMinor(discountMinor, currency),
+    taxSummary,
+    totalAmount: amountFormatted,
     amount: amountFormatted,
     currency,
-    amountMinor: String(record.amount ?? 0),
+    paymentMethod,
+    paymentStatus: record.paymentStatus === "PAID" ? "Paid" : record.paymentStatus,
+    amountMinor: String(record.amount || 0),
     amountMajor: ((record.amount || 0) / 100).toFixed(2),
-    buyerNote: record.buyerNote || "无",
+    buyerNote: record.buyerNote || "None",
+    buyerNoteSection: record.buyerNote && record.buyerNote.trim() ? record.buyerNote.trim() : "No additional note.",
+    orderCustomFields: formatOrderCustomFields(record.buyerFormValuesJson, buyerFormDefinitionJson),
     deliveryItems,
+    fulfillmentSummary: formatOrderFulfillmentSummary({
+      fulfillmentSource: record.fulfillmentSourceSnapshot,
+      deliveryType: record.deliveryTypeSnapshot,
+      deliveryStatus: record.deliveryStatus,
+      deliveryItems,
+    }),
     queryUrl: orderQueryUrl(settings?.siteUrl, record.orderNo, record.ownerUserId),
     footerText: settings?.footerText || "",
     supportContact: settings?.supportContact || "",
