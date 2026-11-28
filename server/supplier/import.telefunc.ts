@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { supplierAccount } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { supplierProviderSchema, supplierProtocolVersionSchema } from "./schema";
+import { fetchSupplierCatalog } from "./catalog";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import type { SupplierProduct } from "./providers/types";
 import { importSupplierProduct, switchSupplierBinding } from "./import";
