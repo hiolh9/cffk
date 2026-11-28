@@ -131,6 +131,23 @@ describe("MooGold catalog response handling", () => {
     });
   });
 
+  test("recognizes timeout causes nested under a generic fetch error", async () => {
+    const fetchError = new Error("fetch failed");
+    Object.defineProperty(fetchError, "cause", {
+      value: Object.assign(new Error("deadline exceeded"), { name: "TimeoutError" }),
+    });
+
+    await expect(supplierFetchJson(
+      async () => { throw fetchError; },
+      "https://supplier.example/catalog",
+      {},
+      { context: "MooGold product detail" },
+    )).rejects.toMatchObject({
+      code: "supplier_request_timeout",
+      message: "MooGold product detail timed out after 30 seconds",
+    });
+  });
+
   test("distinguishes oversized responses from non-JSON responses", async () => {
     await expect(supplierFetchJson(
       async () => new Response("x".repeat(1024 * 1024 + 10)),
