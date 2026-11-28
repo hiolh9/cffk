@@ -8,8 +8,8 @@
     </header>
     <!-- 手机端：底部留出固定结算栏的高度，避免挡住页脚 -->
     <div class="mt-12 flex min-h-0 flex-1 flex-col overflow-y-auto max-lg:pb-[calc(5rem_+_env(safe-area-inset-bottom))] sm:mt-14">
-      <section class="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-x-6 gap-y-4 px-3 pb-8 pt-3 sm:px-5 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_1fr]">
-        <div class="min-w-0 lg:col-start-1 lg:row-start-1">
+      <section class="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-x-6 gap-y-4 px-3 pb-8 pt-3 sm:px-5 sm:pt-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:grid-rows-[auto_auto_1fr]">
+        <div class="min-w-0 lg:col-span-2">
           <div class="flex items-start gap-3 rounded-xl border border-black/[0.05] bg-white p-3 sm:gap-4 sm:p-4 dark:border-border dark:bg-card">
             <button
               type="button"
@@ -41,28 +41,41 @@
             </div>
           </div>
         </div>
-        <aside class="min-w-0 self-start lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card lg:max-h-[calc(100dvh-7rem)]">
-            <!-- 手机端价格已在商品头部和底部按钮显示，这里隐藏以缩短页面 -->
-            <CardHeader class="gap-1 px-5 max-lg:hidden">
-              <CardDescription>{{ messages.productCheckout.currentPrice }}</CardDescription>
-              <CardTitle class="text-xl font-bold tabular-nums text-brand">{{ priceSymbol }}{{ selectedSku.price }}</CardTitle>
-            </CardHeader>
-            <form id="product-checkout-form" class="grid min-w-0 gap-3.5 lg:flex lg:min-h-0 lg:flex-1 lg:flex-col" novalidate @submit.prevent="submit">
+        <!-- 左侧：选择金额面板（SKU 两列卡片）。DOM 顺序保证手机端是 SKU → 订单 → 描述 -->
+        <section v-if="data.skus.length > 1" class="min-w-0 rounded-xl border border-black/5 bg-white p-4 shadow-sm dark:border-border dark:bg-card sm:p-5 lg:col-start-1 lg:row-start-2">
+          <h2 class="text-base font-semibold">{{ messages.productCheckout.selectSku || 'Select option' }}</h2>
+          <!-- 手机端超过 SKU_COLLAPSED_COUNT 个时默认折叠，桌面端全部显示 -->
+          <div class="mt-3 grid grid-cols-2 gap-2.5 sm:gap-3" role="group" :aria-label="messages.productCheckout.selectSku || 'Select option'">
+            <button
+              v-for="(sku, index) in data.skus"
+              :key="sku.id"
+              type="button"
+              class="flex min-h-14 min-w-0 flex-col items-start justify-center gap-0.5 rounded-lg border px-3 py-2.5 text-left transition-colors sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-4"
+              :class="[
+                String(sku.id) === selectedSkuId ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border bg-background hover:border-primary/50',
+                isSkuCollapsed(sku, index) ? 'max-lg:hidden' : '',
+              ]"
+              :aria-pressed="String(sku.id) === selectedSkuId"
+              @click="selectedSkuId = String(sku.id)"
+            >
+              <span class="min-w-0 break-words text-sm font-medium leading-5">{{ sku.name }}</span>
+              <span class="shrink-0 text-sm font-bold tabular-nums text-brand">{{ skuPriceSymbol(sku) }}{{ sku.price }}</span>
+            </button>
+          </div>
+          <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="mt-2 h-9 w-full text-xs text-muted-foreground shadow-none lg:hidden" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}</Button>
+        </section>
+        <!-- 右侧：sticky 窄栏 = 订单信息 + 总计；一个 form 包住两张卡，底部固定栏通过 form 属性提交 -->
+        <aside class="min-w-0 self-start lg:sticky lg:top-6 lg:col-start-2 lg:row-span-2 lg:row-start-2">
+          <form id="product-checkout-form" class="grid min-w-0 gap-4 lg:flex lg:max-h-[calc(100dvh-7rem)] lg:flex-col" novalidate @submit.prevent="submit">
+            <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card lg:min-h-0 lg:flex-1">
+              <CardHeader class="px-5">
+                <CardTitle class="text-base font-semibold">{{ orderInfoTitle }}</CardTitle>
+              </CardHeader>
               <CardContent class="grid min-w-0 gap-3.5 px-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
                 <div v-if="!user" class="rounded-lg border border-brand/20 bg-brand-soft p-3 text-sm leading-6">
                   <a :href="loginHref" class="font-semibold text-brand underline underline-offset-2">{{ messages.productCheckout.signInLink || 'Sign in' }}</a>
                   — {{ messages.productCheckout.loginToCheckoutHint || 'Sign in to place an order.' }}
                 </div>
-                <div v-if="data.skus.length > 1" class="grid gap-2 text-sm font-medium">
-                  <span>{{ messages.productCheckout.selectSku || 'Select option' }}</span>
-                  <!-- 手机端两列显示；超过 SKU_COLLAPSED_COUNT 个时默认折叠，桌面端不变 -->
-                  <div class="grid grid-cols-2 gap-2 lg:max-h-64 lg:grid-cols-1 lg:overflow-y-auto lg:pr-1" role="group">
-                    <Button v-for="(sku, index) in data.skus" :key="sku.id" type="button" :variant="String(sku.id) === selectedSkuId ? 'default' : 'outline'" class="h-auto min-h-11 justify-start whitespace-normal rounded-lg px-3 py-2 text-left text-sm leading-5 shadow-none" :class="isSkuCollapsed(sku, index) ? 'max-lg:hidden' : ''" :aria-pressed="String(sku.id) === selectedSkuId" @click="selectedSkuId = String(sku.id)">{{ sku.name }} · {{ skuPriceSymbol(sku) }}{{ sku.price }}</Button>
-                  </div>
-                  <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="h-9 w-full text-xs text-muted-foreground shadow-none lg:hidden" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}</Button>
-                </div>
-                <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
                 <label class="grid min-w-0 gap-2 text-sm font-medium"><span class="flex items-center gap-1"><span class="text-destructive">*</span> {{ messages.productCheckout.contactEmail }}</span><Input id="checkout-contactEmail" v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-10 shadow-none" /></label>
                 <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 rounded-lg border bg-muted/40 p-4">
                   <FieldLegend>{{ messages.productCheckout.shippingAddress }}</FieldLegend>
@@ -98,6 +111,15 @@
                     </div>
                   </div>
                 </FieldSet>
+                <div v-if="buyerFormFields.length" ref="buyerFormRef">
+                  <BuyerFormFields v-model="formValues" :fields="buyerFormFields" />
+                </div>
+                <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" class="shadow-none" /></label>
+              </CardContent>
+            </Card>
+            <Card class="gap-4 rounded-xl border border-black/[0.05] bg-white py-4 shadow-none dark:border-border dark:bg-card lg:shrink-0">
+              <CardContent class="grid min-w-0 gap-3.5 px-5">
+                <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
                 <div v-if="methods.length" class="grid gap-2 text-sm font-medium">
                   <span>{{ messages.productCheckout.paymentMethod }}</span>
                   <div class="grid grid-cols-2 gap-2" role="group" :aria-label="messages.productCheckout.paymentMethod">
@@ -111,26 +133,27 @@
                     <Button type="button" variant="outline" class="h-11 shrink-0 shadow-none" :disabled="discountApplying || !discountCode.trim()" @click="onApplyDiscount">{{ discountApplying ? messages.productCheckout.applyingDiscount : messages.productCheckout.applyDiscount }}</Button>
                   </div>
                 </div>
-                <div v-if="discountPreview" class="grid gap-1.5 rounded-lg border bg-muted/40 p-3 text-sm">
-                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ messages.productCheckout.originalAmount }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.originalAmount }}</span></div>
-                  <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-destructive">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
-                  <div class="flex justify-between gap-4 border-t pt-2 font-semibold"><span>{{ messages.productCheckout.amountDue }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.finalAmount }}</span></div>
+                <div class="grid gap-1.5 border-t pt-3.5">
+                  <template v-if="discountPreview">
+                    <div class="flex justify-between gap-4 text-sm"><span class="text-muted-foreground">{{ messages.productCheckout.originalAmount }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview.originalAmount }}</span></div>
+                    <div class="flex justify-between gap-4 text-sm"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-destructive">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
+                  </template>
+                  <div class="flex items-baseline justify-between gap-4">
+                    <span class="text-base font-semibold">{{ messages.productCheckout.amountDue }}</span>
+                    <span class="text-2xl font-bold tabular-nums text-brand"><span class="text-sm font-semibold">{{ priceSymbol }}</span>{{ payableAmount }}</span>
+                  </div>
                 </div>
-                <div v-if="buyerFormFields.length" ref="buyerFormRef">
-                  <BuyerFormFields v-model="formValues" :fields="buyerFormFields" />
-                </div>
-                <label class="grid gap-2 text-sm font-medium">{{ messages.productCheckout.buyerNote }}<Textarea v-model="buyerNote" rows="3" class="shadow-none" /></label>
                 <p v-if="eligibilityMessage" class="text-sm text-destructive">{{ eligibilityMessage }}</p>
               </CardContent>
-              <CardFooter class="flex-col items-stretch gap-3 px-5 lg:shrink-0 lg:border-t lg:pt-4">
-                <!-- 桌面端：原来的提交按钮；手机端由底部固定栏代替 -->
+              <CardFooter class="flex-col items-stretch gap-3 px-5">
+                <!-- 桌面端：提交按钮；手机端由底部固定栏代替 -->
                 <Button type="submit" class="h-11 w-full rounded-lg bg-primary text-[15px] font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 max-lg:hidden" :disabled="submitDisabled">{{ submitLabel }}</Button>
                 <p class="text-xs leading-5 text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p>
               </CardFooter>
-            </form>
-          </Card>
+            </Card>
+          </form>
         </aside>
-        <div class="min-w-0 space-y-6 lg:col-start-1 lg:row-start-2">
+        <div class="min-w-0 space-y-6 lg:col-start-1" :class="data.skus.length > 1 ? 'lg:row-start-3' : 'lg:row-start-2'">
           <section v-if="displayDescription" class="rounded-xl border border-black/5 bg-white p-5 shadow-sm dark:border-border dark:bg-card sm:p-6">
             <h2 class="text-base font-semibold">{{ messages.productCheckout.productDetails }}</h2>
             <!-- eslint-disable vue/no-v-html -->
@@ -192,7 +215,7 @@ import StorefrontFooter from "@/components/storefront/StorefrontFooter.vue";
 import BuyerFormFields from "@/components/storefront/BuyerFormFields.vue";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldError, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -366,11 +389,13 @@ const submitLabel = computed(() => {
   if (isOutOfStock.value) return messages.value.storefront.outOfStock;
   return requiresPayment.value ? m.submitAndPay : m.createFreeOrder;
 });
-// 手机端按钮：正常可下单时在文字后面附上应付金额（有优惠则显示优惠后金额）
+// 应付金额：有优惠预览时用优惠后金额，否则用当前 SKU 价格（总计卡片和手机端按钮共用）
+const payableAmount = computed(() => discountPreview.value?.finalAmount ?? selectedSku.value?.price);
+const orderInfoTitle = computed(() => (preferEn.value ? "Order details" : "订单信息"));
+// 手机端按钮：正常可下单时在文字后面附上应付金额
 const mobileSubmitLabel = computed(() => {
   if (!user || loading.value || isOutOfStock.value || !requiresPayment.value) return submitLabel.value;
-  const amount = discountPreview.value?.finalAmount ?? selectedSku.value?.price;
-  return `${submitLabel.value} · ${priceSymbol.value}${amount}`;
+  return `${submitLabel.value} · ${priceSymbol.value}${payableAmount.value}`;
 });
 
 type SavedAddress = LocalAddress & { id: string | number; isDefault?: boolean };
