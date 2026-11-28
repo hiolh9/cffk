@@ -14,8 +14,8 @@
  */
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order } from "@/database/drizzle/schema";
-import { acctGeneralLedger, acctSale } from "@/database/drizzle/schema-settlement";
+import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { acctGeneralLedger } from "@/database/drizzle/schema-settlement";
 import { round2 } from "@/server/accounting/fx";
 
 export type WalletMonth = `${number}-${number}`;
@@ -31,16 +31,10 @@ function monthBounds(yearMonth: string): { from: Date; to: Date } {
   return { from, to };
 }
 
-function prevYearMonth(yearMonth: string): string {
-  const { from } = monthBounds(yearMonth);
-  const p = new Date(from);
-  p.setUTCMonth(p.getUTCMonth() - 1);
-  return `${p.getUTCFullYear()}-${String(p.getUTCMonth() + 1).padStart(2, "0")}`;
-}
-
 function supplierMatchSql(supplierKey: string) {
   const key = supplierKey.trim().toLowerCase();
-  return sql`(lower(${acctGeneralLedger.description}) like ${"%" + key + "%"})`;
+  // Match the explicit supplier tag, not arbitrary text (and avoid LIKE wildcards in keys).
+  return sql`instr(lower(${acctGeneralLedger.description}), ${`[supplier:${key}]`}) > 0`;
 }
 
 export type GlWalletType =
@@ -165,10 +159,14 @@ export async function recordSupplierWalletRefund(
   const signed = amount > 0 ? amount : -amount;
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
-  const refTag = input.refundRef?.trim() ? ` ref ${input.refundRef.trim()}` : "";
+  const refundRef = input.refundRef?.trim().replace(/[\[\]]/g, "").slice(0, 160);
+  const refTag = refundRef ? ` [refund-ref:${refundRef.toLowerCase()}]` : "";
   const desc =
-    (input.description?.trim() || `Supplier prepaid wallet refund${refTag}`) +
-    ` [supplier:${input.supplierKey.trim().toLowerCase()}] [Prepayment_Refund]`;
+    (input.description?.trim() || "Supplier prepaid wallet refund") +
+    (refundRef ? ` ref ${refundRef}` : "") +
+    ` [supplier:${input.supplierKey.trim().toLowerCase()}]` +
+    refTag +
+    " [Prepayment_Refund]";
   await db.insert(acctGeneralLedger).values({
     entryId,
     entryDate: input.entryDate,
@@ -238,6 +236,13 @@ async function sumGl(
       ),
     );
 
+  return sumGlRows(rows, kind);
+}
+
+function sumGlRows(
+  rows: Array<{ type: string; amountMyr: number; description: string }>,
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
+): number {
   let sum = 0;
   for (const r of rows) {
     const d = (r.description || "").toLowerCase();
@@ -266,57 +271,81 @@ async function sumGl(
   return round2(sum);
 }
 
-async function sumApiCogsMyr(database: D1Database, yearMonth: string, supplierKey: string): Promise<number> {
+async function sumGlBefore(
+  database: D1Database,
+  cutoff: Date,
+  supplierKey: string,
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
+): Promise<number> {
   const db = createDrizzleDb(database);
-  const { from, to } = monthBounds(yearMonth);
-  const key = supplierKey.trim().toLowerCase();
-
-  const sales = await db
+  const rows = await db
     .select({
-      cogsMyr: acctSale.cogsMyr,
-      status: acctSale.status,
-      orderId: acctSale.orderId,
-      productDesc: acctSale.productDesc,
+      type: acctGeneralLedger.type,
+      amountMyr: acctGeneralLedger.amountMyr,
+      description: acctGeneralLedger.description,
     })
-    .from(acctSale)
+    .from(acctGeneralLedger)
     .where(
       and(
-        gte(acctSale.transactionDate, from),
-        lt(acctSale.transactionDate, to),
-        eq(acctSale.status, "Success"),
+        lt(acctGeneralLedger.entryDate, cutoff),
+        supplierMatchSql(supplierKey),
       ),
     );
+  return sumGlRows(rows, kind);
+}
 
-  const orders = await db
+/**
+ * COGS deducted from a supplier wallet. Match the selected supplier account
+ * through supplierOrder instead of assigning every local-prepaid order to
+ * every supplier's statement.
+ *
+ * Wallet top-ups are recorded in MYR, so only LOCAL_PREPAID order costs are
+ * deducted here. Cross-border COGS need their own currency-converted wallet
+ * accounting before they can be included safely.
+ */
+async function sumApiCogsMyr(
+  database: D1Database,
+  supplierKey: string,
+  range: { from?: Date; to: Date },
+): Promise<number> {
+  const db = createDrizzleDb(database);
+  const key = supplierKey.trim().toLowerCase();
+  const conditions = [lt(order.paidAt, range.to)];
+  if (range.from) conditions.push(gte(order.paidAt, range.from));
+
+  const rows = await db
     .select({
-      orderNo: order.orderNo,
-      invoiceNo: order.invoiceNo,
       cogsAmountMyrCents: order.cogsAmountMyrCents,
       cogsSource: order.cogsSource,
-      paidAt: order.paidAt,
-      status: order.status,
-      productId: order.productId,
+      provider: supplierBinding.provider,
     })
-    .from(order)
-    .where(and(gte(order.paidAt, from), lt(order.paidAt, to)));
+    .from(supplierOrder)
+    .innerJoin(order, eq(order.id, supplierOrder.orderId))
+    .innerJoin(supplierBinding, eq(supplierBinding.id, supplierOrder.supplierBindingId))
+    .where(and(...conditions));
 
   let sum = 0;
-  for (const o of orders) {
-    if (o.status === "CLOSED" && o.cogsAmountMyrCents === 0) continue;
-    const cents = o.cogsAmountMyrCents ?? 0;
-    if (cents <= 0) continue;
-    if (o.cogsSource === "LOCAL_PREPAID" || o.cogsSource === "CROSS_BORDER" || o.cogsSource == null) {
-      if (o.cogsSource === "LOCAL_PREPAID" || key === "all") {
-        sum += cents / 100;
-      } else if (o.cogsSource === "LOCAL_PREPAID") {
-        sum += cents / 100;
-      }
-    }
-  }
-  if (sum === 0) {
-    for (const s of sales) sum += Number(s.cogsMyr) || 0;
+  for (const row of rows) {
+    if (key !== "all" && row.provider.toLowerCase() !== key) continue;
+    if (row.cogsSource !== "LOCAL_PREPAID") continue;
+    const cents = Number(row.cogsAmountMyrCents ?? 0);
+    if (Number.isFinite(cents) && cents > 0) sum += cents / 100;
   }
   return round2(sum);
+}
+
+async function calculateWalletBalanceBefore(
+  database: D1Database,
+  cutoff: Date,
+  supplierKey: string,
+): Promise<number> {
+  const [topups, refunds, platformFees, apiDeductions] = await Promise.all([
+    sumGlBefore(database, cutoff, supplierKey, "topup"),
+    sumGlBefore(database, cutoff, supplierKey, "refund"),
+    sumGlBefore(database, cutoff, supplierKey, "platform_fee"),
+    sumApiCogsMyr(database, supplierKey, { to: cutoff }),
+  ]);
+  return round2(topups + refunds - platformFees - apiDeductions);
 }
 
 export type WalletStatement = {
@@ -337,24 +366,16 @@ export async function buildSupplierWalletStatement(
   supplierKey: string,
   openingBalanceOverride?: number | null,
 ): Promise<WalletStatement> {
-  let opening = 0;
-  if (openingBalanceOverride != null && Number.isFinite(openingBalanceOverride)) {
-    opening = round2(openingBalanceOverride);
-  } else {
-    try {
-      const prev = prevYearMonth(yearMonth);
-      const prevStmt = await buildSupplierWalletStatement(database, prev, supplierKey, 0);
-      opening = 0;
-      void prevStmt;
-    } catch {
-      opening = 0;
-    }
-  }
+  const { from, to } = monthBounds(yearMonth);
+  const opening =
+    openingBalanceOverride != null && Number.isFinite(openingBalanceOverride)
+      ? round2(openingBalanceOverride)
+      : await calculateWalletBalanceBefore(database, from, supplierKey);
 
   const topupMyr = await sumGl(database, yearMonth, supplierKey, "topup");
   const refundsMyr = await sumGl(database, yearMonth, supplierKey, "refund");
   const platformFeesMyr = await sumGl(database, yearMonth, supplierKey, "platform_fee");
-  const apiDeductionsMyr = await sumApiCogsMyr(database, yearMonth, supplierKey);
+  const apiDeductionsMyr = await sumApiCogsMyr(database, supplierKey, { from, to });
   const closingBalanceMyr = round2(opening + topupMyr + refundsMyr - apiDeductionsMyr - platformFeesMyr);
 
   return {
@@ -374,7 +395,7 @@ export async function buildStatementWithOpening(
   database: D1Database,
   yearMonth: string,
   supplierKey: string,
-  openingBalanceMyr: number,
+  openingBalanceMyr?: number | null,
 ) {
   return buildSupplierWalletStatement(database, yearMonth, supplierKey, openingBalanceMyr);
 }

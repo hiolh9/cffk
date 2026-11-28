@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { test } from "bun:test";
+import {
+  recordPrepaymentTopup,
+  recordSupplierWalletRefund,
+} from "../../server/accounting/supplier-wallet.ts";
+import { createTestDatabase } from "../helpers/sqlite-d1";
+
+function createLedgerTable(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
+  sqlite.run(`
+    CREATE TABLE acctGeneralLedger (
+      entryId TEXT PRIMARY KEY NOT NULL,
+      entryDate INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      amountMyr REAL NOT NULL,
+      isTaxDeductible INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL,
+      createdBy TEXT,
+      updatedAt INTEGER NOT NULL
+    )
+  `);
+}
+
+test("owner-funded supplier top-up records prepaid asset and owner advance without expensing the top-up", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createLedgerTable(sqlite);
+    const result = await recordPrepaymentTopup(database, {
+      entryDate: new Date("2026-11-28T00:00:00.000Z"),
+      amountMyr: 500,
+      invoiceRef: "MOO-INV-1",
+      supplierKey: "moogold",
+      fundedBy: "owner",
+      processingFeeMyr: 1.5,
+      paymentChannel: "tng",
+      createdBy: "admin-1",
+    });
+
+    assert.equal(result.type, "Prepayment_Personal_Advance");
+    assert.equal(result.fundedBy, "owner");
+    assert.equal(result.amountMyr, -500);
+    assert.equal(result.ownerAdvanceIncreaseMyr, 501.5);
+
+    const rows = sqlite.query(
+      "SELECT type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger ORDER BY rowid",
+    ).all() as Array<{ type: string; description: string; amountMyr: number; isTaxDeductible: number }>;
+
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.type, "Prepayment_Personal_Advance");
+    assert.equal(rows[0]?.amountMyr, -500);
+    assert.equal(rows[0]?.isTaxDeductible, 0);
+    assert.match(rows[0]?.description ?? "", /\[supplier:moogold\]/);
+    assert.match(rows[0]?.description ?? "", /\[funded:owner\]/);
+
+    assert.equal(rows[1]?.type, "Expense_Personal_Advance");
+    assert.equal(rows[1]?.amountMyr, -1.5);
+    assert.equal(rows[1]?.isTaxDeductible, 1);
+  } finally {
+    close();
+  }
+});
+
+test("supplier wallet refund is recorded as a positive prepaid asset credit and keeps its reference", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createLedgerTable(sqlite);
+    const result = await recordSupplierWalletRefund(database, {
+      entryDate: new Date("2026-11-28T00:00:00.000Z"),
+      amountMyr: 42.75,
+      supplierKey: "moogold",
+      refundRef: "CREDIT-42",
+      description: "Refund for failed upstream order",
+      createdBy: "admin-1",
+    });
+
+    assert.equal(result.type, "Prepayment_Refund");
+    assert.equal(result.amountMyr, 42.75);
+
+    const [row] = sqlite.query(
+      "SELECT type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger",
+    ).all() as Array<{ type: string; description: string; amountMyr: number; isTaxDeductible: number }>;
+
+    assert.equal(row?.type, "Prepayment_Refund");
+    assert.equal(row?.amountMyr, 42.75);
+    assert.equal(row?.isTaxDeductible, 0);
+    assert.match(row?.description ?? "", /\[supplier:moogold\]/);
+    assert.match(row?.description ?? "", /\[refund-ref:credit-42\]/);
+    assert.match(row?.description ?? "", /CREDIT-42/);
+  } finally {
+    close();
+  }
+});
