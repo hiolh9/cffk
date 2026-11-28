@@ -85,3 +85,18 @@ export async function claimPaymentWebhookEvent(
     return true;
   }
 }
+
+
+/** Release a claimed event when confirmation did not complete, so a provider retry can be processed. */
+export async function releasePaymentWebhookEvent(
+  database: D1Database,
+  input: WebhookEventClaimInput,
+): Promise<void> {
+  if (input.status !== "PAID" && input.status !== "FAILED") return;
+  try {
+    const eventKey = await buildPaymentWebhookEventKey(input);
+    await database.prepare("DELETE FROM paymentWebhookEvent WHERE eventKey = ?").bind(eventKey).run();
+  } catch {
+    // Best-effort: a later duplicate can still be reconciled by payment query.
+  }
+}
