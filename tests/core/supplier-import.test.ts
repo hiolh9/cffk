@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "../../database/drizzle";
 import { category, order, productSku, productV2, supplierAccount, supplierBinding } from "../../database/drizzle/schema";
 import { importSupplierProduct } from "../../server/supplier/import";
-import { assertSupplierSkuPublishable } from "../../server/supplier/eligibility";
+import { assertSupplierSkuOrderable, assertSupplierSkuPublishable } from "../../server/supplier/eligibility";
 import { getPublicProductDetail } from "../../server/catalog/public";
 import { createOrder } from "../../server/order/service";
 import { createTestDatabase } from "../helpers/sqlite-d1";
@@ -101,6 +101,27 @@ describe("supplier import", () => {
         await expect(assertSupplierSkuPublishable(db, sku!.id)).resolves.toMatchObject({ binding: { stockQuantity: 5 } });
         const [account] = await db.select().from(supplierAccount).where(eq(supplierAccount.id, "account-1"));
         expect(account?.balanceMinor).toBe("0");
+      } finally {
+        restoreFetch();
+      }
+    } finally {
+      close();
+    }
+  });
+
+  test("checks supplier wallet balance when an order is placed", async () => {
+    const { database, close } = createTestDatabase();
+    try {
+      const db = createDrizzleDb(database);
+      const now = new Date();
+      await createDefaultCategory(db, now);
+      await db.insert(supplierAccount).values({ id: "account-1", ...source, baseUrl: source.normalizedApiOrigin, name: "Primary account", credentialsJson: '{"apiId":"test","appKey":"test"}', enabled: true, balanceMinor: "0", healthStatus: "healthy", createdAt: now, updatedAt: now });
+      await importSupplierProduct(db, { ...source, productId: "product-1", skuIds: ["sku-1"], fixedMarkupMinor: "0", markupBps: 0, publish: false }, catalogProduct);
+      const [sku] = await db.select().from(productSku);
+      const restoreFetch = mockSupplierPublicationRefresh("0.00", 5);
+
+      try {
+        await expect(assertSupplierSkuOrderable(database, sku!.id)).rejects.toMatchObject({ code: "SUPPLIER_BALANCE_INSUFFICIENT" });
       } finally {
         restoreFetch();
       }
