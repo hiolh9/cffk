@@ -364,6 +364,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     callbackUrl: string;
     traceId: string;
     purchaseContext?: SupplierPurchaseContext;
+    fields?: Record<string, string>;
   }): Promise<SupplierPurchaseResult> {
     const category =
       asStr(input.purchaseContext?.code) ??
@@ -378,6 +379,12 @@ export class MoogoldAdapter implements SupplierAdapter {
     for (const [k, v] of Object.entries(input.purchaseContext?.widget ?? {})) {
       if (k === "category" || k === "Category" || k === "product-id" || v == null || v === "") continue;
       data[k] = v;
+    }
+    for (const [key, value] of Object.entries(input.fields ?? {})) {
+      const normalizedKey = String(key).trim();
+      const normalizedValue = String(value ?? "").trim();
+      if (!normalizedKey || !normalizedValue || ["category", "Category", "product-id", "product_id", "quantity"].includes(normalizedKey)) continue;
+      data[normalizedKey] = normalizedValue;
     }
     try {
       const body = await this.reqNested("order/create_order", data, input.requestNo);
