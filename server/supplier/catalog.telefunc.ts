@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { supplierProviderSchema, supplierProtocolVersionSchema, supplierSyncSettingsSchema } from "./schema";
 import {
   fetchSupplierCatalog,
@@ -69,6 +69,7 @@ export const onListMooGoldCategories = telefuncAction(async (input: unknown) => 
       eq(supplierAccount.protocolVersion, source.protocolVersion),
       eq(supplierAccount.enabled, true),
     ))
+    .orderBy(asc(supplierAccount.id))
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
@@ -97,6 +98,7 @@ export const onListSupplierProductDirectory = telefuncAction(async (input: unkno
       eq(supplierAccount.protocolVersion, source.protocolVersion),
       eq(supplierAccount.enabled, true),
     ))
+    .orderBy(asc(supplierAccount.id))
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
@@ -129,6 +131,7 @@ export const onGetSupplierProductDetail = telefuncAction(async (input: unknown) 
       eq(supplierAccount.protocolVersion, source.protocolVersion),
       eq(supplierAccount.enabled, true),
     ))
+    .orderBy(asc(supplierAccount.id))
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
