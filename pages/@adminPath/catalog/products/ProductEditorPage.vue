@@ -194,6 +194,16 @@
                     </td>
                     <td class="whitespace-nowrap p-3">
                       <div class="flex gap-2">
+                        <Button
+  v-if="editing && sku.id"
+  type="button"
+  size="sm"
+  variant="outline"
+  :disabled="skuSaving || skuBuyerFormSaving"
+  @click="openSkuBuyerForm(sku)"
+>
+  资料字段
+</Button>
                         <Button v-if="editing && !isSupplierProduct" type="button" size="sm" :disabled="skuSaving" @click="saveSku(sku)">{{ sku.id ? '保存' : '创建' }}</Button>
                         <Button v-if="editing && sku.id && !isSupplierProduct" type="button" size="sm" variant="destructive" :disabled="skuSaving" @click="removeSku(sku)">删除</Button>
                         <Button v-if="!sku.id && !isSupplierProduct" type="button" size="sm" variant="ghost" :disabled="skuSaving" @click="discardSku(sku)">移除</Button>
@@ -323,6 +333,127 @@
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <Dialog v-model:open="skuBuyerFormDialogOpen">
+  <DialogContent class="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+    <DialogHeader>
+      <DialogTitle>
+        SKU 资料字段配置
+        {{ activeSkuBuyerForm?.name ? `· ${activeSkuBuyerForm.name}` : "" }}
+      </DialogTitle>
+
+      <DialogDescription>
+        这里的资料字段只影响当前 SKU，不会修改其他 SKU。
+        留空并使用商品默认配置时，会继承商品级字段。
+      </DialogDescription>
+    </DialogHeader>
+
+    <div class="flex items-center justify-between gap-3 rounded-lg border p-3">
+      <div>
+        <p class="text-sm font-medium">
+          {{ skuBuyerFormInherit ? "继承商品级字段" : "使用 SKU 独立字段" }}
+        </p>
+
+        <p class="text-xs text-muted-foreground">
+          {{
+            skuBuyerFormInherit
+              ? "当前 SKU 使用商品默认资料配置。"
+              : "当前 SKU 使用自己的资料配置。"
+          }}
+        </p>
+      </div>
+
+      <Button
+        v-if="skuBuyerFormInherit"
+        type="button"
+        size="sm"
+        variant="outline"
+        @click="enableSkuBuyerFormOverride"
+      >
+        单独编辑
+      </Button>
+
+      <Button
+        v-else
+        type="button"
+        size="sm"
+        variant="outline"
+        @click="restoreSkuBuyerFormInheritance"
+      >
+        恢复商品默认
+      </Button>
+    </div>
+
+    <BuyerFormEditor
+      v-if="!skuBuyerFormInherit"
+      :model-value="skuBuyerFormJson"
+      @update:model-value="skuBuyerFormJson = $event"
+    />
+
+    <div v-else class="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+      当前使用商品级字段配置。
+
+      点击「单独编辑」即可复制默认字段并针对这个 SKU 修改。
+    </div>
+
+    <FieldSeparator />
+
+    <div class="grid gap-3">
+      <div>
+        <h3 class="text-sm font-semibold">测试填写与验证</h3>
+        <p class="text-xs text-muted-foreground">
+          填入测试账号资料，点击验证按钮后会调用供应商 Validate Product API。
+          测试值不会保存成客户资料。
+        </p>
+      </div>
+
+      <BuyerFormFields
+        v-if="skuBuyerFormFields.length"
+        v-model="skuTestValues"
+        :fields="skuBuyerFormFields"
+      />
+
+      <p v-else class="text-sm text-muted-foreground">
+        尚未设置资料字段，请先创建字段。
+      </p>
+
+      <p
+        v-if="activeSkuBuyerForm?.fulfillmentSource !== 'SUPPLIER'"
+        class="text-xs text-muted-foreground"
+      >
+        当前 SKU 不是供应商履约，无法调用供应商账号验证。
+      </p>
+    </div>
+
+    <DialogFooter class="flex-wrap">
+      <Button
+        type="button"
+        variant="outline"
+        :disabled="skuBuyerFormSaving || skuValidationLoading"
+        @click="skuBuyerFormDialogOpen = false"
+      >
+        关闭
+      </Button>
+
+      <Button
+        type="button"
+        variant="outline"
+        :disabled="skuBuyerFormSaving || skuValidationLoading"
+        @click="saveSkuBuyerForm"
+      >
+        {{ skuBuyerFormSaving ? "保存中..." : "保存字段" }}
+      </Button>
+
+      <Button
+        v-if="activeSkuBuyerForm?.fulfillmentSource === 'SUPPLIER'"
+        type="button"
+        :disabled="skuBuyerFormSaving || skuValidationLoading || !skuBuyerFormFields.length"
+        @click="testSkuBuyerForm"
+      >
+        {{ skuValidationLoading ? "验证中..." : "测试验证" }}
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
   </section>
 </template>
 
@@ -353,6 +484,7 @@ import {
   onSaveProduct,
   onSaveProductSku,
   onSaveSupplierProductPresentation,
+  onSaveProductSkuBuyerForm,
 } from "@/server/catalog/admin.telefunc";
 import {
   defaultProductForm,
@@ -364,6 +496,9 @@ import {
   type ProductForm,
 } from "./product-form";
 import { onGetProductTaxLinks } from "@/server/accounting/tax.admin.telefunc";
+import BuyerFormFields from "@/components/storefront/BuyerFormFields.vue";
+import { onValidateSupplierAccount } from "@/server/supplier/validate.telefunc";
+import { parseBuyerFormJson } from "@/lib/buyer-form";
 const ProductRichTextEditor = defineAsyncComponent(() => import("./ProductRichTextEditor.vue"));
 
 const props = defineProps<{ productId?: number }>();
@@ -421,6 +556,7 @@ type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & {
   deliveryType: ProductDeliveryType | "SUPPLIER";
   clientKey: string;
   fixedDeliveryContent: string;
+  buyerFormJson?: string | null;
   regionalPrices: RegionalPriceForm;
 };
 
@@ -448,7 +584,140 @@ const { handleSubmit, resetForm, setFieldValue, values, defineField } = useForm(
 });
 const [status] = defineField("status");
 const [taxCategory] = defineField("taxCategory");
+const skuBuyerFormDialogOpen = ref(false);
+const activeSkuBuyerForm = ref<SkuDraft | null>(null);
 
+const skuBuyerFormInherit = ref(true);
+const skuBuyerFormJson = ref("");
+
+const skuTestValues = ref<Record<string, string>>({});
+const skuBuyerFormSaving = ref(false);
+const skuValidationLoading = ref(false);
+
+const skuBuyerFormFields = computed(() => {
+  const raw = skuBuyerFormInherit.value
+    ? String(values.buyerFormJson ?? "")
+    : skuBuyerFormJson.value;
+
+  return parseBuyerFormJson(raw).fields;
+});
+
+function openSkuBuyerForm(sku: SkuDraft) {
+  if (!sku.id) {
+    toast.info("请先保存 SKU，再配置独立资料字段。");
+    return;
+  }
+
+  activeSkuBuyerForm.value = sku;
+
+  skuBuyerFormInherit.value = !sku.buyerFormJson?.trim();
+  skuBuyerFormJson.value = sku.buyerFormJson ?? "";
+
+  skuTestValues.value = {};
+  skuBuyerFormDialogOpen.value = true;
+}
+
+function enableSkuBuyerFormOverride() {
+  skuBuyerFormInherit.value = false;
+
+  // Start with the product-level fields so merchants can modify
+  // the inherited configuration instead of rebuilding it.
+  skuBuyerFormJson.value = String(values.buyerFormJson ?? "");
+}
+
+function restoreSkuBuyerFormInheritance() {
+  skuBuyerFormInherit.value = true;
+  skuBuyerFormJson.value = "";
+  skuTestValues.value = {};
+}
+
+async function saveSkuBuyerForm() {
+  const sku = activeSkuBuyerForm.value;
+
+  if (!sku?.id) {
+    toast.error("找不到 SKU。");
+    return false;
+  }
+
+  skuBuyerFormSaving.value = true;
+
+  try {
+    const buyerFormJson = skuBuyerFormInherit.value
+      ? null
+      : skuBuyerFormJson.value.trim() || null;
+
+    const saved = await runTelefunc(
+      () => onSaveProductSkuBuyerForm({
+        skuId: sku.id!,
+        buyerFormJson,
+      }),
+      {
+        successMessage: "SKU 资料字段已保存。",
+      },
+    );
+
+    sku.buyerFormJson = saved.buyerFormJson;
+
+    return true;
+  } catch {
+    return false;
+  } finally {
+    skuBuyerFormSaving.value = false;
+  }
+}
+
+async function testSkuBuyerForm() {
+  const sku = activeSkuBuyerForm.value;
+
+  if (!sku?.id) return;
+
+  if (!skuBuyerFormFields.value.length) {
+    toast.error("请先配置资料字段。");
+    return;
+  }
+
+  if (sku.fulfillmentSource !== "SUPPLIER") {
+    toast.info("只有供应商履约的 SKU 才能调用供应商验证。");
+    return;
+  }
+
+  // Save current configuration before validating because the
+  // existing validation endpoint loads the schema from the database.
+  const saved = await saveSkuBuyerForm();
+
+  if (!saved) return;
+
+  skuValidationLoading.value = true;
+
+  try {
+    const result = await runTelefunc(
+      () => onValidateSupplierAccount({
+        productSkuId: sku.id!,
+        fields: { ...skuTestValues.value },
+      }),
+    );
+
+    if (!result.ok) {
+      toast.error(result.message || "账号验证失败。");
+      return;
+    }
+
+    if (result.skip) {
+      toast.info("该 SKU 没有执行供应商验证：" + result.message);
+      return;
+    }
+
+    toast.success(
+      result.username
+        ? `验证成功：${result.username}`
+        : result.message || "供应商验证成功。",
+    );
+  } catch {
+    toast.error("无法完成供应商验证，请检查 API 设置。");
+  } finally {
+    skuValidationLoading.value = false;
+  }
+}
 function goBack() {
   navigate(`/${adminPath}/catalog/products`);
 }
