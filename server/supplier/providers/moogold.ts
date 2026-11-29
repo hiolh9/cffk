@@ -360,12 +360,13 @@ function normalizeMooGoldFieldKey(name: string, index: number, used: Set<string>
   return key;
 }
 
-function parseMooGoldBuyerFields(
-  ...sources: unknown[]
+function parseMooGoldBuyerFieldsFromSources(
+  sources: unknown[],
+  includeVariations: boolean,
 ): BuyerFormField[] {
   let definitions: unknown[] | null = null;
   for (const source of sources) {
-    definitions = findMooGoldFieldDefinitions(source);
+    definitions = findMooGoldFieldDefinitions(source, { includeVariations });
     if (definitions?.length) break;
   }
   if (!definitions?.length) return [];
@@ -422,6 +423,14 @@ function parseMooGoldBuyerFields(
   });
 
   return fields;
+}
+
+function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
+  return parseMooGoldBuyerFieldsFromSources(sources, true);
+}
+
+function parseMooGoldProductBuyerFields(...sources: unknown[]): BuyerFormField[] {
+  return parseMooGoldBuyerFieldsFromSources(sources, false);
 }
 
 function applyMooGoldServerOptions(fields: BuyerFormField[], options: BuyerFormFieldOption[]) {
@@ -1242,7 +1251,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     const vars = this.extractVariations(raw);
 
-    const productBuyerFields = parseMooGoldBuyerFields(raw, productRec);
+    const productBuyerFields = parseMooGoldProductBuyerFields(raw, productRec);
     const skus: SupplierSku[] = vars.map((v, idx) => {
       const skuId =
         pick(v, [
