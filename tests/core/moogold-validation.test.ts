@@ -90,6 +90,20 @@ describe("MooGold product validation classification", () => {
     });
   });
 
+  test("does not skip validation for an account-level unsupported message", async () => {
+    const adapter = createAdapter({
+      status: "false",
+      message: "Validation is not supported on this API account.",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123" },
+    })).resolves.toMatchObject({
+      status: "api_error",
+    });
+  });
+
   test("keeps generic validation rejection fail-closed as an API error", async () => {
     const adapter = createAdapter({
       status: "false",
