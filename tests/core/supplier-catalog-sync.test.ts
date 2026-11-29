@@ -25,7 +25,7 @@ describe("supplier catalog sync", () => {
     let detailCalls = 0;
     let serverListCalls = 0;
 
-    globalThis.fetch = (async (input) => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
       const path = new URL(String(input)).pathname;
       if (path.endsWith("/product/product_detail")) {
         detailCalls += 1;

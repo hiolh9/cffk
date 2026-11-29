@@ -227,6 +227,10 @@ describe("MooGold catalog", () => {
     expect(listCalls).toBe(0);
     expect(detailCalls).toBe(1);
     expect(requestedProductId).toBe("44263357");
+    await adapter.getProduct("44263357", 50);
+    expect(detailCalls).toBe(1);
+    await adapter.getProduct("44263357", 50, { forceRefresh: true });
+    expect(detailCalls).toBe(2);
     expect(product).toMatchObject({
       id: "44263357",
       name: "Selected product",
