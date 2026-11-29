@@ -450,7 +450,21 @@ function applyMooGoldServerOptions(fields: BuyerFormField[], options: BuyerFormF
 }
 
 function isUnsupportedValidationMessage(message: string) {
-  return /(?:\bproduct\b.{0,80}\b(?:does not|doesn't|do not|don't)\s+support\b.{0,30}\b(?:validate|validation)\b|\b(?:validate|validation)\b.{0,80}\b(?:not supported|unsupported|not available)\b.{0,40}\b(?:for|on)\s+(?:this\s+)?product\b|\bproduct\b.{0,80}\b(?:validate|validation)\b.{0,40}\b(?:not supported|unsupported)\b)/i.test(message);
+  const text = message.trim();
+  if (!text) return false;
+
+  const mentionsProductOrSku = /\b(?:product|sku)\b/i.test(text);
+  const saysUnsupported =
+    /\b(?:not supported|unsupported|does not support|doesn't support|do not support|don't support|not available)\b/i.test(text);
+  const mentionsValidation = /\bvalidat(?:e|ion)\b/i.test(text);
+  const explicitlyNamesCurrentSku = /\b(?:current|this|selected)\s+sku\b/i.test(text);
+
+  // MooGold may phrase this at the variation level rather than the parent
+  // product level (e.g. "Current SKU does not support validation").
+  // Validation is optional per product/SKU. Do not confuse an account-wide
+  // problem or a product activation error (e.g. error 119) with this case.
+  return mentionsProductOrSku && saysUnsupported &&
+    (mentionsValidation || explicitlyNamesCurrentSku);
 }
 
 function isInvalidAccountMessage(message: string) {
@@ -781,8 +795,19 @@ export class MoogoldAdapter implements SupplierAdapter {
     | { status: "unsupported"; message: string; code?: string }
     | { status: "api_error"; message: string; code?: string }
   > {
+    const productId = String(input.productId ?? "").trim();
+    if (!productId) {
+      return {
+        status: "api_error" as const,
+        message: "Missing MooGold validation product ID",
+        code: "moogold_validate_product_id_missing",
+      };
+    }
+
+    // Validate Product's documented example sends product-id as a string.
+    // Keep this endpoint's wire format separate from Create Order.
     const data: Record<string, string | number> = {
-      "product-id": /^\d+$/.test(input.productId) ? Number(input.productId) : input.productId,
+      "product-id": productId,
     };
     for (const [k, v] of Object.entries(input.fields ?? {})) {
       if (!k || v == null) continue;
@@ -809,11 +834,12 @@ export class MoogoldAdapter implements SupplierAdapter {
       const body = await this.reqNested("product/validate", data);
       const rec = isRec(body) ? body : {};
       const statusRaw = rec.status;
+      const normalizedStatus = String(statusRaw ?? "").trim().toLowerCase();
       const statusTrue =
         statusRaw === true ||
         statusRaw === 1 ||
-        String(statusRaw ?? "").toLowerCase() === "true" ||
-        String(statusRaw ?? "").toLowerCase() === "success";
+        normalizedStatus === "true" ||
+        normalizedStatus === "success";
       const message = String(
         rec.message ?? rec.msg ?? rec.err_message ?? rec.error_message ??
           (statusTrue ? "Account has been validated." : "Validation failed"),
