@@ -1254,7 +1254,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           "sku_id",
           "product_id",
           "product-id",
-        ]) ?? \`\${productId}:\${idx}\`;
+        ]) ?? productId + ":" + idx;
       const stockStatus = (
         pick(v, ["stock_status", "stockStatus", "status", "availability"]) ?? "instock"
       ).toLowerCase();
@@ -1268,7 +1268,7 @@ export class MoogoldAdapter implements SupplierAdapter {
         id: skuId,
         name:
           pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ??
-          \`\${name} #\${idx + 1}\`,
+          name + " #" + (idx + 1),
         costMinor,
         stockQuantity: inStock ? 999 : 0,
         active: inStock && hasValidPrice,
