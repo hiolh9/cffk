@@ -67,9 +67,20 @@ export const onValidateSupplierAccount = telefuncAction(
       return { ok: false as const, message: "Supplier account unavailable", code: "supplier_account_missing" };
     }
 
-    const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
-      .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
-    const definition = parseBuyerFormJson(product?.buyerFormJson);
+    const [product] = await db
+  .select({
+    buyerFormJson: productV2.buyerFormJson,
+  })
+  .from(productV2)
+  .where(eq(productV2.id, sku.productId))
+  .limit(1);
+
+// SKU configuration overrides the product-level default.
+const buyerFormJson = sku.buyerFormJson?.trim()
+  ? sku.buyerFormJson
+  : product?.buyerFormJson;
+
+const definition = parseBuyerFormJson(buyerFormJson);
     let checkedFields: Record<string, string>;
     try {
       checkedFields = validateBuyerFormValues(definition, fields);
