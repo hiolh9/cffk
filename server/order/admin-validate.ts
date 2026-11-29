@@ -8,7 +8,7 @@ import { supplierAccount, supplierBinding, productSku, productV2 } from "@/datab
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
-import { normalizeMooGoldValidationOutcome } from "@/server/supplier/validation-result";
+import { normalizeMooGoldValidationOutcome, resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 import { appError } from "@/lib/app-error";
 
 export function normalizeAdminContactEmail(raw: string | undefined | null): string {
@@ -42,9 +42,7 @@ export async function assertAdminSupplierValidate(
 
   const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
     .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
-  const buyerFormJson = sku.skuBuyerFormJson?.trim()
-    ? sku.skuBuyerFormJson
-    : product?.buyerFormJson;
+  const buyerFormJson = resolveSupplierBuyerFormJson(sku.skuBuyerFormJson, product?.buyerFormJson);
   const definition = parseBuyerFormJson(buyerFormJson);
   let checkedFields: Record<string, string>;
   try {
@@ -82,11 +80,10 @@ export async function assertAdminSupplierValidate(
   const productId = String(binding.upstreamProductId ?? "").trim();
   if (!productId) appError("UPSTREAM_PRODUCT_MISSING");
 
-  let lastMessage = "Account validation failed";
   for (const account of accounts) {
     try {
       const adapter = await createSupplierAdapterFromAccount(account);
-      if (!(adapter instanceof MoogoldAdapter)) continue;
+      if (!(adapter instanceof MoogoldAdapter)) return { skipped: true as const, reason: "not_moogold_adapter" as const };
       const result = await adapter.validateAccount({ productId, fields: supplierFields });
       const outcome = normalizeMooGoldValidationOutcome(result);
       if (outcome.ok) {
@@ -97,11 +94,9 @@ export async function assertAdminSupplierValidate(
           message: outcome.message,
         };
       }
-      lastMessage = outcome.message;
       appError("SUPPLIER_VALIDATE_FAILED");
     } catch (e) {
       if (e && typeof e === "object" && "code" in e) throw e;
-      lastMessage = e instanceof Error ? e.message : lastMessage;
     }
   }
   appError("SUPPLIER_VALIDATE_FAILED");
