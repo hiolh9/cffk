@@ -28,6 +28,8 @@ export type SupplierSku = {
 	livePurchasePriceMinor?: string;
 	stockQuantity: number;
 	active: boolean;
+	/** Buyer account fields detected from this upstream variation/SKU. */
+	buyerFields?: BuyerFormField[];
 	purchaseContext?: SupplierPurchaseContext;
 };
 

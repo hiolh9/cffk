@@ -274,22 +274,73 @@ function parseServerOptions(body: unknown): BuyerFormFieldOption[] {
  * Keep the supplier's original name as supplierKey; only key is normalized
  * for our local buyer form.
  */
-function findMooGoldFieldDefinitions(value: unknown, depth = 0): unknown[] | null {
-  if (depth > 5 || !isRec(value)) return null;
+const MOOGOLD_VARIATION_KEYS = new Set([
+  "variation",
+  "variations",
+  "productvariation",
+  "productvariations",
+  "skus",
+  "offers",
+  "items",
+  "variationlist",
+  "variationslist",
+]);
 
-  for (const [key, child] of Object.entries(value)) {
-    if (key.toLowerCase() === "fields" && Array.isArray(child)) return child;
+const MOOGOLD_FIELD_KEYS = new Set([
+  "fields",
+  "buyerfields",
+  "accountfields",
+  "inputfields",
+  "requiredfields",
+]);
+
+/**
+ * Locate field metadata at the current product/SKU level. Product-level
+ * detection deliberately does not descend into Variation collections:
+ * variation-specific fields are parsed and stored against their own SKU.
+ */
+function findMooGoldFieldDefinitions(
+  value: unknown,
+  options: { depth?: number; includeVariations?: boolean; visited?: Set<object> } = {},
+): unknown[] | null {
+  const depth = options.depth ?? 0;
+  const includeVariations = options.includeVariations ?? true;
+  const visited = options.visited ?? new Set<object>();
+  if (depth > 8 || value == null) return null;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findMooGoldFieldDefinitions(item, {
+        depth: depth + 1,
+        includeVariations,
+        visited,
+      });
+      if (found?.length) return found;
+    }
+    return null;
   }
+
+  if (!isRec(value) || visited.has(value)) return null;
+  visited.add(value);
 
   for (const [key, child] of Object.entries(value)) {
     const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (
-      ["data", "result", "product", "details", "productdetail"].includes(normalizedKey) &&
-      isRec(child)
-    ) {
-      const nested = findMooGoldFieldDefinitions(child, depth + 1);
-      if (nested?.length) return nested;
+    if (MOOGOLD_FIELD_KEYS.has(normalizedKey) && Array.isArray(child)) {
+      return child;
     }
+  }
+
+  for (const [key, child] of Object.entries(value)) {
+    if (child == null || typeof child !== "object") continue;
+    const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!includeVariations && MOOGOLD_VARIATION_KEYS.has(normalizedKey)) continue;
+
+    const found = findMooGoldFieldDefinitions(child, {
+      depth: depth + 1,
+      includeVariations,
+      visited,
+    });
+    if (found?.length) return found;
   }
 
   return null;
@@ -309,10 +360,13 @@ function normalizeMooGoldFieldKey(name: string, index: number, used: Set<string>
   return key;
 }
 
-function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
+function parseMooGoldBuyerFieldsFromSources(
+  sources: unknown[],
+  includeVariations: boolean,
+): BuyerFormField[] {
   let definitions: unknown[] | null = null;
   for (const source of sources) {
-    definitions = findMooGoldFieldDefinitions(source);
+    definitions = findMooGoldFieldDefinitions(source, { includeVariations });
     if (definitions?.length) break;
   }
   if (!definitions?.length) return [];
@@ -322,15 +376,21 @@ function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
   const fields: BuyerFormField[] = [];
 
   definitions.forEach((value, index) => {
-    if (!isRec(value)) return;
-    const name = pick(value, ["name", "field_name", "label", "title", "key"]);
+    const fieldRecord = isRec(value)
+      ? value
+      : typeof value === "string"
+        ? { name: value, type: "string" }
+        : null;
+    if (!fieldRecord) return;
+
+    const name = pick(fieldRecord, ["name", "field_name", "label", "title", "key"]);
     if (!name) return;
     const supplierKey = name.trim();
     const signature = supplierKey.toLowerCase();
     if (usedSupplierKeys.has(signature)) return;
     usedSupplierKeys.add(signature);
 
-    const rawType = (pick(value, ["type", "data_type", "input_type"]) ?? "string").toLowerCase();
+    const rawType = (pick(fieldRecord, ["type", "data_type", "input_type"]) ?? "string").toLowerCase();
     let type: BuyerFormField["type"] = "text";
     if (["number", "numeric", "integer", "int"].includes(rawType)) type = "number";
     else if (rawType === "email") type = "email";
@@ -339,14 +399,14 @@ function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
     else if (["textarea", "text_area", "multiline"].includes(rawType)) type = "textarea";
     else if (["select", "dropdown", "enum"].includes(rawType)) type = "select";
 
-    const requiredValue = value.required ?? value.is_required ?? value.mandatory;
+    const requiredValue = fieldRecord.required ?? fieldRecord.is_required ?? fieldRecord.mandatory;
     const requiredText = String(requiredValue ?? "").toLowerCase();
     const required = requiredValue == null
       ? true
       : !(requiredValue === false || requiredValue === 0 ||
           ["0", "false", "no", "optional"].includes(requiredText));
 
-    const optionsValue = value.options ?? value.values ?? value.choices;
+    const optionsValue = fieldRecord.options ?? fieldRecord.values ?? fieldRecord.choices;
     const options = optionsValue == null ? undefined : parseServerOptions(optionsValue);
 
     fields.push({
@@ -354,7 +414,7 @@ function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
       label: supplierKey,
       type,
       required,
-      placeholder: pick(value, ["placeholder", "hint", "description"]) ?? undefined,
+      placeholder: pick(fieldRecord, ["placeholder", "hint", "description"]) ?? undefined,
       supplierKey,
       passToSupplier: true,
       ...(options?.length ? { options } : {}),
@@ -363,6 +423,30 @@ function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
   });
 
   return fields;
+}
+
+function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
+  return parseMooGoldBuyerFieldsFromSources(sources, true);
+}
+
+function parseMooGoldProductBuyerFields(...sources: unknown[]): BuyerFormField[] {
+  return parseMooGoldBuyerFieldsFromSources(sources, false);
+}
+
+function applyMooGoldServerOptions(fields: BuyerFormField[], options: BuyerFormFieldOption[]) {
+  if (!options.length) return false;
+  const index = fields.findIndex(
+    (field) => (field.supplierKey ?? field.label ?? field.key).trim().toLowerCase() === "server",
+  );
+  if (index >= 0) {
+    fields[index] = {
+      ...fields[index]!,
+      type: "select",
+      options,
+    };
+    return true;
+  }
+  return false;
 }
 
 function isUnsupportedValidationMessage(message: string) {
@@ -599,45 +683,55 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
 
-    // Product Details fields are authoritative for the exact create_order
-    // parameters. Category 50's User ID is only a compatibility fallback for
-    // older responses that do not expose a fields array.
+    // Product-level and variation-level field metadata are both supported.
+    // Do not apply the generic category-50 fallback if the details response
+    // already supplied SKU-specific fields.
+    const hasVariationFields = product.skus.some((sku) => Boolean(sku.buyerFields?.length));
+    const fallbackUserIdField: BuyerFormField = {
+      key: "user_id",
+      label: "User ID",
+      type: "text",
+      required: true,
+      placeholder: "Enter the account / player User ID",
+      supplierKey: "User ID",
+      passToSupplier: true,
+      autoGenerated: true,
+    };
     const buyerFields: BuyerFormField[] = product.buyerFields?.length
       ? [...product.buyerFields]
-      : categoryId === 50
-        ? [{
-            key: "user_id",
-            label: "User ID",
-            type: "text",
-            required: true,
-            placeholder: "Enter the account / player User ID",
-            supplierKey: "User ID",
-            passToSupplier: true,
-            autoGenerated: true,
-          }]
+      : categoryId === 50 && !hasVariationFields
+        ? [fallbackUserIdField]
         : [];
 
-    // Server List supplies select options, while Product Details supplies
-    // the field name. Merge the two instead of creating a duplicate Server.
+    // When some variations publish their own field metadata and other
+    // direct-top-up variations do not, keep the legacy User ID fallback
+    // scoped to only the variations which have no metadata.
+    if (categoryId === 50 && hasVariationFields && !product.buyerFields?.length) {
+      product.skus = product.skus.map((sku) =>
+        sku.buyerFields?.length ? sku : { ...sku, buyerFields: [fallbackUserIdField] },
+      );
+    }
+
+    // Server List describes the product's server choices. Enrich whichever
+    // level declared the Server field, avoiding duplicate product/SKU fields.
     try {
       const serverBody = await this.reqFlat("product/server_list", {
         product_id: /^\d+$/.test(productId)
           ? Number(productId)
           : productId,
       });
-
       const serverOptions = parseServerOptions(serverBody);
+
       if (serverOptions.length > 0) {
-        const serverFieldIndex = buyerFields.findIndex(
-          (field) => (field.supplierKey ?? field.label ?? field.key).trim().toLowerCase() === "server",
-        );
-        if (serverFieldIndex >= 0) {
-          buyerFields[serverFieldIndex] = {
-            ...buyerFields[serverFieldIndex]!,
-            type: "select",
-            options: serverOptions,
-          };
-        } else {
+        let serverFieldFound = applyMooGoldServerOptions(buyerFields, serverOptions);
+        product.skus = product.skus.map((sku) => {
+          if (!sku.buyerFields?.length) return sku;
+          const skuFields = [...sku.buyerFields];
+          if (applyMooGoldServerOptions(skuFields, serverOptions)) serverFieldFound = true;
+          return { ...sku, buyerFields: skuFields };
+        });
+
+        if (!serverFieldFound) {
           buyerFields.push({
             key: "server",
             label: "Server",
@@ -652,8 +746,8 @@ export class MoogoldAdapter implements SupplierAdapter {
         }
       }
     } catch {
-      // Server List is optional. The Product Details field itself remains
-      // available as a text input when options cannot be loaded.
+      // Server List is optional. Keep the fields from Product Details if this
+      // endpoint is unavailable so the buyer can still enter the Server value.
     }
 
     product.buyerFields = buyerFields;
@@ -1167,6 +1261,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     const vars = this.extractVariations(raw);
 
+    const productBuyerFields = parseMooGoldProductBuyerFields(raw, productRec);
     const skus: SupplierSku[] = vars.map((v, idx) => {
       const skuId =
         pick(v, [
@@ -1178,7 +1273,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           "sku_id",
           "product_id",
           "product-id",
-        ]) ?? `${productId}:${idx}`;
+        ]) ?? productId + ":" + idx;
       const stockStatus = (
         pick(v, ["stock_status", "stockStatus", "status", "availability"]) ?? "instock"
       ).toLowerCase();
@@ -1186,15 +1281,17 @@ export class MoogoldAdapter implements SupplierAdapter {
       const priceStr = this.parsePriceText(v);
       const costMinor = decimalToMinor(money(priceStr), this.input.currencyDecimals);
       const hasValidPrice = BigInt(costMinor) > 0n;
+      const skuBuyerFields = parseMooGoldBuyerFields(v);
 
       return {
         id: skuId,
         name:
           pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ??
-          `${name} #${idx + 1}`,
+          name + " #" + (idx + 1),
         costMinor,
         stockQuantity: inStock ? 999 : 0,
         active: inStock && hasValidPrice,
+        ...(skuBuyerFields.length ? { buyerFields: skuBuyerFields } : {}),
         purchaseContext: {
           code: String(categoryId),
           widget: { category: String(categoryId) },
@@ -1209,7 +1306,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       imageUrls: image ? [image] : [],
       categoryNames: [String(categoryId)],
       active: skus.some((s) => s.active),
-      buyerFields: parseMooGoldBuyerFields(raw, productRec),
+      ...(productBuyerFields.length ? { buyerFields: productBuyerFields } : {}),
       skus,
     };
   }
