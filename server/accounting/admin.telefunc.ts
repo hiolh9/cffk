@@ -25,6 +25,7 @@ import {
 import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
 import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
 import { parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
+import { resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 
 export const onListAccountingLedger = telefuncAction(async (input?: {
   startDate?: string;
@@ -156,9 +157,7 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
       .limit(1);
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
-  const buyerFormJson = record.skuBuyerFormJson?.trim()
-    ? record.skuBuyerFormJson
-    : record.productBuyerFormJson;
+  const buyerFormJson = resolveSupplierBuyerFormJson(record.skuBuyerFormJson, record.productBuyerFormJson);
   return {
     productName: record.productName,
     skuName: record.skuName,
@@ -209,9 +208,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
   if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
-  const buyerFormJson = sku.skuBuyerFormJson?.trim()
-    ? sku.skuBuyerFormJson
-    : sku.productBuyerFormJson;
+  const buyerFormJson = resolveSupplierBuyerFormJson(sku.skuBuyerFormJson, sku.productBuyerFormJson);
   const buyerFormDefinition = parseBuyerFormJson(buyerFormJson);
   let buyerFormValues: Record<string, string>;
   try {
