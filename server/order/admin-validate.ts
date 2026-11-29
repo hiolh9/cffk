@@ -25,6 +25,7 @@ export async function assertAdminSupplierValidate(
   database: D1Database,
   productSkuId: number,
   fields: Record<string, string>,
+  adapterFactory: typeof createSupplierAdapterFromAccount = createSupplierAdapterFromAccount,
 ) {
   const db = createDrizzleDb(database);
   const [sku] = await db
@@ -82,7 +83,7 @@ export async function assertAdminSupplierValidate(
 
   for (const account of accounts) {
     try {
-      const adapter = await createSupplierAdapterFromAccount(account);
+      const adapter = await adapterFactory(account);
       if (!(adapter instanceof MoogoldAdapter)) return { skipped: true as const, reason: "not_moogold_adapter" as const };
       const result = await adapter.validateAccount({ productId, fields: supplierFields });
       const outcome = normalizeMooGoldValidationOutcome(result);
