@@ -1278,7 +1278,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           widget: { category: String(categoryId) },
         },
       };
-    });;
+    });
 
     return {
       id: productId,
