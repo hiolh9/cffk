@@ -249,6 +249,7 @@ export async function importSupplierProduct(
       buyerFormJson: productSku.buyerFormJson,
     })
     .from(supplierBinding)
+    .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
     .where(
       and(
         eq(supplierBinding.provider, input.provider),
