@@ -262,12 +262,19 @@ export async function syncSupplierSource(
 
     const bindingsByProduct = new Map<string, typeof bindings>();
     for (const binding of bindings) {
-      const current = bindingsByProduct.get(binding.upstreamProductId) ?? [];
+      const categoryIdHint = source.provider === "moogold"
+        ? getMooGoldCategoryIdHint(binding.purchaseContextJson)
+        : undefined;
+      const groupKey = source.provider === "moogold"
+        ? `${binding.upstreamProductId}:${categoryIdHint ?? "unknown"}`
+        : binding.upstreamProductId;
+      const current = bindingsByProduct.get(groupKey) ?? [];
       current.push(binding);
-      bindingsByProduct.set(binding.upstreamProductId, current);
+      bindingsByProduct.set(groupKey, current);
     }
 
-    for (const [upstreamProductId, productBindings] of bindingsByProduct) {
+    for (const productBindings of bindingsByProduct.values()) {
+      const upstreamProductId = productBindings[0]!.upstreamProductId;
       let upstreamProduct: SupplierProduct | null = null;
       let buyerFieldError = false;
 

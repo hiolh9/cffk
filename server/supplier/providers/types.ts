@@ -71,10 +71,10 @@ export interface SupplierAdapter {
 	}): Promise<{ products: SupplierProduct[]; total: number; warnings?: string[] }>;
 	/** Fetch one upstream product without reloading its surrounding catalog page. */
 	getProduct?(
-    productId: string,
-    categoryIdHint?: number,
-    options?: { forceRefresh?: boolean },
-  ): Promise<SupplierProduct>;
+		productId: string,
+		categoryIdHint?: number,
+		options?: { forceRefresh?: boolean },
+	): Promise<SupplierProduct>;
 	getSku(productId: string, skuId: string): Promise<SupplierSku>;
 	quote?(input: {
 		skuId: string;
