@@ -92,7 +92,8 @@ const definition = parseBuyerFormJson(buyerFormJson);
       return { ok: false as const, message: "No supplier fields are configured for this product", code: "supplier_fields_missing" };
     }
 
-    const productId = String(binding.upstreamSkuId || binding.upstreamProductId).trim();
+    // Validate against the parent product ID; the selected variation ID is used later for quote/order calls.
+    const productId = String(binding.upstreamProductId ?? "").trim();
     if (!productId) {
       return { ok: false as const, message: "Missing upstream product id", code: "upstream_product_missing" };
     }
