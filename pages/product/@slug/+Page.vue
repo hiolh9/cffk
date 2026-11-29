@@ -563,7 +563,11 @@ async function submit() {
         }),
       );
       if (!res.ok) {
-        toast.error(res.message || "账号验证失败");
+        toast.error(
+          "validation" in res && res.validation === "api_error"
+            ? "账号验证服务暂时不可用，请稍后重试"
+            : res.message || "账号验证失败",
+        );
         return;
       }
       if (!res.skip && res.username) {
