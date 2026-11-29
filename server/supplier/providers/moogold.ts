@@ -674,12 +674,13 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
 
-    // Product Details fields are authoritative for the exact create_order
-    // parameters. Category 50's User ID is only a compatibility fallback for
-    // older responses that do not expose a fields array.
+    // Product-level and variation-level field metadata are both supported.
+    // Do not apply the generic category-50 fallback if the details response
+    // already supplied SKU-specific fields.
+    const hasVariationFields = product.skus.some((sku) => Boolean(sku.buyerFields?.length));
     const buyerFields: BuyerFormField[] = product.buyerFields?.length
       ? [...product.buyerFields]
-      : categoryId === 50
+      : categoryId === 50 && !hasVariationFields
         ? [{
             key: "user_id",
             label: "User ID",
@@ -692,27 +693,26 @@ export class MoogoldAdapter implements SupplierAdapter {
           }]
         : [];
 
-    // Server List supplies select options, while Product Details supplies
-    // the field name. Merge the two instead of creating a duplicate Server.
+    // Server List describes the product's server choices. Enrich whichever
+    // level declared the Server field, avoiding duplicate product/SKU fields.
     try {
       const serverBody = await this.reqFlat("product/server_list", {
         product_id: /^\d+$/.test(productId)
           ? Number(productId)
           : productId,
       });
-
       const serverOptions = parseServerOptions(serverBody);
+
       if (serverOptions.length > 0) {
-        const serverFieldIndex = buyerFields.findIndex(
-          (field) => (field.supplierKey ?? field.label ?? field.key).trim().toLowerCase() === "server",
-        );
-        if (serverFieldIndex >= 0) {
-          buyerFields[serverFieldIndex] = {
-            ...buyerFields[serverFieldIndex]!,
-            type: "select",
-            options: serverOptions,
-          };
-        } else {
+        let serverFieldFound = applyMooGoldServerOptions(buyerFields, serverOptions);
+        product.skus = product.skus.map((sku) => {
+          if (!sku.buyerFields?.length) return sku;
+          const skuFields = [...sku.buyerFields];
+          if (applyMooGoldServerOptions(skuFields, serverOptions)) serverFieldFound = true;
+          return { ...sku, buyerFields: skuFields };
+        });
+
+        if (!serverFieldFound) {
           buyerFields.push({
             key: "server",
             label: "Server",
@@ -727,8 +727,8 @@ export class MoogoldAdapter implements SupplierAdapter {
         }
       }
     } catch {
-      // Server List is optional. The Product Details field itself remains
-      // available as a text input when options cannot be loaded.
+      // Server List is optional. Keep the fields from Product Details if this
+      // endpoint is unavailable so the buyer can still enter the Server value.
     }
 
     product.buyerFields = buyerFields;
@@ -1242,6 +1242,7 @@ export class MoogoldAdapter implements SupplierAdapter {
 
     const vars = this.extractVariations(raw);
 
+    const productBuyerFields = parseMooGoldBuyerFields(raw, productRec);
     const skus: SupplierSku[] = vars.map((v, idx) => {
       const skuId =
         pick(v, [
@@ -1253,7 +1254,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           "sku_id",
           "product_id",
           "product-id",
-        ]) ?? `${productId}:${idx}`;
+        ]) ?? \`\${productId}:\${idx}\`;
       const stockStatus = (
         pick(v, ["stock_status", "stockStatus", "status", "availability"]) ?? "instock"
       ).toLowerCase();
@@ -1261,21 +1262,23 @@ export class MoogoldAdapter implements SupplierAdapter {
       const priceStr = this.parsePriceText(v);
       const costMinor = decimalToMinor(money(priceStr), this.input.currencyDecimals);
       const hasValidPrice = BigInt(costMinor) > 0n;
+      const skuBuyerFields = parseMooGoldBuyerFields(v);
 
       return {
         id: skuId,
         name:
           pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ??
-          `${name} #${idx + 1}`,
+          \`\${name} #\${idx + 1}\`,
         costMinor,
         stockQuantity: inStock ? 999 : 0,
         active: inStock && hasValidPrice,
+        ...(skuBuyerFields.length ? { buyerFields: skuBuyerFields } : {}),
         purchaseContext: {
           code: String(categoryId),
           widget: { category: String(categoryId) },
         },
       };
-    });
+    });;
 
     return {
       id: productId,
@@ -1284,7 +1287,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       imageUrls: image ? [image] : [],
       categoryNames: [String(categoryId)],
       active: skus.some((s) => s.active),
-      buyerFields: parseMooGoldBuyerFields(raw, productRec),
+      ...(productBuyerFields.length ? { buyerFields: productBuyerFields } : {}),
       skus,
     };
   }
