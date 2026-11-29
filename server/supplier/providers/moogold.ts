@@ -660,7 +660,11 @@ export class MoogoldAdapter implements SupplierAdapter {
     };
   }
 
-  async getProduct(productId: string, categoryIdHint?: number): Promise<SupplierProduct> {
+  async getProduct(
+    productId: string,
+    categoryIdHint?: number,
+    options?: { forceRefresh?: boolean },
+  ): Promise<SupplierProduct> {
     const cachedCatalog = sharedCatalogCache.get(this.cacheScope);
     const knownShell = cachedCatalog?.shells.find((shell) => shell.id === productId);
     const categoryId = categoryIdHint ?? knownShell?.categoryId;
@@ -679,7 +683,7 @@ export class MoogoldAdapter implements SupplierAdapter {
     const cacheKey = `${this.cacheScope}|${categoryId}:${productId}`;
     const now = this.input.now?.() ?? Date.now();
     const cached = sharedDetailCache.get(cacheKey);
-    if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
+    if (!options?.forceRefresh && cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
 
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
 

@@ -11,6 +11,11 @@ import { createSupplierAdapterFromAccount } from "./providers/factory";
 import type { SupplierProvider } from "./schema";
 import type { SupplierProduct } from "./providers/types";
 import type { requireAdmin } from "@/server/telefunc-context";
+import { serializeBuyerForm } from "@/lib/buyer-form";
+import {
+  mergeMooGoldProductBuyerFields,
+  mergeMooGoldSkuBuyerFormJson,
+} from "./buyer-fields";
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
@@ -188,6 +193,23 @@ export async function getSupplierSourceBindingCount(
   return { bindingCount: rows.length, count: rows.length };
 }
 
+function getMooGoldCategoryIdHint(purchaseContextJson: string | null | undefined): number | undefined {
+  if (!purchaseContextJson?.trim()) return undefined;
+  try {
+    const context = JSON.parse(purchaseContextJson) as {
+      code?: unknown;
+      widget?: { category?: unknown };
+    };
+    for (const raw of [context.code, context.widget?.category]) {
+      const value = typeof raw === "string" || typeof raw === "number" ? Number(raw) : NaN;
+      if (Number.isSafeInteger(value) && value > 0) return value;
+    }
+  } catch {
+    // Legacy bindings may not contain valid purchase context JSON.
+  }
+  return undefined;
+}
+
 export async function syncSupplierSource(
   db: SupplierDb,
   source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
@@ -208,8 +230,19 @@ export async function syncSupplierSource(
     if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
     const bindings = await db
-      .select()
+      .select({
+        id: supplierBinding.id,
+        productSkuId: supplierBinding.productSkuId,
+        upstreamProductId: supplierBinding.upstreamProductId,
+        upstreamSkuId: supplierBinding.upstreamSkuId,
+        purchaseContextJson: supplierBinding.purchaseContextJson,
+        productId: productSku.productId,
+        skuBuyerFormJson: productSku.buyerFormJson,
+        productBuyerFormJson: productV2.buyerFormJson,
+      })
       .from(supplierBinding)
+      .innerJoin(productSku, eq(productSku.id, supplierBinding.productSkuId))
+      .innerJoin(productV2, eq(productV2.id, productSku.productId))
       .where(
         and(
           eq(supplierBinding.provider, source.provider),
@@ -222,32 +255,150 @@ export async function syncSupplierSource(
 
     const adapter = await createSupplierAdapterFromAccount(account);
     let updated = 0;
+    let buyerProductsChecked = 0;
+    let buyerFormsUpdated = 0;
+    let buyerFieldSyncFailures = 0;
     const now = new Date();
+
+    const bindingsByProduct = new Map<string, typeof bindings>();
     for (const binding of bindings) {
-      try {
-        const sku = await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);
-        await db
-          .update(supplierBinding)
-          .set({
-            referenceCostMinor: sku.costMinor,
-            stockQuantity: sku.stockQuantity,
-            remoteStatus: sku.active ? "active" : "inactive",
-            lastSyncedAt: now,
-            lastErrorCode: null,
-            updatedAt: now,
-          })
-          .where(eq(supplierBinding.id, binding.id));
-        updated += 1;
-      } catch {
-        await db
-          .update(supplierBinding)
-          .set({ lastErrorCode: "sync_sku_failed", updatedAt: now })
-          .where(eq(supplierBinding.id, binding.id));
+      const categoryIdHint = source.provider === "moogold"
+        ? getMooGoldCategoryIdHint(binding.purchaseContextJson)
+        : undefined;
+      const groupKey = source.provider === "moogold"
+        ? `${binding.upstreamProductId}:${categoryIdHint ?? "unknown"}`
+        : binding.upstreamProductId;
+      const current = bindingsByProduct.get(groupKey) ?? [];
+      current.push(binding);
+      bindingsByProduct.set(groupKey, current);
+    }
+
+    for (const productBindings of bindingsByProduct.values()) {
+      const upstreamProductId = productBindings[0]!.upstreamProductId;
+      let upstreamProduct: SupplierProduct | null = null;
+      let buyerFieldError = false;
+
+      // MooGold buyer fields live in Product Details (sometimes inside each
+      // Variation). Fetch those details once per upstream product, bypassing
+      // the adapter cache so an explicit sync always sees fresh metadata.
+      if (source.provider === "moogold") {
+        const categoryIdHint = productBindings
+          .map((binding) => getMooGoldCategoryIdHint(binding.purchaseContextJson))
+          .find((value): value is number => value !== undefined);
+        if (adapter.getProduct && categoryIdHint !== undefined) {
+          try {
+            upstreamProduct = await adapter.getProduct(upstreamProductId, categoryIdHint, {
+              forceRefresh: true,
+            });
+            buyerProductsChecked += 1;
+          } catch {
+            buyerFieldError = true;
+            buyerFieldSyncFailures += productBindings.length;
+          }
+        } else {
+          buyerFieldError = true;
+          buyerFieldSyncFailures += productBindings.length;
+        }
+      }
+
+      // Keep cost/stock synchronization working even if Product Details is
+      // unavailable. If details were loaded, use those exact variation rows
+      // so a sibling category/variation cannot accidentally be matched.
+      for (const binding of productBindings) {
+        try {
+          const detailedSku = upstreamProduct?.skus.find((sku) => sku.id === binding.upstreamSkuId);
+          const sku = upstreamProduct
+            ? detailedSku
+            : await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);
+          if (!sku) throw new Error("supplier_sku_not_found");
+
+          await db
+            .update(supplierBinding)
+            .set({
+              referenceCostMinor: sku.costMinor,
+              stockQuantity: sku.stockQuantity,
+              remoteStatus: sku.active ? "active" : "inactive",
+              lastSyncedAt: now,
+              lastErrorCode: buyerFieldError ? "sync_buyer_fields_failed" : null,
+              updatedAt: now,
+            })
+            .where(eq(supplierBinding.id, binding.id));
+          updated += 1;
+        } catch {
+          await db
+            .update(supplierBinding)
+            .set({ lastErrorCode: "sync_sku_failed", updatedAt: now })
+            .where(eq(supplierBinding.id, binding.id));
+          if (upstreamProduct && !upstreamProduct.skus.some((sku) => sku.id === binding.upstreamSkuId)) {
+            buyerFieldSyncFailures += 1;
+          }
+        }
+      }
+
+      if (source.provider !== "moogold" || !upstreamProduct) continue;
+
+      // A supplier product can have multiple local product records. Merge the
+      // upstream shared fields into each local product independently so that
+      // its merchant-authored fields remain local to that product.
+      const bindingsByLocalProduct = new Map<number, typeof productBindings>();
+      for (const binding of productBindings) {
+        const current = bindingsByLocalProduct.get(binding.productId) ?? [];
+        current.push(binding);
+        bindingsByLocalProduct.set(binding.productId, current);
+      }
+
+      for (const [localProductId, localBindings] of bindingsByLocalProduct) {
+        const firstBinding = localBindings[0]!;
+        const productFields = mergeMooGoldProductBuyerFields(
+          firstBinding.productBuyerFormJson,
+          upstreamProduct.buyerFields ?? [],
+        );
+        const productBuyerFormJson = serializeBuyerForm(productFields) || null;
+        const currentProductFormJson = firstBinding.productBuyerFormJson?.trim()
+          ? firstBinding.productBuyerFormJson
+          : null;
+
+        if (productBuyerFormJson !== currentProductFormJson) {
+          await db
+            .update(productV2)
+            .set({ buyerFormJson: productBuyerFormJson, updatedAt: now })
+            .where(eq(productV2.id, localProductId));
+          buyerFormsUpdated += 1;
+        }
+
+        for (const binding of localBindings) {
+          const variation = upstreamProduct.skus.find((sku) => sku.id === binding.upstreamSkuId);
+          if (!variation) continue;
+
+          const nextSkuFormJson = mergeMooGoldSkuBuyerFormJson(
+            productFields,
+            binding.skuBuyerFormJson,
+            variation.buyerFields ?? [],
+          );
+          const currentSkuFormJson = binding.skuBuyerFormJson?.trim()
+            ? binding.skuBuyerFormJson
+            : null;
+
+          if (nextSkuFormJson !== currentSkuFormJson) {
+            await db
+              .update(productSku)
+              .set({ buyerFormJson: nextSkuFormJson, updatedAt: now })
+              .where(eq(productSku.id, binding.productSkuId));
+            buyerFormsUpdated += 1;
+          }
+        }
       }
     }
 
     await ensureSyncSettings(db, { lastCompletedAt: new Date(), lastStatus: "success", lastError: null });
-    return { ok: true, updated, bindingCount: bindings.length };
+    return {
+      ok: true,
+      updated,
+      bindingCount: bindings.length,
+      buyerProductsChecked,
+      buyerFormsUpdated,
+      buyerFieldSyncFailures,
+    };
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : "sync_failed";
     await ensureSyncSettings(db, { lastCompletedAt: new Date(), lastStatus: "failed", lastError: message });
