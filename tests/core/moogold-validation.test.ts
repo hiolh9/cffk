@@ -1,0 +1,107 @@
+import { describe, expect, test } from "bun:test";
+import { MoogoldAdapter } from "../../server/supplier/providers/moogold";
+
+function jsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function createAdapter(responseBody: unknown, status = 200) {
+  return new MoogoldAdapter({
+    baseUrl: "https://moogold-validation.example",
+    partnerId: "partner-validation",
+    secretKey: "secret-key",
+    categoryIds: [50],
+    currency: "USD",
+    currencyDecimals: 2,
+    fetcher: async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (!path.endsWith("/product/validate")) {
+        throw new Error("Unexpected MooGold endpoint: " + path);
+      }
+      return jsonResponse(responseBody, status);
+    },
+  });
+}
+
+describe("MooGold product validation classification", () => {
+  test("recognizes the documented successful validation response", async () => {
+    const adapter = createAdapter({
+      status: "true",
+      message: "Account has been validated.",
+      username: "MooGold",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123", Server: "3402" },
+    })).resolves.toEqual({
+      status: "valid",
+      username: "MooGold",
+      message: "Account has been validated.",
+    });
+  });
+
+  test("skips validation only when MooGold explicitly says it is unsupported", async () => {
+    const adapter = createAdapter({
+      err_code: 9001,
+      err_message: "This product does not support validation.",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123" },
+    })).resolves.toMatchObject({
+      status: "unsupported",
+      message: "This product does not support validation.",
+      code: "moogold_api_9001",
+    });
+  });
+
+  test("classifies an explicitly invalid User ID separately", async () => {
+    const adapter = createAdapter({
+      status: "false",
+      message: "Invalid User ID",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "bad-id" },
+    })).resolves.toMatchObject({
+      status: "invalid_account",
+      message: "Invalid User ID",
+    });
+  });
+
+  test("does not treat MooGold product activation error 119 as unsupported validation", async () => {
+    const adapter = createAdapter({
+      err_code: 119,
+      err_message: "Access to this product is not enabled by default. Please contact your account manager to request activation.",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123" },
+    })).resolves.toMatchObject({
+      status: "api_error",
+      code: "moogold_api_119",
+    });
+  });
+
+  test("keeps generic validation rejection fail-closed as an API error", async () => {
+    const adapter = createAdapter({
+      status: "false",
+      message: "Validation failed",
+    });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123" },
+    })).resolves.toMatchObject({
+      status: "api_error",
+      message: "Validation failed",
+    });
+  });
+});
