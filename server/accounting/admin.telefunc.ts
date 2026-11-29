@@ -25,6 +25,7 @@ import {
 import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
 import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
 import { parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
+import { resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 
 export const onListAccountingLedger = telefuncAction(async (input?: {
   startDate?: string;
@@ -143,7 +144,8 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
     productName: productV2.name,
     skuName: productSku.name,
     fulfillmentSource: productSku.fulfillmentSource,
-    buyerFormJson: productV2.buyerFormJson,
+    skuBuyerFormJson: productSku.buyerFormJson,
+    productBuyerFormJson: productV2.buyerFormJson,
   }).from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
     .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
@@ -155,7 +157,13 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
       .limit(1);
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
-  return { productName: record.productName, skuName: record.skuName, fulfillmentSource: record.fulfillmentSource ?? "LOCAL", fields: parseBuyerFormJson(record.buyerFormJson).fields };
+  const buyerFormJson = resolveSupplierBuyerFormJson(record.skuBuyerFormJson, record.productBuyerFormJson);
+  return {
+    productName: record.productName,
+    skuName: record.skuName,
+    fulfillmentSource: record.fulfillmentSource ?? "LOCAL",
+    fields: parseBuyerFormJson(buyerFormJson).fields,
+  };
 });
 export const onCreateManualBankOrder = telefuncAction(async (input: {
   productSkuId: number;
@@ -185,7 +193,8 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       fixedDeliveryContent: productSku.fixedDeliveryContent,
       productName: productV2.name,
       taxCategory: productV2.taxCategory,
-      buyerFormJson: productV2.buyerFormJson,
+      skuBuyerFormJson: productSku.buyerFormJson,
+      productBuyerFormJson: productV2.buyerFormJson,
     })
     .from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
@@ -199,7 +208,8 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
   if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
-  const buyerFormDefinition = parseBuyerFormJson(sku.buyerFormJson);
+  const buyerFormJson = resolveSupplierBuyerFormJson(sku.skuBuyerFormJson, sku.productBuyerFormJson);
+  const buyerFormDefinition = parseBuyerFormJson(buyerFormJson);
   let buyerFormValues: Record<string, string>;
   try {
     buyerFormValues = validateBuyerFormValues(buyerFormDefinition, input.validateFields ?? {});

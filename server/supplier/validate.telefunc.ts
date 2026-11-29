@@ -6,6 +6,7 @@ import { productSku, productV2, supplierAccount, supplierBinding } from "@/datab
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
+import { normalizeMooGoldValidationOutcome, resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 import { requireUser } from "@/server/telefunc-context";
 
 /**
@@ -68,19 +69,12 @@ export const onValidateSupplierAccount = telefuncAction(
     }
 
     const [product] = await db
-  .select({
-    buyerFormJson: productV2.buyerFormJson,
-  })
-  .from(productV2)
-  .where(eq(productV2.id, sku.productId))
-  .limit(1);
-
-// SKU configuration overrides the product-level default.
-const buyerFormJson = sku.buyerFormJson?.trim()
-  ? sku.buyerFormJson
-  : product?.buyerFormJson;
-
-const definition = parseBuyerFormJson(buyerFormJson);
+      .select({ buyerFormJson: productV2.buyerFormJson })
+      .from(productV2)
+      .where(eq(productV2.id, sku.productId))
+      .limit(1);
+    const buyerFormJson = resolveSupplierBuyerFormJson(sku.buyerFormJson, product?.buyerFormJson);
+    const definition = parseBuyerFormJson(buyerFormJson);
     let checkedFields: Record<string, string>;
     try {
       checkedFields = validateBuyerFormValues(definition, fields);
@@ -108,33 +102,7 @@ const definition = parseBuyerFormJson(buyerFormJson);
           return { ok: true as const, skip: true as const, message: "not_moogold_adapter" };
         }
         const result = await adapter.validateAccount({ productId, fields: supplierFields });
-        if (result.status === "valid") {
-          return {
-            ok: true as const,
-            skip: false as const,
-            validation: "valid" as const,
-            username: result.username,
-            message: result.message,
-          };
-        }
-        if (result.status === "unsupported") {
-          return {
-            ok: true as const,
-            skip: true as const,
-            validation: "unsupported" as const,
-            message: result.message,
-            code: result.code,
-          };
-        }
-        lastMessage = result.message;
-        lastCode = result.code ?? lastCode;
-        return {
-          ok: false as const,
-          skip: false as const,
-          validation: result.status,
-          message: lastMessage,
-          code: lastCode,
-        };
+        return normalizeMooGoldValidationOutcome(result);
       } catch (cause) {
         lastMessage = cause instanceof Error ? cause.message : lastMessage;
         lastCode = "moogold_validate_error";
