@@ -69,15 +69,11 @@ export const onValidateSupplierAccount = telefuncAction(
     }
 
     const [product] = await db
-  .select({
-    buyerFormJson: productV2.buyerFormJson,
-  })
-  .from(productV2)
-  .where(eq(productV2.id, sku.productId))
-  .limit(1);
-
-// SKU configuration overrides the product-level default.
-const buyerFormJson = resolveSupplierBuyerFormJson(sku.buyerFormJson, product?.buyerFormJson);
+      .select({ buyerFormJson: productV2.buyerFormJson })
+      .from(productV2)
+      .where(eq(productV2.id, sku.productId))
+      .limit(1);
+    const buyerFormJson = resolveSupplierBuyerFormJson(sku.buyerFormJson, product?.buyerFormJson);
     const definition = parseBuyerFormJson(buyerFormJson);
     let checkedFields: Record<string, string>;
     try {
