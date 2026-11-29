@@ -349,11 +349,32 @@ watch(
 );
 
 const buyerFormFields = computed(() => {
-  const raw =
-    (data as { buyerFormJson?: string | null }).buyerFormJson
-    || (selectedSku.value as { buyerFormJson?: string } | undefined)?.buyerFormJson
-    || "";
+  const skuFormJson = (
+    selectedSku.value as { buyerFormJson?: string | null } | undefined
+  )?.buyerFormJson;
+
+  const productFormJson = (
+    data as { buyerFormJson?: string | null }
+  ).buyerFormJson;
+
+  // SKU-specific configuration has priority.
+  // An empty SKU configuration means inherit product-level fields.
+  const raw = skuFormJson?.trim()
+    ? skuFormJson
+    : productFormJson || "";
+
   const parsed = parseBuyerFormJson(raw);
+
+  return parsed.fields
+    .map((f, i) => ({
+      ...f,
+      key: f.key && /^[a-z][a-z0-9_]{0,31}$/.test(f.key)
+        ? f.key
+        : `field_${i + 1}`,
+      label: f.label || f.key || `Field ${i + 1}`,
+    }))
+    .filter((f) => Boolean(f.label));
+});
   return parsed.fields
     .map((f, i) => ({
       ...f,
