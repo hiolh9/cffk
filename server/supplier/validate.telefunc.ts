@@ -6,7 +6,7 @@ import { productSku, productV2, supplierAccount, supplierBinding } from "@/datab
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
-import { normalizeMooGoldValidationOutcome } from "@/server/supplier/validation-result";
+import { normalizeMooGoldValidationOutcome, resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 import { requireUser } from "@/server/telefunc-context";
 
 /**
@@ -77,11 +77,8 @@ export const onValidateSupplierAccount = telefuncAction(
   .limit(1);
 
 // SKU configuration overrides the product-level default.
-const buyerFormJson = sku.buyerFormJson?.trim()
-  ? sku.buyerFormJson
-  : product?.buyerFormJson;
-
-const definition = parseBuyerFormJson(buyerFormJson);
+const buyerFormJson = resolveSupplierBuyerFormJson(sku.buyerFormJson, product?.buyerFormJson);
+    const definition = parseBuyerFormJson(buyerFormJson);
     let checkedFields: Record<string, string>;
     try {
       checkedFields = validateBuyerFormValues(definition, fields);
