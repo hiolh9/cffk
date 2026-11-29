@@ -6,6 +6,7 @@ import { productSku, productV2, supplierAccount, supplierBinding } from "@/datab
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
+import { normalizeMooGoldValidationOutcome } from "@/server/supplier/validation-result";
 import { requireUser } from "@/server/telefunc-context";
 
 /**
@@ -108,33 +109,7 @@ const definition = parseBuyerFormJson(buyerFormJson);
           return { ok: true as const, skip: true as const, message: "not_moogold_adapter" };
         }
         const result = await adapter.validateAccount({ productId, fields: supplierFields });
-        if (result.status === "valid") {
-          return {
-            ok: true as const,
-            skip: false as const,
-            validation: "valid" as const,
-            username: result.username,
-            message: result.message,
-          };
-        }
-        if (result.status === "unsupported") {
-          return {
-            ok: true as const,
-            skip: true as const,
-            validation: "unsupported" as const,
-            message: result.message,
-            code: result.code,
-          };
-        }
-        lastMessage = result.message;
-        lastCode = result.code ?? lastCode;
-        return {
-          ok: false as const,
-          skip: false as const,
-          validation: result.status,
-          message: lastMessage,
-          code: lastCode,
-        };
+        return normalizeMooGoldValidationOutcome(result);
       } catch (cause) {
         lastMessage = cause instanceof Error ? cause.message : lastMessage;
         lastCode = "moogold_validate_error";
