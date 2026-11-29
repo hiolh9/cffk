@@ -375,15 +375,7 @@ const buyerFormFields = computed(() => {
     }))
     .filter((f) => Boolean(f.label));
 });
-  return parsed.fields
-    .map((f, i) => ({
-      ...f,
-      key: f.key && /^[a-z][a-z0-9_]{0,31}$/.test(f.key) ? f.key : `field_${i + 1}`,
-      label: f.label || f.key || `Field ${i + 1}`,
-    }))
-    .filter((f) => Boolean(f.label));
-});
-
+  
 const loading = ref(false);
 const methods = ref<{ key: string; name: string; channel?: string }[]>([]);
 const selectedMethod = ref("");
