@@ -192,7 +192,8 @@ export async function importSupplierProduct(
 
     // Use provider-detected fields when available.
     // Keep User ID as a fallback for direct top-up products.
-    const fallbackFields = isMoogoldDirectTopup
+    const hasVariationFields = selected.some((sku) => Boolean(sku.buyerFields?.length));
+    const fallbackFields = isMoogoldDirectTopup && !hasVariationFields
       ? [
           {
             key: "user_id",
