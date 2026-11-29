@@ -69,6 +69,7 @@ export const productSku = sqliteTable(
     name: text("name").notNull(),
     price: integer("price").notNull(),
     regionalPricesJson: text("regionalPricesJson"),
+    buyerFormJson: text("buyerFormJson"),
     status: text("status", { enum: ["ACTIVE", "INACTIVE"] }).notNull().default("ACTIVE"),
     fulfillmentSource: text("fulfillmentSource", { enum: ["LOCAL", "SUPPLIER"] }).notNull().default("LOCAL"),
     deliveryType: text("deliveryType", {
