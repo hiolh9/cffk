@@ -188,7 +188,7 @@
                   <li class="flex items-center gap-1"><ShieldCheckIcon class="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />{{ ui.secure }}</li>
                   <li class="flex items-center gap-1"><ReceiptTextIcon class="size-3.5 text-brand" aria-hidden="true" />{{ ui.records }}</li>
                 </ul>
-                <p class="text-xs leading-5 text-muted-foreground">{{ messages.productCheckout.paymentAmountNotice }}</p>
+                
               </CardFooter>
             </Card>
           </form>
@@ -205,7 +205,7 @@
             <h2 class="flex items-center gap-2 font-bold text-amber-900 dark:text-amber-100"><InfoIcon class="size-[18px] text-amber-600 dark:text-amber-300" aria-hidden="true" />{{ messages.productCheckout.purchaseInstructions }}</h2>
             <div class="mt-3 grid gap-3 text-amber-950/80 dark:text-amber-50/80">
               <p class="whitespace-pre-wrap">{{ purchaseNote }}</p>
-              <p v-if="deliveryHint" class="whitespace-pre-wrap">{{ deliveryHint }}</p>
+              
             </div>
           </section>
         </div>
