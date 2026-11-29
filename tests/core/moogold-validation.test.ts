@@ -8,7 +8,11 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function createAdapter(responseBody: unknown, status = 200) {
+function createAdapter(
+  responseBody: unknown,
+  status = 200,
+  captureRequest?: (path: string, payload: Record<string, unknown>) => void,
+) {
   return new MoogoldAdapter({
     baseUrl: "https://moogold-validation.example",
     partnerId: "partner-validation",
@@ -16,11 +20,13 @@ function createAdapter(responseBody: unknown, status = 200) {
     categoryIds: [50],
     currency: "USD",
     currencyDecimals: 2,
-    fetcher: async (input) => {
+    fetcher: async (input, init) => {
       const path = new URL(String(input)).pathname;
       if (!path.endsWith("/product/validate")) {
         throw new Error("Unexpected MooGold endpoint: " + path);
       }
+      const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      captureRequest?.(path, payload);
       return jsonResponse(responseBody, status);
     },
   });
@@ -57,6 +63,51 @@ describe("MooGold product validation classification", () => {
       status: "unsupported",
       message: "This product does not support validation.",
       code: "moogold_api_9001",
+    });
+  });
+
+  test("sends the documented Validate Product payload and keeps product-id as a string", async () => {
+    let requestPath = "";
+    let requestPayload: Record<string, unknown> = {};
+    const adapter = createAdapter(
+      { status: "true", message: "Account has been validated." },
+      200,
+      (path, payload) => {
+        requestPath = path;
+        requestPayload = payload;
+      },
+    );
+
+    await expect(adapter.validateAccount({
+      productId: "00428075",
+      fields: { "User ID": " 123123141 ", Server: " Asia " },
+    })).resolves.toMatchObject({ status: "valid" });
+
+    expect(requestPath).toBe("/wp-json/v1/api/product/validate");
+    expect(requestPayload).toEqual({
+      path: "product/validate",
+      data: {
+        "product-id": "00428075",
+        "User ID": "123123141",
+        Server: "Asia",
+      },
+    });
+  });
+
+  test.each([
+    "Current SKU does not support validation.",
+    "This SKU is not supported for validation.",
+    "Validation is not supported for the selected SKU.",
+    "The current SKU is not supported.",
+  ])("skips validation for SKU-level unsupported response: %s", async (message) => {
+    const adapter = createAdapter({ status: "false", message });
+
+    await expect(adapter.validateAccount({
+      productId: "215570",
+      fields: { "User ID": "12314123" },
+    })).resolves.toMatchObject({
+      status: "unsupported",
+      message,
     });
   });
 
