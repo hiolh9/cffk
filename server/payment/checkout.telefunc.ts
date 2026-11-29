@@ -110,16 +110,36 @@ async function internalOnCreatePayment(input: PaymentCreateInput) {
   // Validate product custom fields before creating order
   try {
     const { createDrizzleDb } = await import("@/database/drizzle");
-    const { productV2 } = await import("@/database/drizzle/schema");
-    const { eq } = await import("drizzle-orm");
+    const { productV2, productSku } = await import("@/database/drizzle/schema");
+    const { eq, and } = await import("drizzle-orm");
     const { parseBuyerFormJson, validateBuyerFormValues } = await import("@/lib/buyer-form");
     const db = createDrizzleDb(database);
-    const [product] = await db
-      .select({ buyerFormJson: productV2.buyerFormJson })
-      .from(productV2)
-      .where(eq(productV2.id, input.productId))
-      .limit(1);
-    const def = parseBuyerFormJson(product?.buyerFormJson);
+    const [selectedSku] = await db
+  .select({
+    buyerFormJson: productSku.buyerFormJson,
+  })
+  .from(productSku)
+  .where(
+    and(
+      eq(productSku.id, input.productSkuId),
+      eq(productSku.productId, input.productId),
+    ),
+  )
+  .limit(1);
+
+const [product] = await db
+  .select({
+    buyerFormJson: productV2.buyerFormJson,
+  })
+  .from(productV2)
+  .where(eq(productV2.id, input.productId))
+  .limit(1);
+
+const buyerFormJson = selectedSku?.buyerFormJson?.trim()
+  ? selectedSku.buyerFormJson
+  : product?.buyerFormJson;
+
+const def = parseBuyerFormJson(buyerFormJson);
     if (def.fields.length) {
       try {
         const checked = validateBuyerFormValues(def, input.formValues);
