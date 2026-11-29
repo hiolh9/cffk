@@ -1,7 +1,15 @@
 import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
-import { order, orderDelivery, productV2, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import {
+  order,
+  orderDelivery,
+  productV2,
+  productSku,
+  supplierAccount,
+  supplierBinding,
+  supplierOrder,
+} from "@/database/drizzle/schema";
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson } from "@/lib/buyer-form";
 import { createSupplierAdapter } from "./providers/factory";
 import { loadSupplierCredentials } from "./credentials";
@@ -427,20 +435,69 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   }
   const buyerFields: Record<string, string> = {};
   if (task.orderId != null) {
-    const [orderSnapshot] = await db.select({
-      productId: order.productId,
-      buyerFormValuesJson: order.buyerFormValuesJson,
-    }).from(order).where(eq(order.id, task.orderId)).limit(1);
+   const [orderSnapshot] = await db
+  .select({
+    productId: order.productId,
+    productSkuId: order.productSkuId,
+    buyerFormValuesJson: order.buyerFormValuesJson,
+  })
+  .from(order)
+  .where(eq(order.id, task.orderId))
+  .limit(1);
     if (orderSnapshot?.productId && orderSnapshot.buyerFormValuesJson) {
-      const [productSnapshot] = await db.select({ buyerFormJson: productV2.buyerFormJson })
-        .from(productV2).where(eq(productV2.id, orderSnapshot.productId)).limit(1);
-      if (!productSnapshot) return failTask(database, db, task.id, "buyer_form_definition_missing", true);
-      try {
-        const values = JSON.parse(orderSnapshot.buyerFormValuesJson) as Record<string, string>;
-        Object.assign(buyerFields, mapBuyerFormValuesToSupplier(parseBuyerFormJson(productSnapshot.buyerFormJson), values));
-      } catch {
-        return failTask(database, db, task.id, "buyer_form_values_invalid", true);
-      }
+      const [productSnapshot] = await db
+  .select({
+    buyerFormJson: productV2.buyerFormJson,
+  })
+  .from(productV2)
+  .where(eq(productV2.id, orderSnapshot.productId))
+  .limit(1);
+
+if (!productSnapshot) {
+  return failTask(
+    database,
+    db,
+    task.id,
+    "buyer_form_definition_missing",
+    true,
+  );
+}
+
+const [skuSnapshot] = orderSnapshot.productSkuId
+  ? await db
+      .select({
+        buyerFormJson: productSku.buyerFormJson,
+      })
+      .from(productSku)
+      .where(eq(productSku.id, orderSnapshot.productSkuId))
+      .limit(1)
+  : [];
+
+const buyerFormJson = skuSnapshot?.buyerFormJson?.trim()
+  ? skuSnapshot.buyerFormJson
+  : productSnapshot.buyerFormJson;
+
+try {
+  const values = JSON.parse(
+    orderSnapshot.buyerFormValuesJson,
+  ) as Record<string, string>;
+
+  Object.assign(
+    buyerFields,
+    mapBuyerFormValuesToSupplier(
+      parseBuyerFormJson(buyerFormJson),
+      values,
+    ),
+  );
+} catch {
+  return failTask(
+    database,
+    db,
+    task.id,
+    "buyer_form_values_invalid",
+    true,
+  );
+}
     }
   }
 
