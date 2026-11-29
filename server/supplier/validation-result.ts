@@ -36,3 +36,11 @@ export function normalizeMooGoldValidationOutcome(result: MooGoldValidationOutco
       };
   }
 }
+
+/** SKU-specific buyer fields override the product-level defaults. */
+export function resolveSupplierBuyerFormJson(
+  skuBuyerFormJson: string | null | undefined,
+  productBuyerFormJson: string | null | undefined,
+) {
+  return skuBuyerFormJson?.trim() ? skuBuyerFormJson : productBuyerFormJson ?? null;
+}
