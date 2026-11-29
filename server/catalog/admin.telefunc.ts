@@ -7,7 +7,7 @@ import { formatCentsAsYuan, parseAmountToCents } from "@/lib/payment-utils";
 import { sanitizeProductDescription } from "./product-description";
 import { card, category, order, productV2, productSku, supplierBinding } from "@/database/drizzle/schema";
 import { assertSupplierSkuPublishable } from "@/server/supplier/eligibility";
-
+import { normalizeBuyerFormForSave } from "@/lib/buyer-form";
 
 
 type DeliveryType = "CARD_AUTO" | "FIXED_CARD" | "MANUAL" | "EXPRESS" | "SUPPLIER";
@@ -120,7 +120,7 @@ async function internalOnGetProductAdminDetail(input: { id: number }) {
   const [record] = await db.select().from(productV2).where(eq(productV2.id, input.id)).limit(1);
   if (!record) appError("PRODUCT_NOT_FOUND");
   const [sku] = await db.select({ id: productSku.id, name: productSku.name, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType }).from(productSku).where(and(eq(productSku.productId, record.id), eq(productSku.status, "ACTIVE"))).orderBy(asc(productSku.sort), asc(productSku.id)).limit(1);
-  const skus = await db.select({ id: productSku.id, name: productSku.name, price: productSku.price, status: productSku.status, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType, fixedDeliveryContent: productSku.fixedDeliveryContent, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy, sort: productSku.sort, regionalPricesJson: productSku.regionalPricesJson }).from(productSku).where(eq(productSku.productId, record.id)).orderBy(asc(productSku.sort), asc(productSku.id));
+  const skus = await db.select({ id: productSku.id, name: productSku.name, price: productSku.price, buyerFormJson: productSku.buyerFormJson, status: productSku.status, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType, fixedDeliveryContent: productSku.fixedDeliveryContent, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy, sort: productSku.sort, regionalPricesJson: productSku.regionalPricesJson }).from(productSku).where(eq(productSku.productId, record.id)).orderBy(asc(productSku.sort), asc(productSku.id));
   const [inventory] = sku?.fulfillmentSource === "LOCAL" && sku.deliveryType === "CARD_AUTO"
     ? await db.select({ available: count() }).from(card).where(and(eq(card.productSkuId, sku.id), eq(card.status, "UNUSED")))
     : [];
@@ -586,3 +586,62 @@ async function internalOnDeleteProductSku(input: { id: number }) {
 export const onSetProductStatus = telefuncAction(internalOnSetProductStatus);
 export const onSaveProductSku = telefuncAction(internalOnSaveProductSku);
 export const onDeleteProductSku = telefuncAction(internalOnDeleteProductSku);
+async function internalOnSaveProductSkuBuyerForm(input: {
+  skuId: number;
+  buyerFormJson: string | null;
+}) {
+  const { db } = getAdminDb();
+
+  if (
+    !input ||
+    !Number.isInteger(input.skuId) ||
+    input.skuId < 1
+  ) {
+    appError("PRODUCT_SKU_ID_INVALID");
+  }
+
+  if (
+    input.buyerFormJson !== null &&
+    typeof input.buyerFormJson !== "string"
+  ) {
+    appError("BUYER_FORM_JSON_INVALID");
+  }
+
+  const raw = input.buyerFormJson?.trim() ?? "";
+
+  if (raw.length > 20_000) {
+    appError("BUYER_FORM_JSON_INVALID");
+  }
+
+  if (raw) {
+    try {
+      JSON.parse(raw);
+    } catch {
+      appError("BUYER_FORM_JSON_INVALID");
+    }
+  }
+
+  const buyerFormJson = normalizeBuyerFormForSave(raw || null);
+
+  const [saved] = await db
+    .update(productSku)
+    .set({
+      buyerFormJson,
+      updatedAt: new Date(),
+    })
+    .where(eq(productSku.id, input.skuId))
+    .returning({
+      id: productSku.id,
+      buyerFormJson: productSku.buyerFormJson,
+    });
+
+  if (!saved) {
+    appError("PRODUCT_SKU_NOT_FOUND");
+  }
+
+  return saved;
+}
+
+export const onSaveProductSkuBuyerForm = telefuncAction(
+  internalOnSaveProductSkuBuyerForm,
+);
