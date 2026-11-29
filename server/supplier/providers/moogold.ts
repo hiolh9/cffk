@@ -4,7 +4,10 @@ import { decimalToMinor } from "../money";
 import type { SupplierPurchaseResult } from "../schema";
 import { supplierFetchJson } from "./http";
 import type { SupplierAdapter, SupplierProduct, SupplierPurchaseContext, SupplierSku } from "./types";
-import type { BuyerFormField } from "@/lib/buyer-form";
+import type {
+  BuyerFormField,
+  BuyerFormFieldOption,
+} from "@/lib/buyer-form";
 
 /**
  * Official category IDs from MooGold API documentation (list_product.category_id).
@@ -142,7 +145,128 @@ function unwrap(body: unknown): Record<string, unknown> {
   }
   return isRec(cur) ? cur : {};
 }
+/**
+ * Parse MooGold Server List responses.
+ *
+ * Supports:
+ * 1. Object mappings: { "Asia": "asia", "Europe": "europe" }
+ * 2. Array mappings: [{ server_name: "Asia", server_id: "asia" }]
+ * 3. Wrapped responses: { data: [...] }, { result: {...} }
+ *
+ * MooGold does not expose a universal buyer-field schema.
+ * This parser only creates a Server field when actual options are returned.
+ */
+function parseServerOptions(body: unknown): BuyerFormFieldOption[] {
+  const options: BuyerFormFieldOption[] = [];
+  const seen = new Set<string>();
 
+  const add = (labelValue: unknown, optionValue: unknown) => {
+    const label = asStr(labelValue);
+    const value = asStr(optionValue);
+
+    if (!label || !value) return;
+
+    const signature = `${label}\u0000${value}`;
+    if (seen.has(signature)) return;
+
+    seen.add(signature);
+    options.push({ label, value });
+  };
+
+  const visit = (value: unknown, depth = 0): void => {
+    if (depth > 6 || value == null) return;
+
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (isRec(item)) {
+          const label = pick(item, [
+            "server_name",
+            "serverName",
+            "name",
+            "label",
+            "server",
+            "title",
+            "post_title",
+          ]);
+
+          const optionValue =
+            pick(item, [
+              "server_id",
+              "serverId",
+              "id",
+              "value",
+              "code",
+              "slug",
+            ]) ?? label;
+
+          if (label && optionValue) {
+            add(label, optionValue);
+          } else {
+            visit(item, depth + 1);
+          }
+        } else {
+          const scalar = asStr(item);
+          if (scalar) add(scalar, scalar);
+        }
+      }
+
+      return;
+    }
+
+    if (!isRec(value)) return;
+
+    const nestedKeys = new Set([
+      "servers",
+      "serverlist",
+      "options",
+      "items",
+      "list",
+      "data",
+      "result",
+    ]);
+
+    const nestedEntries = Object.entries(value).filter(([key, nested]) => {
+      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
+      return nestedKeys.has(normalizedKey) &&
+        (Array.isArray(nested) || isRec(nested));
+    });
+
+    if (nestedEntries.length) {
+      for (const [, nested] of nestedEntries) {
+        visit(nested, depth + 1);
+      }
+      return;
+    }
+
+    for (const [label, raw] of Object.entries(value)) {
+      const normalizedKey = label.toLowerCase();
+
+      if (
+        [
+          "success",
+          "ok",
+          "message",
+          "msg",
+          "status",
+          "error",
+          "err_message",
+        ].includes(normalizedKey)
+      ) {
+        continue;
+      }
+
+      if (typeof raw === "string" || typeof raw === "number") {
+        add(label, raw);
+      } else if (Array.isArray(raw) || isRec(raw)) {
+        visit(raw, depth + 1);
+      }
+    }
+  };
+
+  visit(body);
+
+  return options;
+}
 function isDone(s: string): boolean {
   return ["completed", "complete", "success", "successful", "delivered", "done", "finished", "1"].includes(s);
 }
@@ -368,28 +492,36 @@ export class MoogoldAdapter implements SupplierAdapter {
     if (cached && now - cached.at < MOOGOLD_DETAIL_CACHE_TTL_MS) return cached.product;
 
     const product = await this.detailWithRetry(productId, categoryId!, knownShell?.name);
-    // MooGold exposes server options through a separate endpoint. Keep it best-effort:
-    // products without server selection remain usable with a simple User ID field.
-    const buyerFields: BuyerFormField[] = categoryId === 50 ? [{
-      key: "user_id",
-      label: "User ID",
-      type: "text",
-      required: true,
-      placeholder: "Enter the account / player User ID",
-      supplierKey: "User ID",
-      passToSupplier: true,
-    }] : [];
+        // User ID is the known default for MooGold direct top-ups.
+    // It is not assumed for every other product category.
+    const buyerFields: BuyerFormField[] =
+      categoryId === 50
+        ? [
+            {
+              key: "user_id",
+              label: "User ID",
+              type: "text",
+              required: true,
+              placeholder: "Enter the account / player User ID",
+              supplierKey: "User ID",
+              passToSupplier: true,
+              autoGenerated: true,
+            },
+          ]
+        : [];
+
+    // Server List is a product-level endpoint.
+    // Do not restrict detection to category 50.
     try {
-      if (categoryId !== 50) throw new Error("Server List is only used for direct top-ups");
       const serverBody = await this.reqFlat("product/server_list", {
-        product_id: /^\d+$/.test(productId) ? Number(productId) : productId,
+        product_id: /^\d+$/.test(productId)
+          ? Number(productId)
+          : productId,
       });
-      const serverRecord = unwrap(serverBody);
-      const serverOptions = Object.entries(serverRecord)
-        .filter(([label, value]) => label && (typeof value === "string" || typeof value === "number"))
-        .map(([label, value]) => ({ label, value: String(value) }))
-        .filter((option) => option.value.trim());
-      if (serverOptions.length) {
+
+      const serverOptions = parseServerOptions(serverBody);
+
+      if (serverOptions.length > 0) {
         buyerFields.push({
           key: "server",
           label: "Server",
@@ -399,11 +531,14 @@ export class MoogoldAdapter implements SupplierAdapter {
           supplierKey: "Server",
           passToSupplier: true,
           options: serverOptions,
+          autoGenerated: true,
         });
       }
     } catch {
-      // Server List is optional in MooGold; merchant can add product-specific fields manually.
+      // Server List is optional.
+      // A failed or unsupported endpoint must not block product import.
     }
+
     product.buyerFields = buyerFields;
     sharedDetailCache.set(cacheKey, { at: this.input.now?.() ?? Date.now(), product });
     if (sharedDetailCache.size > 5_000) {
