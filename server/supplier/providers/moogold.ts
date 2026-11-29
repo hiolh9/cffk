@@ -366,7 +366,7 @@ function parseMooGoldBuyerFields(...sources: unknown[]): BuyerFormField[] {
 }
 
 function isUnsupportedValidationMessage(message: string) {
-  return /(?:\b(?:this\s+)?product\b.{0,80}\b(?:does not|doesn't|do not|don't)\s+support\b.{0,30}\b(?:validate|validation)\b|\b(?:validate|validation)\b.{0,80}\b(?:not supported|unsupported)\b|\b(?:not supported|unsupported)\b.{0,60}\b(?:validate|validation)\b)/i.test(message);
+  return /(?:\bproduct\b.{0,80}\b(?:does not|doesn't|do not|don't)\s+support\b.{0,30}\b(?:validate|validation)\b|\b(?:validate|validation)\b.{0,80}\b(?:not supported|unsupported|not available)\b.{0,40}\b(?:for|on)\s+(?:this\s+)?product\b|\bproduct\b.{0,80}\b(?:validate|validation)\b.{0,40}\b(?:not supported|unsupported)\b)/i.test(message);
 }
 
 function isInvalidAccountMessage(message: string) {
