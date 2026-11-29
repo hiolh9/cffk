@@ -8,6 +8,7 @@ export type PublicSku = {
   id: number;
   name: string;
   price: string;
+  buyerFormJson: string | null;
   currency: StoreCurrency;
   deliveryType: "CARD_AUTO" | "FIXED_CARD" | "MANUAL" | "EXPRESS" | "SUPPLIER";
   physicalStock: number | null;
@@ -109,7 +110,9 @@ export async function getPublicProductDetail(
       id: productSku.id,
       name: productSku.name,
       price: productSku.price,
+      
       regionalPricesJson: productSku.regionalPricesJson,
+      buyerFormJson: productSku.buyerFormJson,
       deliveryType: productSku.deliveryType,
       physicalStock: productSku.physicalStock,
       minBuy: productSku.minBuy,
@@ -126,6 +129,7 @@ export async function getPublicProductDetail(
         id: sku.id,
         name: sku.name,
         price: resolved.price,
+        buyerFormJson: sku.buyerFormJson,
         currency: resolved.currency,
         deliveryType: sku.deliveryType,
         physicalStock: sku.physicalStock,
