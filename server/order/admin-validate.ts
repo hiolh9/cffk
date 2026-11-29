@@ -8,6 +8,7 @@ import { supplierAccount, supplierBinding, productSku, productV2 } from "@/datab
 import { mapBuyerFormValuesToSupplier, parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { createSupplierAdapterFromAccount } from "@/server/supplier/providers/factory";
 import { MoogoldAdapter } from "@/server/supplier/providers/moogold";
+import { normalizeMooGoldValidationOutcome } from "@/server/supplier/validation-result";
 import { appError } from "@/lib/app-error";
 
 export function normalizeAdminContactEmail(raw: string | undefined | null): string {
@@ -27,7 +28,7 @@ export async function assertAdminSupplierValidate(
 ) {
   const db = createDrizzleDb(database);
   const [sku] = await db
-    .select({ id: productSku.id, productId: productSku.productId, fulfillmentSource: productSku.fulfillmentSource })
+    .select({ id: productSku.id, productId: productSku.productId, fulfillmentSource: productSku.fulfillmentSource, skuBuyerFormJson: productSku.buyerFormJson })
     .from(productSku)
     .where(eq(productSku.id, productSkuId))
     .limit(1);
@@ -41,7 +42,10 @@ export async function assertAdminSupplierValidate(
 
   const [product] = await db.select({ buyerFormJson: productV2.buyerFormJson })
     .from(productV2).where(eq(productV2.id, sku.productId)).limit(1);
-  const definition = parseBuyerFormJson(product?.buyerFormJson);
+  const buyerFormJson = sku.skuBuyerFormJson?.trim()
+    ? sku.skuBuyerFormJson
+    : product?.buyerFormJson;
+  const definition = parseBuyerFormJson(buyerFormJson);
   let checkedFields: Record<string, string>;
   try {
     checkedFields = validateBuyerFormValues(definition, filled);
@@ -75,7 +79,7 @@ export async function assertAdminSupplierValidate(
     .limit(5);
   if (!accounts.length) appError("SUPPLIER_ACCOUNT_MISSING");
 
-  const productId = String(binding.upstreamSkuId || binding.upstreamProductId).trim();
+  const productId = String(binding.upstreamProductId ?? "").trim();
   if (!productId) appError("UPSTREAM_PRODUCT_MISSING");
 
   let lastMessage = "Account validation failed";
@@ -84,8 +88,16 @@ export async function assertAdminSupplierValidate(
       const adapter = await createSupplierAdapterFromAccount(account);
       if (!(adapter instanceof MoogoldAdapter)) continue;
       const result = await adapter.validateAccount({ productId, fields: supplierFields });
-      if (result.ok) return { skipped: false as const, username: result.username, message: result.message };
-      lastMessage = result.message;
+      const outcome = normalizeMooGoldValidationOutcome(result);
+      if (outcome.ok) {
+        return {
+          skipped: outcome.skip,
+          ...(outcome.validation === "unsupported" ? { reason: "unsupported" as const } : {}),
+          ...(outcome.username ? { username: outcome.username } : {}),
+          message: outcome.message,
+        };
+      }
+      lastMessage = outcome.message;
       appError("SUPPLIER_VALIDATE_FAILED");
     } catch (e) {
       if (e && typeof e === "object" && "code" in e) throw e;
