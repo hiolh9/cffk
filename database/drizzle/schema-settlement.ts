@@ -235,6 +235,7 @@ export const acctGeneralLedger = sqliteTable(
       ],
     }).notNull(),
     description: text("description").notNull(),
+    bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
     /** Positive = inflow, negative = outflow */
     amountMyr: real("amountMyr").notNull(),
     isTaxDeductible: integer("isTaxDeductible", { mode: "boolean" }).notNull().default(false),
