@@ -363,7 +363,7 @@ export async function createPersonalPurchase(
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
   const purchaseOrderRef = input.supplierOrderRef?.trim() || null;
-  const [sale] = await db.select({ orderId: acctSale.orderId, cogsMyr: acctSale.cogsMyr })
+  const [sale] = await db.select({ orderId: acctSale.orderId })
     .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
   if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
   const journalEntryId = makeId("JRN");
