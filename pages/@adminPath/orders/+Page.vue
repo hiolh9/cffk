@@ -159,7 +159,7 @@
                         </div>
                         <p class="shrink-0 text-sm font-semibold tabular-nums">RM {{ Number(purchase.amountMyr).toFixed(2) }}</p>
                       </div>
-                      <p class="mt-2 text-muted-foreground">{{ purchase.currency }} {{ Number(purchase.originalAmount).toFixed(2) }} × {{ Number(purchase.exchangeRateToMyr).toFixed(4) }} · 发票 {{ purchase.invoiceRef || '无' }}</p>
+                      <p class="mt-2 text-muted-foreground">{{ purchase.currency }} {{ Number(purchase.originalAmount).toFixed(2) }} × {{ Number(purchase.exchangeRateToMyr).toFixed(4) }} · 发票 {{ purchase.invoiceRef || '无' }} · {{ purchase.isTaxDeductible ? '税前可扣除' : '税务加回' }}</p>
                       <p v-if="purchase.receiptUrl" class="mt-1 break-all text-muted-foreground">凭证：{{ purchase.receiptUrl }}</p>
                       <div v-if="purchase.paidBy === 'OWNER'" class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                         <span>已报销 RM {{ Number(purchase.reimbursementMyr).toFixed(2) }} · 未报销 RM {{ Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr)).toFixed(2) }}</span>
@@ -205,6 +205,7 @@
                       </Select>
                       <Input v-model="purchaseForm.invoiceRef" placeholder="发票号 / 订单凭证编号" />
                       <Input v-model="purchaseForm.receiptUrl" placeholder="凭证 URL（可选）" class="sm:col-span-2" />
+                      <label class="flex items-center gap-2 text-xs sm:col-span-2"><input v-model="purchaseForm.isTaxDeductible" type="checkbox" /> 该采购成本可作为业务税前扣除（请按真实用途与凭证判断）</label>
                       <Textarea v-model="purchaseForm.notes" rows="2" placeholder="备注，例如剪映会员开通账号或购买内容" class="sm:col-span-2" />
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -296,6 +297,7 @@ const purchaseForm = reactive({
   invoiceRef: "",
   receiptUrl: "",
   notes: "",
+  isTaxDeductible: true,
 });
 const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
 const filters = reactive<{ query: string; status: "" | Order["status"]; deliveryStatus: "" | Order["deliveryStatus"]; startDate: string; endDate: string }>({ query: "", status: "", deliveryStatus: "", startDate: "", endDate: "" });
@@ -330,6 +332,7 @@ function resetPurchaseForm() {
     invoiceRef: "",
     receiptUrl: "",
     notes: "",
+    isTaxDeductible: true,
   });
 }
 
@@ -361,6 +364,7 @@ async function savePersonalPurchase() {
       invoiceRef: purchaseForm.invoiceRef || undefined,
       receiptUrl: purchaseForm.receiptUrl || undefined,
       notes: purchaseForm.notes || undefined,
+      isTaxDeductible: purchaseForm.isTaxDeductible,
     }));
     toast.success("采购成本已记录；个人垫付已计入 Owner Current Account");
     resetPurchaseForm();
