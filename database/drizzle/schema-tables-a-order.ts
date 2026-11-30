@@ -25,6 +25,7 @@ export const order = sqliteTable(
     addressSnapshotJson: text("addressSnapshotJson"),
     paymentProvider: text("paymentProvider").notNull(),
     paymentChannel: text("paymentChannel"),
+    depositBankAccountId: text("depositBankAccountId"),
     fulfillmentSourceSnapshot: text("fulfillmentSourceSnapshot", { enum: ["LOCAL", "SUPPLIER"] }).notNull().default("LOCAL"),
     deliveryTypeSnapshot: text("deliveryTypeSnapshot", {
       enum: ["CARD_AUTO", "FIXED_CARD", "MANUAL", "EXPRESS", "SUPPLIER"],
