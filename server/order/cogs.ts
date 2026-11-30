@@ -3,7 +3,7 @@
  * Record / update order COGS (manual Taobao or supplier live cost).
  * P&L uses cogsAmountMyrCents (actual MYR outflow). Optional CNY + BNM for FX bridge.
  */
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, like } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 import { acctGeneralLedger, acctSale } from "@/database/drizzle/schema-settlement";
@@ -197,7 +197,17 @@ export async function recordPersonalOrderCogs(
     actorUserId: input.actorUserId,
     fxDateMs: input.purchaseDateMs,
   });
-  const entryId = `OWNER-COGS-${input.orderId}`;
+  // Adopt one matching legacy manual COGS row rather than creating a second
+  // expense when the same Taobao purchase was previously recorded by hand.
+  const legacyMatches = await db.select({
+    entryId: acctGeneralLedger.entryId,
+  }).from(acctGeneralLedger).where(and(
+    eq(acctGeneralLedger.type, "Cogs_Personal_Advance"),
+    isNull(acctGeneralLedger.relatedOrderPk),
+    like(acctGeneralLedger.description, `%${orderKey}%`),
+  )).limit(3);
+  if (legacyMatches.length > 1) throw new Error("COGS_MULTIPLE_LEGACY_ENTRIES");
+  const entryId = legacyMatches[0]?.entryId ?? `OWNER-COGS-${input.orderId}`;
   const now = new Date();
   await db.insert(acctGeneralLedger).values({
     entryId,
