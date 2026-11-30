@@ -205,8 +205,26 @@ export async function repairHistoricalAcctSales(database: D1Database) {
     const [settlement] = await db.select().from(acctSettlement)
       .where(eq(acctSettlement.settlementId, settlementId)).limit(1);
     if (!settlement) continue;
+    const preSettlementAdjustments = await db.select({
+      orderId: acctAdjustment.orderId,
+      revenueReversalMyr: acctAdjustment.revenueReversalMyr,
+    }).from(acctAdjustment).where(and(
+      inArray(acctAdjustment.orderId, linkedOrderIds),
+      sql`${acctAdjustment.settlementId} IS NULL`,
+    ));
+    const reversedByOrder = new Map<string, number>();
+    for (const adjustment of preSettlementAdjustments) {
+      reversedByOrder.set(
+        adjustment.orderId,
+        (reversedByOrder.get(adjustment.orderId) ?? 0) + Number(adjustment.revenueReversalMyr),
+      );
+    }
+    const netRevenues = linkedSales.map((sale, index) => {
+      const orderId = linkedOrderIds[index]!;
+      return round2(Math.max(0, Number(sale.revenueMyr) - (reversedByOrder.get(orderId) ?? 0)));
+    });
     const totals = computeSettlementTotals({
-      revenuesMyr: linkedSales.map((sale) => sale.revenueMyr),
+      revenuesMyr: netRevenues,
       bankReceivedMyr: settlement.bankReceivedMyr,
       gatewayFeeMyr: settlement.gatewayFeeMyr,
     });
