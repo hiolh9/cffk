@@ -8,7 +8,7 @@ import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push
 import { parseTelegramProviderConfig, sendTelegramPush } from "@/server/push/telegram-provider";
 import { buildSmtpMessage, buildSmtpTransport, parseEmailApiSuccessResponse, PUSH_MAX_ATTEMPTS, pushRetryDelayMs, renderPushTemplate, smtpSendError } from "@/lib/push-utils";
 import { sanitizeDatabaseLogText } from "@/server/database-log-sanitizer";
-import { ensureOrderInvoiceNo } from "@/server/accounting/invoice";
+import { ensureOrderDocuments } from "@/server/accounting/documents";
 
 import type { PushChannel, PushDispatchInput, PushDispatchResult, PushRecipient } from "./types";
 
@@ -692,9 +692,39 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   if (!record) return null;
 
   let invoiceNo = record.invoiceNo || "";
-  if (record.paymentStatus === "PAID" && !invoiceNo) {
-    invoiceNo = (await ensureOrderInvoiceNo(database, orderId)) || "";
-    if (!invoiceNo) throw new Error("ORDER_INVOICE_NUMBER_UNAVAILABLE");
+  let receiptNo = "";
+  let invoiceDetails = "";
+  let receiptDetails = "";
+  if (record.paymentStatus === "PAID") {
+    const issued = await ensureOrderDocuments(database, orderId);
+    invoiceNo = issued.invoiceNo || "";
+    receiptNo = issued.receiptNo || "";
+    if (!invoiceNo || !receiptNo) throw new Error("ORDER_DOCUMENT_NUMBER_UNAVAILABLE");
+    const invoice = issued.documents.find((document) => document.documentType === "INVOICE");
+    const receipt = issued.documents.find((document) => document.documentType === "RECEIPT");
+    const invoiceContent = invoice ? JSON.parse(invoice.contentJson) as Record<string, unknown> : {};
+    const receiptContent = receipt ? JSON.parse(receipt.contentJson) as Record<string, unknown> : {};
+    const seller = (invoiceContent.seller || {}) as Record<string, unknown>;
+    invoiceDetails = [
+      "Invoice No: " + invoiceNo,
+      "Invoice Date: " + formatInvoiceDate(record.paidAt || record.createdAt),
+      "Order No: " + record.orderNo,
+      "Seller: " + String(seller.businessName || settings?.siteName || "Sparkpay Digital Services"),
+      "Description: " + record.productName + (record.productSkuName ? " — " + record.productSkuName : ""),
+      "Quantity: " + record.quantity,
+      "Total: " + amountFormatted,
+      String(invoiceContent.sstLabel || "No SST charged on this document"),
+    ].join("\\n");
+    receiptDetails = [
+      "Receipt No: " + receiptNo,
+      "Receipt Date: " + formatInvoiceDate(record.paidAt || record.createdAt),
+      "Invoice No: " + invoiceNo,
+      "Order No: " + record.orderNo,
+      "Payment Method: " + String(receiptContent.paymentMethod || "Not provided"),
+      "Payment Reference: " + String(receiptContent.paymentReference || "Not provided"),
+      "Amount Received: " + amountFormatted,
+      "Receiving Bank: " + String(receiptContent.receivingBank || ""),
+    ].join("\\n");
   }
 
   const currency = (record.currency || "MYR").toUpperCase();
@@ -733,6 +763,11 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
     orderNo: record.orderNo,
     invoiceNo,
     invoiceDate: formatInvoiceDate(record.paidAt || record.createdAt),
+    receiptNo,
+    receiptDate: formatInvoiceDate(record.paidAt || record.createdAt),
+    paymentReference: record.paymentReference || "Not provided",
+    invoiceDetails,
+    receiptDetails,
     contactEmail: record.contactEmail || "Not provided",
     productName: record.productName,
     productSku: record.productSkuName || "",

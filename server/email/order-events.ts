@@ -32,7 +32,19 @@ export async function enqueueOrderEvent(
 async function dispatchEvent(database: D1Database, runtime: EmailRuntime, event: typeof orderEvent.$inferSelect) {
   const variables = await orderPushVariables(database, event.orderId);
   if (!variables) throw new Error("ORDER_PUSH_VARIABLES_UNAVAILABLE");
-  const payload = { ...variables, ...(event.errorMessage ? { errorMessage: event.errorMessage } : {}) };
+  const payload = {
+    ...variables,
+    ...(event.scene === "DELIVERY_SUCCESS" ? {
+      invoiceNo: "",
+      invoiceDate: "",
+      receiptNo: "",
+      receiptDate: "",
+      invoiceDetails: "",
+      receiptDetails: "",
+      paymentReference: "",
+    } : {}),
+    ...(event.errorMessage ? { errorMessage: event.errorMessage } : {}),
+  };
   const source = `order-event:${event.id}`;
   if (event.scene === "DELIVERY_FAILED" || event.scene === "PAYMENT_EXCEPTION") {
     return dispatchPush(database, runtime, {
