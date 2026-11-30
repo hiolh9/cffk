@@ -2,7 +2,7 @@
  * server/accounting/supplier-wallet.ts
  *
  * Prepaid supplier wallet (e.g. MooGold):
- *   Opening + Top-ups + Refunds - API COGS - Platform fees = Closing
+ *   Opening + Top-ups + Refunds - API COGS - Manual portal deductions - Platform fees = Closing
  *
  * Top-ups:
  *   Prepayment                  — company bank funds the wallet
@@ -41,6 +41,7 @@ export type GlWalletType =
   | "Prepayment"
   | "Prepayment_Personal_Advance"
   | "Prepayment_Refund"
+  | "Prepayment_Consumption"
   | "Expense"
   | "Platform_Fee"
   | "Prepayment_Topup";
@@ -400,19 +401,19 @@ async function sumApiCogsMyr(
       cogsAmountMyrCents: order.cogsAmountMyrCents,
       cogsSource: order.cogsSource,
       fulfillmentModeSnapshot: order.fulfillmentModeSnapshot,
-      state: supplierOrder.state,
       provider: supplierBinding.provider,
     })
     .from(supplierOrder)
     .innerJoin(order, eq(order.id, supplierOrder.orderId))
     .innerJoin(supplierBinding, eq(supplierBinding.id, supplierOrder.supplierBindingId))
-    .where(and(...conditions, eq(supplierOrder.state, "supplied")));
+    .where(and(...conditions));
 
   let sum = 0;
   for (const row of rows) {
     if (key !== "all" && row.provider.toLowerCase() !== key) continue;
     // A supplier task left behind by a safe MANUAL override is not an API debit.
-    if (row.state !== "supplied" || row.fulfillmentModeSnapshot === "MANUAL") continue;
+    // Other AUTO states remain included because the supplier may already have charged.
+    if (row.fulfillmentModeSnapshot === "MANUAL") continue;
     if (row.cogsSource !== "LOCAL_PREPAID") continue;
     const cents = Number(row.cogsAmountMyrCents ?? 0);
     if (Number.isFinite(cents) && cents > 0) sum += cents / 100;
