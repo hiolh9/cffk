@@ -73,3 +73,5 @@ CREATE INDEX `acctPersonalPurchase_date_idx` ON `acctPersonalPurchase` (`purchas
 ALTER TABLE `acctSettlement` ADD COLUMN `gatewayAccountId` text REFERENCES `acctAccount`(`accountId`) ON DELETE RESTRICT;
 ALTER TABLE `acctSettlement` ADD COLUMN `bankAccountId` text REFERENCES `acctAccount`(`accountId`) ON DELETE RESTRICT;
 ALTER TABLE `acctSettlement` ADD COLUMN `payoutReference` text;
+
+CREATE UNIQUE INDEX `acctPersonalPurchase_supplier_ref_unique` ON `acctPersonalPurchase` (`supplierName`, `supplierOrderRef`) WHERE `supplierOrderRef` IS NOT NULL AND `supplierOrderRef` <> '';
