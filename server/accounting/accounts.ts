@@ -391,9 +391,6 @@ export async function createPersonalPurchase(
       input.isTaxDeductible ? 1 : 0, 0, null, now.getTime(), input.createdBy ?? null, now.getTime(),
     ),
     database.prepare(
-      "UPDATE acctSale SET cogsMyr = COALESCE(cogsMyr, 0) + ?, updatedAt = ? WHERE orderId = ?",
-    ).bind(amountMyr, now.getTime(), sale.orderId),
-    database.prepare(
       "UPDATE `order` SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, updatedAt = ? WHERE id = ?",
     ).bind(Math.round(amountMyr * 100), now.getTime(), source.id),
   ];
