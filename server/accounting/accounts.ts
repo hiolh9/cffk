@@ -224,11 +224,31 @@ export async function writeBalancedJournal(
 
 export async function recordPaidSaleJournal(
   database: D1Database,
-  input: { orderId: string; gatewayProvider: string | null; transactionDate: Date; revenueMyr: number; createdBy?: string | null },
+  input: {
+    orderId: string;
+    gatewayProvider: string | null;
+    transactionDate: Date;
+    revenueMyr: number;
+    directBankAccountId?: string | null;
+    createdBy?: string | null;
+  },
 ) {
-  const provider = input.gatewayProvider || "UNKNOWN";
-  const gatewayAccountId = await ensureGatewayClearingAccount(database, provider);
   const revenueAccountId = await ensureSystemAccount(database, "SYS-SALES-REVENUE");
+  let receivingAccountId: string;
+  let receivingMemo: string;
+  if (input.directBankAccountId) {
+    const db = createDrizzleDb(database);
+    const [bank] = await db.select({ accountId: acctAccount.accountId, accountType: acctAccount.accountType, isActive: acctAccount.isActive })
+      .from(acctAccount).where(eq(acctAccount.accountId, input.directBankAccountId)).limit(1);
+    if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+      throw new Error("ACCOUNT_DIRECT_DEPOSIT_BANK_INVALID");
+    }
+    receivingAccountId = bank.accountId;
+    receivingMemo = "Direct customer bank transfer received";
+  } else {
+    receivingAccountId = await ensureGatewayClearingAccount(database, input.gatewayProvider || "UNKNOWN");
+    receivingMemo = "Gateway funds pending payout";
+  }
   return writeBalancedJournal(database, {
     entryDate: input.transactionDate,
     sourceType: "PAID_SALE",
@@ -236,7 +256,7 @@ export async function recordPaidSaleJournal(
     description: `Customer payment for order ${input.orderId}`,
     createdBy: input.createdBy,
     lines: [
-      { accountId: gatewayAccountId, debitMyr: input.revenueMyr, memo: "Gateway funds pending payout" },
+      { accountId: receivingAccountId, debitMyr: input.revenueMyr, memo: receivingMemo },
       { accountId: revenueAccountId, creditMyr: input.revenueMyr, memo: "Net customer amount charged" },
     ],
   });
