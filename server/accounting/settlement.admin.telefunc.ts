@@ -13,6 +13,7 @@ import {
   listAcctSettlements,
   listUnsettledAcctSales,
   markAcctSaleRefundOrVoid,
+  repairHistoricalAcctSales,
 } from "./settlement";
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
@@ -234,6 +235,20 @@ export const onMarkAcctSaleRefundOrVoid = telefuncAction(async (input: {
     }
     throw cause;
   }
+});
+
+
+export const onRepairHistoricalAcctSales = telefuncAction(async () => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const result = await repairHistoricalAcctSales(database);
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "ACCT_HISTORICAL_SALES_REPAIR",
+    entityType: "acctSale",
+    entityId: "all-linked-orders",
+    after: result,
+  });
+  return result;
 });
 
 export const onBackfillAcctSales = telefuncAction(async () => {
