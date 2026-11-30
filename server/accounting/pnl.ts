@@ -2,6 +2,7 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
   acctGeneralLedger,
+  acctFinancialAccount,
   acctPnLSnapshot,
   acctSale,
   acctSettlement,
@@ -79,6 +80,11 @@ export type MonthlyPnL = {
    * Includes Expense + Expense_Personal_Advance when isTaxDeductible.
    */
   glExpensesMyr: number;
+  /** Book expenses that are deductible / non-deductible for tax review. */
+  taxDeductibleExpensesMyr: number;
+  nonDeductibleExpensesMyr: number;
+  /** Cumulative Owner Current Account balance through the end of this month. */
+  ownerAdvanceBalanceMyr: number;
   /** Signed SUM of Type=Other_Income amountMyr (inflows positive). */
   otherIncomeMyr: number;
   realisedFxGainLossMyr: number;
@@ -148,6 +154,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to)));
 
   let glExpenseSumSigned = 0;
+  let deductibleExpenseSumSigned = 0;
+  let nonDeductibleExpenseSumSigned = 0;
   let otherIncomeSumSigned = 0;
   let ownerDrawingsMyr = 0;
   let prepaymentsMyr = 0;
@@ -162,14 +170,18 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     if (!Number.isFinite(amt)) continue;
     switch (row.type) {
       case "Expense":
-        if (row.isTaxDeductible) glExpenseSumSigned += amt;
-        break;
       case "Expense_Personal_Advance":
-        if (row.isTaxDeductible) glExpenseSumSigned += amt;
-        ownerAdvanceMyr += Math.abs(amt);
+        // Book P&L always includes business expenses. Tax deductibility is a
+        // separate tax adjustment and must not hide non-deductible book costs.
+        glExpenseSumSigned += amt;
+        if (row.isTaxDeductible) deductibleExpenseSumSigned += amt;
+        else nonDeductibleExpenseSumSigned += amt;
+        if (row.type === "Expense_Personal_Advance") ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Cogs_Personal_Advance":
-        cogsPersonalAdvanceMyr += Math.abs(amt);
+        // Linked order costs are already mirrored to acctSale.cogsMyr. Count
+        // them for owner-current-account balance, but not a second time as COGS.
+        if (row.relatedOrderPk == null) cogsPersonalAdvanceMyr += Math.abs(amt);
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
@@ -212,7 +224,18 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   glExpenseSumSigned = round2(glExpenseSumSigned);
   otherIncomeSumSigned = round2(otherIncomeSumSigned);
   const glExpensesMyr = round2(Math.abs(glExpenseSumSigned));
+  const taxDeductibleExpensesMyr = round2(Math.abs(deductibleExpenseSumSigned));
+  const nonDeductibleExpensesMyr = round2(Math.abs(nonDeductibleExpenseSumSigned));
   const otherIncomeMyr = otherIncomeSumSigned;
+  const ownerHistory = await db.select({ type: acctGeneralLedger.type, amountMyr: acctGeneralLedger.amountMyr })
+    .from(acctGeneralLedger).where(lt(acctGeneralLedger.entryDate, to));
+  let ownerAdvanceBalanceMyr = 0;
+  for (const row of ownerHistory) {
+    const amount = Math.abs(Number(row.amountMyr) || 0);
+    if (row.type === "Expense_Personal_Advance" || row.type === "Cogs_Personal_Advance" || row.type === "Prepayment_Personal_Advance") ownerAdvanceBalanceMyr += amount;
+    else if (row.type === "Reimburse_Owner") ownerAdvanceBalanceMyr -= amount;
+  }
+  ownerAdvanceBalanceMyr = round2(ownerAdvanceBalanceMyr);
   const operatingExpensesMyr = round2(glExpensesMyr + gatewayFeesMyr);
 
   const netProfitMyr = round2(
@@ -227,6 +250,9 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     gatewayFeesMyr,
     operatingExpensesMyr,
     glExpensesMyr,
+    taxDeductibleExpensesMyr,
+    nonDeductibleExpensesMyr,
+    ownerAdvanceBalanceMyr,
     otherIncomeMyr,
     realisedFxGainLossMyr,
     netProfitMyr,
@@ -284,7 +310,9 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `  of which Personal-Advance COGS,${-pnl.cogsPersonalAdvanceMyr},acctGeneralLedger Cogs_Personal_Advance`,
     `Gross Profit,${pnl.grossProfitMyr},Revenue - COGS`,
     `Less: Gateway Fees,${-pnl.gatewayFeesMyr},acctSettlement Gateway_Fee_MYR`,
-    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},Expense + Expense_Personal_Advance (tax-deductible)`,
+    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},All book expenses regardless of tax treatment`,
+    `  Tax-deductible expenses,${-pnl.taxDeductibleExpensesMyr},For tax adjustment schedule`,
+    `  Non-deductible expenses,${-pnl.nonDeductibleExpensesMyr},Book expense retained; add back for tax as applicable`,
     `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income`,
     `Add/Less: Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr},acctSettlement Realised_FX`,
     `Net Profit,${pnl.netProfitMyr},Gross - Expenses + Other Income + FX`,
@@ -295,7 +323,8 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `Prepayment Refunds,${pnl.excluded.prepaymentRefundsMyr},Supplier wallet credit`,
     `Capital Injection,${pnl.excluded.capitalInjectionMyr},Equity`,
     `Asset Transfer,${pnl.excluded.assetTransferMyr},Balance sheet only`,
-    `Owner Advance (net change),${pnl.excluded.ownerAdvanceMyr},Liability; Reimburse_Owner never hits P&L`,
+    `Owner Current Account (month movement),${pnl.excluded.ownerAdvanceMyr},Owner funding less reimbursements`,
+    `Owner Current Account (closing balance),${pnl.ownerAdvanceBalanceMyr},Cumulative balance through month end`,
   ];
   return lines.join("\n");
 }
@@ -310,6 +339,13 @@ export async function createGlEntry(
     amountMyr: number;
     isTaxDeductible?: boolean;
     actorUserId?: string | null;
+    relatedOrderPk?: number | null;
+    externalRef?: string | null;
+    originalCurrency?: string | null;
+    originalAmount?: number | null;
+    exchangeRate?: number | null;
+    paymentChannel?: string | null;
+    cashAccountId?: string | null;
   },
 ) {
   const db = createDrizzleDb(database);
@@ -318,6 +354,17 @@ export async function createGlEntry(
   const desc = input.description.trim();
   if (!desc) throw new Error("GL_DESCRIPTION_REQUIRED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) throw new Error("GL_AMOUNT_INVALID");
+  const positiveTypes: GlType[] = ["Other_Income", "Capital_Injection", "Prepayment_Refund"];
+  const negativeTypes: GlType[] = ["Owner_Drawing", "Expense", "Prepayment", "Expense_Personal_Advance", "Cogs_Personal_Advance", "Reimburse_Owner", "Prepayment_Personal_Advance"];
+  if (positiveTypes.includes(type) && input.amountMyr < 0) throw new Error("GL_SIGN_INVALID");
+  if (negativeTypes.includes(type) && input.amountMyr > 0) throw new Error("GL_SIGN_INVALID");
+  if (input.relatedOrderPk != null && (!Number.isSafeInteger(input.relatedOrderPk) || input.relatedOrderPk <= 0)) throw new Error("GL_ORDER_LINK_INVALID");
+  if (input.originalAmount != null && (!Number.isFinite(input.originalAmount) || input.originalAmount < 0)) throw new Error("GL_ORIGINAL_AMOUNT_INVALID");
+  if (input.exchangeRate != null && (!Number.isFinite(input.exchangeRate) || input.exchangeRate <= 0)) throw new Error("GL_EXCHANGE_RATE_INVALID");
+  if (input.cashAccountId) {
+    const [cashAccount] = await db.select().from(acctFinancialAccount).where(eq(acctFinancialAccount.accountId, input.cashAccountId)).limit(1);
+    if (!cashAccount || cashAccount.accountType !== "BANK" || !cashAccount.isActive) throw new Error("GL_CASH_ACCOUNT_INVALID");
+  }
 
   let deductible = Boolean(input.isTaxDeductible);
   if (input.isTaxDeductible === undefined) {
@@ -351,6 +398,13 @@ export async function createGlEntry(
     entryDate: d,
     type,
     description: desc,
+    relatedOrderPk: input.relatedOrderPk ?? null,
+    externalRef: input.externalRef?.trim() || null,
+    originalCurrency: input.originalCurrency?.trim().toUpperCase() || null,
+    originalAmount: input.originalAmount ?? null,
+    exchangeRate: input.exchangeRate ?? null,
+    paymentChannel: input.paymentChannel?.trim() || null,
+    cashAccountId: input.cashAccountId ?? null,
     amountMyr: round2(input.amountMyr),
     isTaxDeductible: deductible,
     createdAt: now,
