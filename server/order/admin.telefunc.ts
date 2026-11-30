@@ -125,6 +125,7 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
   }).from(order).where(eq(order.id, input.orderId)).limit(1);
   if (!record) appError("ORDER_NOT_FOUND");
   if (record.deliveryStatus === "DELIVERED") appError("ORDER_ALREADY_DELIVERED");
+  let stoppedSupplierTask = false;
   if (input.mode === "MANUAL") {
     if (record.paymentStatus !== "PAID") appError("ORDER_NOT_PAID");
 
@@ -157,6 +158,7 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
         isNull(supplierOrder.submittedAt),
       )).returning({ id: supplierOrder.id });
       if (!stopped.length) appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
+      stoppedSupplierTask = true;
     }
   }
 
@@ -179,7 +181,7 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
     before: { fulfillmentMode: record.fulfillmentMode },
     after: {
       fulfillmentMode: input.mode,
-      stoppedUnsubmittedSupplierTask: input.mode === "MANUAL",
+      stoppedUnsubmittedSupplierTask: stoppedSupplierTask,
     },
   });
   return { ok: true, mode: input.mode };
