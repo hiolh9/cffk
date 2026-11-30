@@ -42,7 +42,7 @@
             </select>
             <Input v-model="accountForm.name" placeholder="名称，例如 Fiuu / Maybank" />
             <Input v-if="accountForm.accountType === 'GATEWAY'" v-model="accountForm.providerKey" placeholder="系统网关标识（需与订单一致）" />
-            <Input v-model="accountForm.currency" placeholder="币种，例如 MYR" />
+            <div class="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm text-muted-foreground">账户记账币种：MYR</div>
             <Input v-model.number="accountForm.openingBalanceMyr" type="number" step="0.01" placeholder="期初余额 MYR" />
             <Input v-model="accountForm.openingBalanceDate" type="date" />
           </div>
@@ -430,6 +430,11 @@ function toggleSelection(row: SaleRow) {
   const selected = selectedSales.value;
   if (selectedIds.value.includes(row.orderId)) {
     selectedIds.value = selectedIds.value.filter((id) => id !== row.orderId);
+    const remaining = selectedSales.value[0];
+    const matched = remaining
+      ? financialAccounts.value.find((account) => account.accountType === "GATEWAY" && account.isActive && account.providerKey === remaining.gatewayProvider)
+      : null;
+    form.gatewayAccountId = matched?.accountId ?? "";
     return;
   }
   const first = selected[0];
@@ -453,7 +458,7 @@ async function createAccount() {
       accountType: accountForm.accountType,
       name: accountForm.name,
       providerKey: accountForm.accountType === "GATEWAY" ? accountForm.providerKey.trim() : undefined,
-      currency: accountForm.currency,
+      currency: "MYR",
       openingBalanceMyr: Number(accountForm.openingBalanceMyr),
       openingBalanceDate: new Date(accountForm.openingBalanceDate).toISOString(),
     }));
