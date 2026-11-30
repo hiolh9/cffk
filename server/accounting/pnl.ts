@@ -2,6 +2,8 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
   acctGeneralLedger,
+  acctJournalEntry,
+  acctJournalLine,
   acctPnLSnapshot,
   acctSale,
   acctSettlement,
@@ -223,6 +225,24 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     if (row.type === "Reimburse_Owner") return balance - amount;
     return balance;
   }, 0);
+
+  // New structured personal purchases and reimbursements use the journal
+  // subledger instead of legacy free-text GL entries. Add their running balance.
+  const ownerJournalRows = await db
+    .select({
+      debitMyr: acctJournalLine.debitMyr,
+      creditMyr: acctJournalLine.creditMyr,
+    })
+    .from(acctJournalLine)
+    .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId))
+    .where(and(
+      eq(acctJournalLine.accountId, "SYS-OWNER-CURRENT"),
+      lt(acctJournalEntry.entryDate, to),
+    ));
+  ownerAdvanceMyr += ownerJournalRows.reduce(
+    (balance, row) => balance + Number(row.creditMyr || 0) - Number(row.debitMyr || 0),
+    0,
+  );
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
   const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
