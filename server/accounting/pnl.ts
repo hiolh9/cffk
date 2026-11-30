@@ -118,13 +118,14 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   const sales = await db
     .select({
-      revenue: sql<number>`coalesce(sum(${acctSale.revenueMyr}), 0)`,
+      // Partial refunds remain revenue net of the refunded amount; a void has no sales revenue.
+      revenue: sql<number>`coalesce(sum(case when ${acctSale.status} = 'Voided' then 0 else max(0, ${acctSale.revenueMyr} - coalesce(${acctSale.refundMyr}, 0)) end), 0)`,
+      // Fulfillment COGS remains an expense even when the customer is refunded.
       cogs: sql<number>`coalesce(sum(${acctSale.cogsMyr}), 0)`,
     })
     .from(acctSale)
     .where(
       and(
-        eq(acctSale.status, "Success"),
         gte(acctSale.transactionDate, from),
         lt(acctSale.transactionDate, to),
       ),
