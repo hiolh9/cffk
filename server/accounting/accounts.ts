@@ -14,6 +14,8 @@ export type JournalLineInput = {
 const SYSTEM_ACCOUNTS = [
   ["SYS-SALES-REVENUE", "SALES_REVENUE", "Sales Revenue"],
   ["SYS-COGS", "COGS", "Cost of Goods Sold"],
+  ["SYS-OPERATING-EXPENSE", "OPERATING_EXPENSE", "Operating Expenses"],
+  ["SYS-SUPPLIER-PREPAID", "SUPPLIER_PREPAID", "Supplier Prepaid Assets"],
   ["SYS-GATEWAY-FEE", "GATEWAY_FEE", "Gateway Fees"],
   ["SYS-OTHER-INCOME", "OTHER_INCOME", "Other Income"],
   ["SYS-FX-GAIN", "FX_GAIN", "Realised FX Gain"],
