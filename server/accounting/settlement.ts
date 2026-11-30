@@ -318,7 +318,6 @@ export async function markAcctSaleRefundOrVoid(
   const status = input.type === "VOID" ? "Voided" : "Refunded";
   const saleRevenueAccountId = await ensureSystemAccount(database, "SYS-SALES-REVENUE");
   const fxLossAccountId = await ensureSystemAccount(database, "SYS-FX-LOSS");
-  const fxGainAccountId = await ensureSystemAccount(database, "SYS-FX-GAIN");
   const gatewayAccountId = link?.gatewayAccountId
     || await ensureGatewayClearingAccount(database, sale.gatewayProvider || "UNKNOWN");
 
