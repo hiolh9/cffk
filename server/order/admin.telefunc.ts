@@ -315,7 +315,11 @@ async function internalOnRecordManualDelivery(input: {
       updatedAt: new Date(),
     }).where(eq(order.id, record.id));
   }
-  await notifyOrderEmailEvents(database, runtime);
+  try {
+    await notifyOrderEmailEvents(database, runtime);
+  } catch (cause) {
+    console.error("manual-delivery-notification", cause);
+  }
   return { ok: true };
 }
 
