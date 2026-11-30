@@ -122,6 +122,115 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
   return { orderId, revenueMyr, discountMyr, rate, already: false as const };
 }
 
+
+/**
+ * Repair historical acctSale rows using the order's actual captured amount.
+ * This is safe to re-run. Settlements are recalculated from their immutable
+ * order links so old coupon amounts cannot remain as fake realised FX losses.
+ */
+export async function repairHistoricalAcctSales(database: D1Database) {
+  const db = createDrizzleDb(database);
+  const rows = await db.select({
+    orderId: acctSale.orderId,
+    sourceOrderPk: acctSale.sourceOrderPk,
+    transactionDate: acctSale.transactionDate,
+    storedAmount: acctSale.originalAmount,
+    storedRate: acctSale.transactionFxRate,
+    storedRevenueMyr: acctSale.revenueMyr,
+    storedDiscount: acctSale.discountAmountOriginal,
+    storedDiscountMyr: acctSale.discountMyr,
+    currency: order.currency,
+    capturedAmountMinor: order.amount,
+    discountAmountMinor: order.discountAmount,
+    paymentProvider: order.paymentProvider,
+    paymentMethodKind: order.paymentMethodKind,
+  }).from(acctSale).innerJoin(order, eq(acctSale.sourceOrderPk, order.id));
+
+  let repaired = 0;
+  let unchanged = 0;
+  let skippedMissingFx = 0;
+  for (const row of rows) {
+    const currency = (row.currency || "MYR").toUpperCase();
+    const capturedAmount = majorFromCents(row.capturedAmountMinor, currency);
+    const discountAmount = majorFromCents(row.discountAmountMinor ?? 0, currency);
+    let rate = 1;
+    if (currency !== "MYR") {
+      try {
+        rate = (await resolveTransactionFxRate(database, currency, row.transactionDate.getTime())).rate;
+      } catch {
+        skippedMissingFx += 1;
+        continue;
+      }
+    }
+    const revenueMyr = round2(capturedAmount * rate);
+    const discountMyr = round2(discountAmount * rate);
+    const same = Number(row.storedAmount) === capturedAmount
+      && Number(row.storedRate) === rate
+      && Number(row.storedRevenueMyr) === revenueMyr
+      && Number(row.storedDiscount ?? 0) === discountAmount
+      && Number(row.storedDiscountMyr ?? 0) === discountMyr;
+    if (same) {
+      unchanged += 1;
+      continue;
+    }
+    await db.update(acctSale).set({
+      originalAmount: capturedAmount,
+      transactionFxRate: rate,
+      revenueMyr,
+      discountAmountOriginal: discountAmount,
+      discountMyr,
+      gatewayProvider: row.paymentProvider,
+      paymentMethodKind: row.paymentMethodKind ?? "GATEWAY",
+      updatedAt: new Date(),
+    }).where(eq(acctSale.orderId, row.orderId));
+    repaired += 1;
+  }
+
+  const settlementLinks = await db.select({
+    settlementId: acctSettlementOrder.settlementId,
+    orderId: acctSettlementOrder.orderId,
+  }).from(acctSettlementOrder);
+  const linksBySettlement = new Map<string, string[]>();
+  for (const link of settlementLinks) {
+    const current = linksBySettlement.get(link.settlementId) ?? [];
+    current.push(link.orderId);
+    linksBySettlement.set(link.settlementId, current);
+  }
+  let settlementsRecalculated = 0;
+  for (const [settlementId, linkedOrderIds] of linksBySettlement) {
+    if (!linkedOrderIds.length) continue;
+    const linkedSales = await db.select({ revenueMyr: acctSale.revenueMyr })
+      .from(acctSale).where(inArray(acctSale.orderId, linkedOrderIds));
+    if (linkedSales.length !== linkedOrderIds.length) continue;
+    const [settlement] = await db.select().from(acctSettlement)
+      .where(eq(acctSettlement.settlementId, settlementId)).limit(1);
+    if (!settlement) continue;
+    const totals = computeSettlementTotals({
+      revenuesMyr: linkedSales.map((sale) => sale.revenueMyr),
+      bankReceivedMyr: settlement.bankReceivedMyr,
+      gatewayFeeMyr: settlement.gatewayFeeMyr,
+    });
+    if (
+      Number(settlement.grossOrdersMyrTotal) !== totals.grossOrdersMyrTotal
+      || Number(settlement.realisedFxGainLoss) !== totals.realisedFxGainLoss
+    ) {
+      await db.update(acctSettlement).set({
+        grossOrdersMyrTotal: totals.grossOrdersMyrTotal,
+        realisedFxGainLoss: totals.realisedFxGainLoss,
+        updatedAt: new Date(),
+      }).where(eq(acctSettlement.settlementId, settlementId));
+      settlementsRecalculated += 1;
+    }
+  }
+  return {
+    scanned: rows.length,
+    repaired,
+    unchanged,
+    skippedMissingFx,
+    settlementsRecalculated,
+  };
+}
+
 /** Backfill acctSale for all PAID business orders missing a ledger row */
 export async function backfillAcctSalesFromPaidOrders(database: D1Database, limit = 500) {
   const db = createDrizzleDb(database);
