@@ -18,7 +18,7 @@ import {
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
-import { createAccountTransfer, createFinancialAccount, listFinancialAccounts } from "./accounts";
+import { createAccountTransfer, createFinancialAccount, listFinancialAccounts, listGatewayProviderKeys } from "./accounts";
 import { parseMalaysiaBusinessDate } from "./date";
 
 export const onListUnsettledAcctSales = telefuncAction(async () => {
@@ -122,8 +122,11 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
 
 export const onListAcctFinancialAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
-  const items = await listFinancialAccounts(database);
-  return { items };
+  const [items, providerKeys] = await Promise.all([
+    listFinancialAccounts(database),
+    listGatewayProviderKeys(database),
+  ]);
+  return { items, providerKeys };
 });
 
 export const onCreateAcctFinancialAccount = telefuncAction(async (input: {
