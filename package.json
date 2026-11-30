@@ -8,7 +8,7 @@
     "test": "bun test tests/core",
     "preview": "vike build && vike preview",
     "lint": "eslint .",
-    "db:generate": "drizzle-kit generate",
+    "db:generate": "drizzle-kit generate && bun run scripts/sync-d1-migrations.ts",
     "db:check": "drizzle-kit check",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
