@@ -32,7 +32,17 @@ function monthBounds(yearMonth: string): { from: Date; to: Date } {
   };
 }
 
-function csvEscape(v: unknown): string {
+
+function malaysiaMonthBounds(yearMonth: string): { from: Date; to: Date } {
+  const [y, m] = yearMonth.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) throw new Error("YEAR_MONTH_INVALID");
+  const malaysiaOffsetMs = 8 * 60 * 60 * 1000;
+  return {
+    from: new Date(Date.UTC(y, m - 1, 1) - malaysiaOffsetMs),
+    to: new Date(Date.UTC(y, m, 1) - malaysiaOffsetMs),
+  };
+}
+\nfunction csvEscape(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s = v instanceof Date ? v.toISOString() : String(v);
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
@@ -87,7 +97,7 @@ export async function buildMonthlyExportPack(
   const invoices = await db
     .select()
     .from(acctInvoice)
-    .where(and(gte(acctInvoice.issuedAt, from), lt(acctInvoice.issuedAt, to)))
+    .where(and(gte(acctInvoice.issuedAt, documentBounds.from), lt(acctInvoice.issuedAt, documentBounds.to)))
     .orderBy(acctInvoice.issuedAt);
   files.push({
     filename: `${prefix}-19_invoices.csv`,
@@ -115,7 +125,7 @@ export async function buildMonthlyExportPack(
   const receipts = await db
     .select()
     .from(acctReceipt)
-    .where(and(gte(acctReceipt.issuedAt, from), lt(acctReceipt.issuedAt, to)))
+    .where(and(gte(acctReceipt.issuedAt, documentBounds.from), lt(acctReceipt.issuedAt, documentBounds.to)))
     .orderBy(acctReceipt.issuedAt);
   files.push({
     filename: `${prefix}-17_receipts.csv`,
