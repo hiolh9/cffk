@@ -342,7 +342,7 @@ export async function createPersonalPurchase(
   const db = createDrizzleDb(database);
   const orderReference = input.orderReference.trim();
   if (!orderReference) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
-  const [source] = await db.select({ id: order.id, orderNo: order.orderNo, invoiceNo: order.invoiceNo })
+  const [source] = await db.select({ id: order.id, orderNo: order.orderNo, invoiceNo: order.invoiceNo, cogsAmountMyrCents: order.cogsAmountMyrCents })
     .from(order).where(or(eq(order.orderNo, orderReference), eq(order.invoiceNo, orderReference))).limit(1);
   if (!source) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
   const supplierName = input.supplierName.trim();
@@ -370,6 +370,10 @@ export async function createPersonalPurchase(
     cogsMyr: round2(Number(sale.cogsMyr || 0) + amountMyr),
     updatedAt: now,
   }).where(eq(acctSale.orderId, sale.orderId));
+  await db.update(order).set({
+    cogsAmountMyrCents: Math.round(Number(source.cogsAmountMyrCents || 0) + amountMyr * 100),
+    updatedAt: now,
+  }).where(eq(order.id, source.id));
 
   const journal = await writeBalancedJournal(database, {
     entryDate: input.purchaseDate,
