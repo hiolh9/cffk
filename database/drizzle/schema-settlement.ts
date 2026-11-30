@@ -52,6 +52,7 @@ export const acctSale = sqliteTable(
       .notNull()
       .default("Success"),
     gatewayProvider: text("gatewayProvider"),
+    paymentMethodKind: text("paymentMethodKind", { enum: ["GATEWAY", "DIRECT_TRANSFER"] }).notNull().default("GATEWAY"),
     gatewayRef: text("gatewayRef"),
     /** Actual customer-paid amount after coupon; originalAmount is net, not list price. */
     discountAmountOriginal: real("discountAmountOriginal").notNull().default(0),
