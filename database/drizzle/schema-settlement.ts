@@ -236,6 +236,7 @@ export const acctGeneralLedger = sqliteTable(
     }).notNull(),
     description: text("description").notNull(),
     bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
+    journalEntryId: text("journalEntryId").references(() => acctJournalEntry.entryId, { onDelete: "restrict" }),
     /** Positive = inflow, negative = outflow */
     amountMyr: real("amountMyr").notNull(),
     isTaxDeductible: integer("isTaxDeductible", { mode: "boolean" }).notNull().default(false),
@@ -246,6 +247,7 @@ export const acctGeneralLedger = sqliteTable(
   (table) => [
     index("acctGeneralLedger_entryDate_idx").on(table.entryDate),
     index("acctGeneralLedger_type_entryDate_idx").on(table.type, table.entryDate),
+    uniqueIndex("acctGeneralLedger_journalEntry_unique").on(table.journalEntryId).where(sql`${table.journalEntryId} IS NOT NULL`),
   ],
 );
 
