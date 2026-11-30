@@ -189,7 +189,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
@@ -266,6 +266,11 @@ const gl = reactive({
   relatedOrderPk: "",
   externalRef: "",
   cashAccountId: "",
+});
+
+watch(() => gl.type, (type) => {
+  const bankLinkedTypes: GlType[] = ["Expense", "Owner_Drawing", "Prepayment", "Capital_Injection", "Other_Income", "Reimburse_Owner"];
+  if (!bankLinkedTypes.includes(type)) gl.cashAccountId = "";
 });
 
 const taxDeductibleEditable = computed(
