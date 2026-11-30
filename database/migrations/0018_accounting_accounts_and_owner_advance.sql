@@ -13,6 +13,7 @@ CREATE TABLE `acctFinancialAccount` (
 CREATE INDEX `acctFinancialAccount_type_active_idx` ON `acctFinancialAccount` (`accountType`, `isActive`);
 CREATE UNIQUE INDEX `acctFinancialAccount_providerKey_unique` ON `acctFinancialAccount` (`providerKey`);
 
+ALTER TABLE `acctSale` ADD `paymentMethodKind` text NOT NULL DEFAULT 'GATEWAY';
 ALTER TABLE `acctSale` ADD `discountAmountOriginal` real NOT NULL DEFAULT 0;
 ALTER TABLE `acctSale` ADD `discountMyr` real NOT NULL DEFAULT 0;
 
