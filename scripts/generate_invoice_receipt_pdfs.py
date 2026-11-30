@@ -199,6 +199,9 @@ def build_document(
     tax = snapshot.get("tax") or {}
     if tax.get("sstApplicable") or tax.get("sstAmountMyrCents"):
         summary_rows.append([paragraph("SST", body), paragraph(money(tax.get("sstAmountMyrCents"), "MYR"), right)])
+    if tax.get("localTaxCollectedMyrCents"):
+        summary_rows.append([paragraph("Other tax collected", body),
+                             paragraph(money(tax.get("localTaxCollectedMyrCents"), "MYR"), right)])
     summary_rows.append([
         paragraph("TOTAL" if is_invoice else "AMOUNT RECEIVED", heading),
         paragraph(money(total_minor, currency), right),
