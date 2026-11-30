@@ -189,9 +189,12 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   customerIpCountry?: string | null;
   cardIssuingCountry?: string | null;
   bankAccountId?: string | null;
+  fulfillmentMode?: "AUTO" | "MANUAL";
 }) => {
   const { database, db, user, runtime } = await requireAdminSecure();
-  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");\n  const fulfillmentMode = input.fulfillmentMode ?? "AUTO";\n  if (fulfillmentMode !== "AUTO" && fulfillmentMode !== "MANUAL") appError("ORDER_INPUT_INVALID");
+  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+  const fulfillmentMode = input.fulfillmentMode ?? "AUTO";
+  if (fulfillmentMode !== "AUTO" && fulfillmentMode !== "MANUAL") appError("ORDER_INPUT_INVALID");
   const bankAccountId = input.bankAccountId?.trim() || "";
   if (!bankAccountId) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_REQUIRED");
   if (bankAccountId) {
@@ -259,7 +262,6 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     .insert(order)
     .values({
       orderNo,
-      invoiceNo,
       ownerUserId: user.id,
       productId: sku.productId,
       productSkuId: sku.id,
@@ -279,7 +281,9 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       depositBankAccountId: bankAccountId || null,
       paymentMethodKind: "DIRECT_TRANSFER",
       paymentFeeCents: 0,
-      fulfillmentModeSnapshot: fulfillmentMode,\n      manualFulfillmentNote: fulfillmentMode === "MANUAL" ? "Awaiting manual fulfilment via reseller portal." : null,\n      fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
+      fulfillmentModeSnapshot: fulfillmentMode,
+      manualFulfillmentNote: fulfillmentMode === "MANUAL" ? "Awaiting manual fulfilment via reseller portal." : null,
+      fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
       deliveryTypeSnapshot: sku.deliveryType,
       fixedDeliveryContentSnapshot: sku.fixedDeliveryContent,
       status: "PAID",
