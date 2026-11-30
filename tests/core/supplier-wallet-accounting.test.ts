@@ -5,6 +5,7 @@ import { test } from "bun:test";
 import {
   recordPrepaymentTopup,
   recordSupplierWalletRefund,
+  recordSupplierWalletManualDeduction,
 } from "../../server/accounting/supplier-wallet.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
@@ -91,6 +92,49 @@ test("supplier wallet refund is recorded as a positive prepaid asset credit and 
     assert.match(row?.description ?? "", /\[supplier:moogold\]/);
     assert.match(row?.description ?? "", /\[refund-ref:credit-42\]/);
     assert.match(row?.description ?? "", /CREDIT-42/);
+  } finally {
+    close();
+  }
+});
+
+test("manual supplier portal debit reduces the prepaid wallet once per upstream reference", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createLedgerTable(sqlite);
+    const input = {
+      entryDate: new Date("2026-11-30T12:00:00.000Z"),
+      amountMyr: 8.28,
+      supplierKey: "moogold",
+      supplierOrderRef: "MOO-ORDER-42",
+      orderId: 42,
+      createdBy: "admin-1",
+    };
+
+    const first = await recordSupplierWalletManualDeduction(database, input);
+    const retry = await recordSupplierWalletManualDeduction(database, input);
+
+    assert.equal(first.amountMyr, -8.28);
+    assert.equal(first.totalMyrForOrder, 8.28);
+    assert.equal(first.alreadyRecorded, false);
+    assert.equal(retry.amountMyr, -8.28);
+    assert.equal(retry.totalMyrForOrder, 8.28);
+    assert.equal(retry.alreadyRecorded, true);
+
+    const rows = sqlite.query(
+      "SELECT entryId, type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger",
+    ).all() as Array<{ entryId: string; type: string; description: string; amountMyr: number; isTaxDeductible: number }>;
+
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.type, "Prepayment_Consumption");
+    assert.equal(rows[0]?.amountMyr, -8.28);
+    assert.equal(rows[0]?.isTaxDeductible, 0);
+    assert.ok(rows[0]?.description.includes("[supplier:moogold]"));
+    assert.ok(rows[0]?.description.includes("[manual-order:42]"));
+
+    await assert.rejects(
+      () => recordSupplierWalletManualDeduction(database, { ...input, orderId: 43 }),
+      /SUPPLIER_MANUAL_REF_ALREADY_USED/,
+    );
   } finally {
     close();
   }

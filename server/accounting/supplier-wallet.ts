@@ -2,7 +2,7 @@
  * server/accounting/supplier-wallet.ts
  *
  * Prepaid supplier wallet (e.g. MooGold):
- *   Opening + Top-ups + Refunds - API COGS - Platform fees = Closing
+ *   Opening + Top-ups + Refunds - API COGS - Manual portal deductions - Platform fees = Closing
  *
  * Top-ups:
  *   Prepayment                  — company bank funds the wallet
@@ -41,6 +41,7 @@ export type GlWalletType =
   | "Prepayment"
   | "Prepayment_Personal_Advance"
   | "Prepayment_Refund"
+  | "Prepayment_Consumption"
   | "Expense"
   | "Platform_Fee"
   | "Prepayment_Topup";
@@ -159,7 +160,7 @@ export async function recordSupplierWalletRefund(
   const signed = amount > 0 ? amount : -amount;
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
-  const refundRef = input.refundRef?.trim().replace(/[\[\]]/g, "").slice(0, 160);
+  const refundRef = input.refundRef?.trim().replaceAll("[", "").replaceAll("]", "").slice(0, 160);
   const refTag = refundRef ? ` [refund-ref:${refundRef.toLowerCase()}]` : "";
   const desc =
     (input.description?.trim() || "Supplier prepaid wallet refund") +
@@ -179,6 +180,85 @@ export async function recordSupplierWalletRefund(
     updatedAt: now,
   });
   return { entryId, type: "Prepayment_Refund" as const, amountMyr: signed };
+}
+
+/**
+ * Record an operator-submitted supplier portal purchase against a local order.
+ * The upstream reference is the idempotency key, so a retried admin request
+ * cannot deduct the same supplier transaction twice.
+ */
+export async function recordSupplierWalletManualDeduction(
+  database: D1Database,
+  input: {
+    entryDate: Date;
+    amountMyr: number;
+    supplierKey: string;
+    supplierOrderRef: string;
+    orderId: number;
+    createdBy?: string | null;
+  },
+) {
+  const db = createDrizzleDb(database);
+  const amount = round2(Number(input.amountMyr));
+  const supplierKey = input.supplierKey.trim().toLowerCase();
+  const supplierOrderRef = input.supplierOrderRef.trim().replaceAll("[", "").replaceAll("]", "").slice(0, 160);
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(input.orderId) || input.orderId <= 0) {
+    throw new Error("SUPPLIER_MANUAL_DEDUCTION_INVALID");
+  }
+  if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey) || !supplierOrderRef) {
+    throw new Error("SUPPLIER_MANUAL_DEDUCTION_INVALID");
+  }
+
+  // Provider + normalized upstream reference gives this debit a stable,
+  // supplier-wide idempotency key (not merely a per-browser-submit token).
+  const entryId = `GL-MANUAL-SUPPLIER-${supplierKey}-${encodeURIComponent(supplierOrderRef.toLowerCase())}`;
+  const orderTag = `[manual-order:${input.orderId}]`;
+  const description = (
+    `Manual supplier portal purchase for local order ${input.orderId}, upstream ref ${supplierOrderRef} ` +
+    `[supplier:${supplierKey}] [manual-supplier-deduction] ${orderTag} ` +
+    `[manual-order-ref:${supplierOrderRef.toLowerCase()}]`
+  ).slice(0, 500);
+
+  const [existing] = await db.select({
+    entryId: acctGeneralLedger.entryId,
+    amountMyr: acctGeneralLedger.amountMyr,
+    description: acctGeneralLedger.description,
+  }).from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, entryId)).limit(1);
+
+  if (existing) {
+    const sameOrder = existing.description.includes(orderTag);
+    const sameAmount = Math.abs(Number(existing.amountMyr) + amount) < 0.005;
+    if (!sameOrder || !sameAmount) throw new Error("SUPPLIER_MANUAL_REF_ALREADY_USED");
+    const totalMyrForOrder = await sumManualSupplierDeductionsForOrder(database, input.orderId);
+    return { entryId, amountMyr: -amount, totalMyrForOrder, alreadyRecorded: true as const };
+  }
+
+  const now = new Date();
+  await db.insert(acctGeneralLedger).values({
+    entryId,
+    entryDate: input.entryDate,
+    type: "Prepayment_Consumption",
+    description,
+    amountMyr: -amount,
+    isTaxDeductible: false,
+    createdAt: now,
+    createdBy: input.createdBy ?? null,
+    updatedAt: now,
+  });
+
+  const totalMyrForOrder = await sumManualSupplierDeductionsForOrder(database, input.orderId);
+  return { entryId, amountMyr: -amount, totalMyrForOrder, alreadyRecorded: false as const };
+}
+
+async function sumManualSupplierDeductionsForOrder(database: D1Database, orderId: number): Promise<number> {
+  const db = createDrizzleDb(database);
+  const rows = await db.select({ amountMyr: acctGeneralLedger.amountMyr })
+    .from(acctGeneralLedger)
+    .where(and(
+      eq(acctGeneralLedger.type, "Prepayment_Consumption"),
+      sql`instr(lower(${acctGeneralLedger.description}), ${`[manual-order:${orderId}]`}) > 0`,
+    ));
+  return round2(rows.reduce((sum, row) => sum + Math.abs(Number(row.amountMyr) || 0), 0));
 }
 
 export async function recordPlatformFeeFromWallet(
@@ -217,7 +297,7 @@ async function sumGl(
   database: D1Database,
   yearMonth: string,
   supplierKey: string,
-  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund" | "manual_deduction",
 ): Promise<number> {
   const db = createDrizzleDb(database);
   const { from, to } = monthBounds(yearMonth);
@@ -239,9 +319,9 @@ async function sumGl(
   return sumGlRows(rows, kind);
 }
 
-function sumGlRows(
+export function sumGlRows(
   rows: Array<{ type: string; amountMyr: number; description: string }>,
-  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund" | "manual_deduction",
 ): number {
   let sum = 0;
   for (const r of rows) {
@@ -258,11 +338,14 @@ function sumGlRows(
       if (r.type === "Prepayment_Refund") sum += Math.abs(Number(r.amountMyr) || 0);
     } else if (kind === "platform_fee") {
       if (r.type === "Expense" && isPlatform) sum += Math.abs(Number(r.amountMyr) || 0);
+    } else if (kind === "manual_deduction") {
+      if (r.type === "Prepayment_Consumption") sum += Math.abs(Number(r.amountMyr) || 0);
     } else if (kind === "all_prepay") {
       if (
         r.type === "Prepayment" ||
         r.type === "Prepayment_Personal_Advance" ||
-        r.type === "Prepayment_Refund"
+        r.type === "Prepayment_Refund" ||
+        r.type === "Prepayment_Consumption"
       ) {
         sum += Math.abs(Number(r.amountMyr) || 0);
       }
@@ -275,7 +358,7 @@ async function sumGlBefore(
   database: D1Database,
   cutoff: Date,
   supplierKey: string,
-  kind: "topup" | "platform_fee" | "all_prepay" | "refund",
+  kind: "topup" | "platform_fee" | "all_prepay" | "refund" | "manual_deduction",
 ): Promise<number> {
   const db = createDrizzleDb(database);
   const rows = await db
@@ -317,6 +400,7 @@ async function sumApiCogsMyr(
     .select({
       cogsAmountMyrCents: order.cogsAmountMyrCents,
       cogsSource: order.cogsSource,
+      fulfillmentModeSnapshot: order.fulfillmentModeSnapshot,
       provider: supplierBinding.provider,
     })
     .from(supplierOrder)
@@ -327,6 +411,9 @@ async function sumApiCogsMyr(
   let sum = 0;
   for (const row of rows) {
     if (key !== "all" && row.provider.toLowerCase() !== key) continue;
+    // A supplier task left behind by a safe MANUAL override is not an API debit.
+    // Other AUTO states remain included because the supplier may already have charged.
+    if (row.fulfillmentModeSnapshot === "MANUAL") continue;
     if (row.cogsSource !== "LOCAL_PREPAID") continue;
     const cents = Number(row.cogsAmountMyrCents ?? 0);
     if (Number.isFinite(cents) && cents > 0) sum += cents / 100;
@@ -339,13 +426,14 @@ async function calculateWalletBalanceBefore(
   cutoff: Date,
   supplierKey: string,
 ): Promise<number> {
-  const [topups, refunds, platformFees, apiDeductions] = await Promise.all([
+  const [topups, refunds, platformFees, apiDeductions, manualDeductions] = await Promise.all([
     sumGlBefore(database, cutoff, supplierKey, "topup"),
     sumGlBefore(database, cutoff, supplierKey, "refund"),
     sumGlBefore(database, cutoff, supplierKey, "platform_fee"),
     sumApiCogsMyr(database, supplierKey, { to: cutoff }),
+    sumGlBefore(database, cutoff, supplierKey, "manual_deduction"),
   ]);
-  return round2(topups + refunds - platformFees - apiDeductions);
+  return round2(topups + refunds - platformFees - apiDeductions - manualDeductions);
 }
 
 export type WalletStatement = {
@@ -355,6 +443,7 @@ export type WalletStatement = {
   topupMyr: number;
   refundsMyr: number;
   apiDeductionsMyr: number;
+  manualDeductionsMyr: number;
   platformFeesMyr: number;
   closingBalanceMyr: number;
   formula: string;
@@ -376,7 +465,8 @@ export async function buildSupplierWalletStatement(
   const refundsMyr = await sumGl(database, yearMonth, supplierKey, "refund");
   const platformFeesMyr = await sumGl(database, yearMonth, supplierKey, "platform_fee");
   const apiDeductionsMyr = await sumApiCogsMyr(database, supplierKey, { from, to });
-  const closingBalanceMyr = round2(opening + topupMyr + refundsMyr - apiDeductionsMyr - platformFeesMyr);
+  const manualDeductionsMyr = await sumGl(database, yearMonth, supplierKey, "manual_deduction");
+  const closingBalanceMyr = round2(opening + topupMyr + refundsMyr - apiDeductionsMyr - manualDeductionsMyr - platformFeesMyr);
 
   return {
     yearMonth,
@@ -385,9 +475,10 @@ export async function buildSupplierWalletStatement(
     topupMyr,
     refundsMyr,
     apiDeductionsMyr,
+    manualDeductionsMyr,
     platformFeesMyr,
     closingBalanceMyr,
-    formula: "Closing = Opening + Top-ups + Refunds - API COGS - Platform fees",
+    formula: "Closing = Opening + Top-ups + Refunds - API COGS - Manual portal deductions - Platform fees",
   };
 }
 
@@ -441,6 +532,7 @@ export function formatWalletStatementText(s: WalletStatement): string {
     `(+) Top-up,${s.topupMyr.toFixed(2)}`,
     `(+) Refunds,${s.refundsMyr.toFixed(2)}`,
     `(-) API Deductions (COGS),${s.apiDeductionsMyr.toFixed(2)}`,
+    `(-) Manual Supplier Portal Deductions,${s.manualDeductionsMyr.toFixed(2)}`,
     `(-) Platform / Membership Fees,${s.platformFeesMyr.toFixed(2)}`,
     `Closing Balance,${s.closingBalanceMyr.toFixed(2)}`,
     s.formula,

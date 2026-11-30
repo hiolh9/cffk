@@ -28,6 +28,7 @@ import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
 import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
 import { parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
+import { isManualBankOrderQuantityAllowed } from "@/server/order/manual-bank-order";
 
 export const onListAccountingLedger = telefuncAction(async (input?: {
   startDate?: string;
@@ -192,7 +193,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   fulfillmentMode?: "AUTO" | "MANUAL";
 }) => {
   const { database, db, user, runtime } = await requireAdminSecure();
-  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+  if (!input?.productSkuId || !Number.isSafeInteger(input.quantity) || input.quantity < 1) appError("ORDER_INPUT_INVALID");
   const fulfillmentMode = input.fulfillmentMode ?? "AUTO";
   if (fulfillmentMode !== "AUTO" && fulfillmentMode !== "MANUAL") appError("ORDER_INPUT_INVALID");
   const bankAccountId = input.bankAccountId?.trim() || "";
@@ -233,7 +234,12 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       .limit(1);
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
-  if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
+  if (!isManualBankOrderQuantityAllowed({
+    quantity: input.quantity,
+    minBuy: sku.minBuy,
+    maxBuy: sku.maxBuy,
+    fulfillmentMode,
+  })) appError("PRODUCT_QUANTITY_INVALID");
   const buyerFormJson = resolveSupplierBuyerFormJson(sku.skuBuyerFormJson, sku.productBuyerFormJson);
   const buyerFormDefinition = parseBuyerFormJson(buyerFormJson);
   let buyerFormValues: Record<string, string>;

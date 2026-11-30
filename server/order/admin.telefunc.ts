@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
 import { and, count, desc, eq, gte, isNull, like, lt } from "drizzle-orm";
-import { acctPersonalPurchase, order, orderDelivery, paymentLog, supplierOrder } from "@/database/drizzle/schema";
+import { acctPersonalPurchase, order, orderDelivery, paymentLog, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import { dateBoundaryInTimezone } from "@/lib/site-timezone";
@@ -15,6 +15,7 @@ import { paymentRepository } from "@/server/payment/repository";
 import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { setOrderCogs } from "@/server/order/cogs";
+import { recordSupplierWalletManualDeduction } from "@/server/accounting/supplier-wallet";
 import { createPersonalPurchase, reimbursePersonalPurchase } from "@/server/accounting/personal-purchases";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { canSafelyStopSupplierOrderForManualFulfilment } from "./fulfillment-mode";
@@ -50,7 +51,7 @@ async function internalOnGetAdminOrders(input?: { query?: string; status?: Order
   }
   const where = conditions.length ? and(...conditions) : undefined;
   const [orders, totalRows] = await Promise.all([
-    db.select({ id: order.id, orderNo: order.orderNo, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, contactType: order.contactType, contactValue: order.contactValue, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, status: order.status, paymentStatus: order.paymentStatus, deliveryType: order.deliveryTypeSnapshot, fulfillmentMode: order.fulfillmentModeSnapshot, deliveryStatus: order.deliveryStatus, createdAt: order.createdAt, paidAt: order.paidAt, deliveredAt: order.deliveredAt }).from(order).where(where).orderBy(desc(order.createdAt), desc(order.id)).limit(pageSize).offset((page - 1) * pageSize),
+    db.select({ id: order.id, orderNo: order.orderNo, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, contactType: order.contactType, contactValue: order.contactValue, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, status: order.status, paymentStatus: order.paymentStatus, deliveryType: order.deliveryTypeSnapshot, fulfillmentMode: order.fulfillmentModeSnapshot, fulfillmentSource: order.fulfillmentSourceSnapshot, deliveryStatus: order.deliveryStatus, createdAt: order.createdAt, paidAt: order.paidAt, deliveredAt: order.deliveredAt }).from(order).where(where).orderBy(desc(order.createdAt), desc(order.id)).limit(pageSize).offset((page - 1) * pageSize),
     db.select({ value: count() }).from(order).where(where),
   ]);
   return { orders: orders.map((record) => ({ ...record, amount: formatCentsAsYuan(record.amount) })), total: totalRows[0]?.value ?? 0, page, pageSize };
@@ -187,7 +188,16 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
   return { ok: true, mode: input.mode };
 }
 
-async function internalOnRecordManualDelivery(input: { orderId: number; content: string; failed?: boolean; supplierReference?: string; note?: string }) {
+async function internalOnRecordManualDelivery(input: {
+  orderId: number;
+  content: string;
+  failed?: boolean;
+  supplierReference?: string;
+  supplierOrderReference?: string;
+  actualSupplierDebitMyr?: number;
+  supplierPurchaseDate?: string;
+  note?: string;
+}) {
   const { database, runtime, db, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
@@ -196,6 +206,90 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
   const [record] = await db.select().from(order).where(eq(order.id, input.orderId)).limit(1);
   if (!record) appError("ORDER_NOT_FOUND");
   if (record.paymentStatus !== "PAID") appError("ORDER_NOT_PAID");
+  if (record.deliveryStatus === "DELIVERED") appError("ORDER_ALREADY_DELIVERED");
+
+  const isSupplierOrder = record.fulfillmentSourceSnapshot === "SUPPLIER";
+  const hasSupplierPurchaseData =
+    input.actualSupplierDebitMyr !== undefined ||
+    Boolean(input.supplierOrderReference?.trim());
+
+  if (isSupplierOrder && record.fulfillmentModeSnapshot !== "MANUAL") {
+    appError("ORDER_MANUAL_FULFILMENT_ONLY");
+  }
+
+  if (isSupplierOrder) {
+    // A successful manual supplier fulfilment must include the actual wallet
+    // debit and upstream reference. For a failed customer delivery, these are
+    // optional because the supplier may not have charged; when supplied, they
+    // are still booked even though the customer delivery failed.
+    if (!input.failed || hasSupplierPurchaseData) {
+      const amountMyr = Number(input.actualSupplierDebitMyr);
+      const supplierOrderReference = input.supplierOrderReference?.trim() ?? "";
+      if (!Number.isFinite(amountMyr) || amountMyr <= 0 || !supplierOrderReference) {
+        appError("VALIDATION_FAILED");
+      }
+      if (!record.productSkuId) appError("SUPPLIER_BINDING_NOT_FOUND");
+
+      const [binding] = await db.select({
+        provider: supplierBinding.provider,
+      }).from(supplierBinding)
+        .where(eq(supplierBinding.productSkuId, record.productSkuId))
+        .orderBy(desc(supplierBinding.enabled), desc(supplierBinding.updatedAt))
+        .limit(1);
+      if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
+
+      const purchaseDateText = input.supplierPurchaseDate?.trim();
+      let purchaseDate = new Date();
+      if (purchaseDateText) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDateText)) appError("DATE_INVALID");
+        purchaseDate = new Date(`${purchaseDateText}T12:00:00.000Z`);
+        if (Number.isNaN(purchaseDate.getTime()) || purchaseDate.toISOString().slice(0, 10) !== purchaseDateText) {
+          appError("DATE_INVALID");
+        }
+      }
+
+      try {
+        const deduction = await recordSupplierWalletManualDeduction(database, {
+          entryDate: purchaseDate,
+          amountMyr,
+          supplierKey: binding.provider,
+          supplierOrderRef: supplierOrderReference,
+          orderId: record.id,
+          createdBy: adminUserId,
+        });
+        await setOrderCogs(database, {
+          orderId: record.id,
+          cogsAmountMyr: deduction.totalMyrForOrder,
+          cogsSource: "LOCAL_PREPAID",
+          note: `Manual supplier portal wallet debit: ${binding.provider} / ${supplierOrderReference}`,
+          actorUserId: adminUserId,
+        });
+        await writeAuditLog(database, {
+          actorUserId: adminUserId,
+          action: "MANUAL_SUPPLIER_WALLET_DEDUCTION",
+          entityType: "order",
+          entityId: String(record.id),
+          after: {
+            supplierKey: binding.provider,
+            supplierOrderReference,
+            actualSupplierDebitMyr: amountMyr,
+            cumulativeManualSupplierCostMyr: deduction.totalMyrForOrder,
+            alreadyRecorded: deduction.alreadyRecorded,
+          },
+        });
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "";
+        if (message === "SUPPLIER_MANUAL_REF_ALREADY_USED" || message === "SUPPLIER_MANUAL_DEDUCTION_INVALID") {
+          appError("VALIDATION_FAILED");
+        }
+        throw cause;
+      }
+    }
+  } else if (hasSupplierPurchaseData) {
+    // LOCAL/manual-logistics products must never create supplier-wallet entries.
+    appError("VALIDATION_FAILED");
+  }
+
   await db.insert(orderDelivery).values({
     orderId: record.id,
     deliveryType: "MANUAL",
@@ -206,7 +300,10 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
     createdAt: new Date(),
   });
   await db.update(order).set({
-    manualFulfillmentReference: input.supplierReference?.trim().slice(0, 200) || null,
+    manualFulfillmentReference:
+      input.supplierOrderReference?.trim().slice(0, 200) ||
+      input.supplierReference?.trim().slice(0, 200) ||
+      null,
     manualFulfillmentNote: input.note?.trim().slice(0, 2000) || null,
     updatedAt: new Date(),
   }).where(eq(order.id, record.id));
@@ -218,7 +315,11 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
       updatedAt: new Date(),
     }).where(eq(order.id, record.id));
   }
-  await notifyOrderEmailEvents(database, runtime);
+  try {
+    await notifyOrderEmailEvents(database, runtime);
+  } catch (cause) {
+    console.error("manual-delivery-notification", cause);
+  }
   return { ok: true };
 }
 

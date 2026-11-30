@@ -224,7 +224,20 @@
     <Dialog v-model:open="deliveryOpen" @update:open="onDeliveryOpenChange">
       <DialogContent class="grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden p-0" @interact-outside.prevent @escape-key-down.prevent>
         <DialogHeader class="border-b px-6 py-5 pr-14"><DialogTitle>处理发货</DialogTitle><DialogDescription>人工或物流订单填写发货内容；自动卡密订单执行恢复发货。</DialogDescription></DialogHeader>
-        <div class="min-h-0 overflow-y-auto px-6 py-5"><label class="grid gap-2 text-sm font-medium">发货内容<Textarea v-model="deliveryContent" rows="6" class="min-h-28 w-full" placeholder="人工发货说明、物流单号或物流信息" /></label><p class="mt-3 text-xs text-muted-foreground">标记失败不会占用成功发货快照，修正内容后可再次完成发货。</p></div>
+        <div class="min-h-0 overflow-y-auto px-6 py-5">
+          <label class="grid gap-2 text-sm font-medium">发货内容<Textarea v-model="deliveryContent" rows="6" class="min-h-28 w-full" placeholder="人工发货说明、物流单号或物流信息" /></label>
+          <div v-if="deliveryIsSupplier" class="mt-5 grid gap-3 rounded-lg border border-primary/20 bg-muted/30 p-3">
+            <div>
+              <p class="text-sm font-semibold">供应商实际采购记录</p>
+              <p class="mt-1 text-xs text-muted-foreground">只对 SUPPLIER 来源的人工履约订单启用。请按供应商后台实际扣掉的预付款金额填写；LOCAL 商品不会出现或写入这项账务。</p>
+            </div>
+            <label class="grid gap-1 text-sm">供应商实际扣款金额（MYR）<Input v-model.number="deliverySupplierDebitMyr" type="number" min="0.01" step="0.01" placeholder="例如 8.28" /></label>
+            <label class="grid gap-1 text-sm">供应商上游订单编号<Input v-model="deliverySupplierOrderReference" placeholder="填写供应商后台订单号 / Reference" /></label>
+            <label class="grid gap-1 text-sm">供应商下单日期<Input v-model="deliverySupplierPurchaseDate" type="date" /></label>
+            <p class="text-xs text-muted-foreground">同一供应商编号只会记账一次。若客户发货失败但供应商已经扣款，也可填写上述资料后选择「标记发货失败」，系统仍会记录真实扣款。</p>
+          </div>
+          <p class="mt-3 text-xs text-muted-foreground">标记失败不会占用成功发货快照，修正内容后可再次完成发货。</p>
+        </div>
         <DialogFooter class="flex flex-wrap border-t px-6 py-4"><Button :disabled="delivering" @click="completeDelivery">确认发货</Button><Button variant="outline" :disabled="delivering" @click="retryAutomatic">重试自动发货</Button><Button variant="destructive" :disabled="delivering" @click="markDeliveryFailed">标记发货失败</Button><Button variant="ghost" :disabled="delivering" @click="closeDelivery">取消</Button></DialogFooter>
       </DialogContent>
     </Dialog>
@@ -300,7 +313,7 @@ const purchaseForm = reactive({
   notes: "",
   isTaxDeductible: true,
 });
-const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
+const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref(""); const deliveryIsSupplier = ref(false); const deliverySupplierDebitMyr = ref<number | undefined>(undefined); const deliverySupplierOrderReference = ref(""); const deliverySupplierPurchaseDate = ref(localDateToday());
 const filters = reactive<{ query: string; status: "" | Order["status"]; deliveryStatus: "" | Order["deliveryStatus"]; startDate: string; endDate: string }>({ query: "", status: "", deliveryStatus: "", startDate: "", endDate: "" });
 const dateRange = computed({ get: () => ({ start: filters.startDate, end: filters.endDate }), set: (value: { start: string; end: string }) => { filters.startDate = value.start; filters.endDate = value.end; } });
 async function loadOrders() { loading.value = true; try { const result = await runTelefunc(() => onGetAdminOrders({ page: page.value, pageSize: pageSize.value, ...(filters.query ? { query: filters.query } : {}), ...(filters.status ? { status: filters.status } : {}), ...(filters.deliveryStatus ? { deliveryStatus: filters.deliveryStatus } : {}), ...(filters.startDate ? { startDate: filters.startDate } : {}), ...(filters.endDate ? { endDate: filters.endDate } : {}) }), { errorMessage: "读取订单失败，请稍后重试。" }); orders.value = result.orders; total.value = result.total; page.value = result.page; } finally { loading.value = false; } }
@@ -409,11 +422,83 @@ async function showDetail(orderId: number) { detail.value = await runTelefunc(()
 async function closeOrder(orderId: number) { try { await runTelefunc(() => onCloseAdminOrder({ orderId }), { successMessage: "订单已关闭，已释放预占资源。" }); await loadOrders(); if (detail.value?.order.id === orderId) await showDetail(orderId); } catch { /* runTelefunc already displayed the error toast. */ } }
 function openReplenish(order: Order) { if (replenishingOrderId.value !== null) return; replenishTarget.value = order; replenishDialogOpen.value = true; }
 async function confirmReplenish() { const target = replenishTarget.value; if (!target || replenishingOrderId.value !== null) return; replenishingOrderId.value = target.id; try { await runTelefunc(() => onReplenishAdminOrder({ orderId: target.id }), { successMessage: "补单成功，订单已按支付成功处理。" }); replenishDialogOpen.value = false; await loadOrders(); if (detail.value?.order.id === target.id) await showDetail(target.id); } catch { /* runTelefunc already displayed the error toast. */ } finally { replenishingOrderId.value = null; replenishTarget.value = null; } }
-function openDelivery(orderId: number) { deliveryOrderId.value = orderId; deliveryContent.value = ""; deliveryOpen.value = true; }
-function closeDelivery() { deliveryOpen.value = false; deliveryOrderId.value = null; deliveryContent.value = ""; }
+function localDateToday() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+function openDelivery(orderId: number) {
+  const target = orders.value.find((item) => item.id === orderId);
+  deliveryOrderId.value = orderId;
+  deliveryContent.value = "";
+  deliveryIsSupplier.value = target?.fulfillmentSource === "SUPPLIER";
+  deliverySupplierDebitMyr.value = undefined;
+  deliverySupplierOrderReference.value = "";
+  deliverySupplierPurchaseDate.value = localDateToday();
+  deliveryOpen.value = true;
+}
+function closeDelivery() {
+  deliveryOpen.value = false;
+  deliveryOrderId.value = null;
+  deliveryContent.value = "";
+  deliveryIsSupplier.value = false;
+  deliverySupplierDebitMyr.value = undefined;
+  deliverySupplierOrderReference.value = "";
+  deliverySupplierPurchaseDate.value = localDateToday();
+}
 function onDeliveryOpenChange(open: boolean) { if (!open && !delivering.value) closeDelivery(); }
-async function completeDelivery() { if (!deliveryOrderId.value) return; delivering.value = true; try { await runTelefunc(() => onRecordManualDelivery({ orderId: deliveryOrderId.value!, content: deliveryContent.value }), { successMessage: "订单已完成发货。" }); closeDelivery(); await loadOrders(); } catch { /* runTelefunc already displayed the error toast. */ } finally { delivering.value = false; } }
-async function markDeliveryFailed() { if (!deliveryOrderId.value) return; delivering.value = true; try { await runTelefunc(() => onRecordManualDelivery({ orderId: deliveryOrderId.value!, content: deliveryContent.value, failed: true }), { successMessage: "已标记发货失败。" }); closeDelivery(); await loadOrders(); } catch { /* runTelefunc already displayed the error toast. */ } finally { delivering.value = false; } }
+function supplierPurchasePayload() {
+  return {
+    actualSupplierDebitMyr: Number(deliverySupplierDebitMyr.value),
+    supplierOrderReference: deliverySupplierOrderReference.value.trim(),
+    supplierPurchaseDate: deliverySupplierPurchaseDate.value || undefined,
+  };
+}
+async function completeDelivery() {
+  if (!deliveryOrderId.value) return;
+  if (deliveryIsSupplier.value && (
+    !Number.isFinite(Number(deliverySupplierDebitMyr.value)) ||
+    Number(deliverySupplierDebitMyr.value) <= 0 ||
+    !deliverySupplierOrderReference.value.trim()
+  )) {
+    toast.error("供应商人工履约必须填写实际扣款金额和上游订单编号");
+    return;
+  }
+  delivering.value = true;
+  try {
+    const supplierData = deliveryIsSupplier.value ? supplierPurchasePayload() : {};
+    await runTelefunc(() => onRecordManualDelivery({
+      orderId: deliveryOrderId.value!,
+      content: deliveryContent.value,
+      ...supplierData,
+    }), { successMessage: deliveryIsSupplier.value ? "人工发货已完成，供应商扣款与 COGS 已记录。" : "订单已完成发货。" });
+    closeDelivery();
+    await loadOrders();
+  } catch { /* runTelefunc already displayed the error toast. */ } finally { delivering.value = false; }
+}
+async function markDeliveryFailed() {
+  if (!deliveryOrderId.value) return;
+  const hasSupplierDebit = deliverySupplierDebitMyr.value !== undefined || Boolean(deliverySupplierOrderReference.value.trim());
+  if (deliveryIsSupplier.value && hasSupplierDebit && (
+    !Number.isFinite(Number(deliverySupplierDebitMyr.value)) ||
+    Number(deliverySupplierDebitMyr.value) <= 0 ||
+    !deliverySupplierOrderReference.value.trim()
+  )) {
+    toast.error("如供应商已经扣款，请同时填写实际扣款金额和上游订单编号；否则可留空标记失败");
+    return;
+  }
+  delivering.value = true;
+  try {
+    const supplierData = deliveryIsSupplier.value && hasSupplierDebit ? supplierPurchasePayload() : {};
+    await runTelefunc(() => onRecordManualDelivery({
+      orderId: deliveryOrderId.value!,
+      content: deliveryContent.value,
+      failed: true,
+      ...supplierData,
+    }), { successMessage: "已标记发货失败；已填写的供应商实际扣款也已记账。" });
+    closeDelivery();
+    await loadOrders();
+  } catch { /* runTelefunc already displayed the error toast. */ } finally { delivering.value = false; }
+}
 async function retryAutomatic() { if (!deliveryOrderId.value) return; await retrySupplierOrAutomatic(deliveryOrderId.value, "自动发货已完成。", "自动发货尚未完成，请检查订单和卡密库存。"); }
 async function retrySupplierOrder(orderId: number) { await retrySupplierOrAutomatic(orderId, "供应商订单已提交处理。", "供应商订单尚未完成发货，请查看供应商订单详情。"); }
 async function retrySupplierOrAutomatic(orderId: number, successMessage: string, errorMessage: string) { delivering.value = true; try { await runTelefunc(() => onRetryAutomaticDelivery({ orderId }), { successMessage, errorMessage }); closeDelivery(); await loadOrders(); } catch { /* runTelefunc already displayed the error toast. */ } finally { delivering.value = false; } }
