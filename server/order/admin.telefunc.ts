@@ -241,7 +241,7 @@ async function internalOnRecordManualDelivery(input: {
       const purchaseDateText = input.supplierPurchaseDate?.trim();
       let purchaseDate = new Date();
       if (purchaseDateText) {
-        if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(purchaseDateText)) appError("DATE_INVALID");
+        if (!/^d{4}-d{2}-d{2}$/.test(purchaseDateText)) appError("DATE_INVALID");
         purchaseDate = new Date(`${purchaseDateText}T12:00:00.000Z`);
         if (Number.isNaN(purchaseDate.getTime()) || purchaseDate.toISOString().slice(0, 10) !== purchaseDateText) {
           appError("DATE_INVALID");
