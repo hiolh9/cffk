@@ -129,7 +129,15 @@
           <div v-if="manualFieldsError" class="text-sm text-destructive">{{ manualFieldsError }}</div>
           <div class="grid gap-1">
             <Label>数量</Label>
-            <Input v-model.number="manual.quantity" type="number" :min="manualSkuMinBuy" :max="manualSkuMaxBuy" />
+            <Input
+              v-model.number="manual.quantity"
+              type="number"
+              :min="manual.fulfillmentMode === 'MANUAL' ? 1 : manualSkuMinBuy"
+              :max="manual.fulfillmentMode === 'MANUAL' ? 1000 : manualSkuMaxBuy"
+            />
+            <p class="text-xs text-muted-foreground">
+              {{ manual.fulfillmentMode === "MANUAL" ? "人工履约允许后台填写数量，不受 SKU maxBuy 限制；单次最多 1000。" : "自动履约仍严格遵守 SKU 的 minBuy / maxBuy。" }}
+            </p>
           </div>
           <div class="grid gap-1">
             <Label>客户邮箱</Label>
