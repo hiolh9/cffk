@@ -188,6 +188,7 @@ async function internalOnCreatePersonalPurchase(input: {
   invoiceRef?: string;
   receiptUrl?: string;
   notes?: string;
+  isTaxDeductible?: boolean;
 }) {
   const { database, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
