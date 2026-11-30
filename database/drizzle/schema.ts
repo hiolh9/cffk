@@ -1,4 +1,4 @@
-export { auditLog, invoiceSequence, accountingArchive } from "./schema-accounting";
+export { auditLog, invoiceSequence, accountingArchive, acctReceiptSequence, acctReceipt, acctReceiptSequence, acctReceipt } from "./schema-accounting";
 export * from "./schema-tables-a";
 export * from "./schema-tables-b1";
 export * from "./schema-tables-b2";
@@ -39,7 +39,7 @@ import {
 import {
   scheduledTaskRun, supplierAccount, supplierBinding, supplierOrder, supplierSyncSettings, s3Config, media,
 } from "./schema-tables-b2";
-import { auditLog, invoiceSequence, accountingArchive } from "./schema-accounting";
+import { auditLog, invoiceSequence, accountingArchive, acctReceiptSequence, acctReceipt } from "./schema-accounting";
 import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk";
 import { blogPost } from "./schema-blog";
 import {
