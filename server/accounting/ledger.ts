@@ -12,7 +12,9 @@ export type LedgerRow = {
   customerEmail: string | null;
   paymentMethod: "GATEWAY" | "DIRECT_TRANSFER";
   paymentProvider: string;
+  /** Customer amount actually captured after discounts. */
   grossAmountCents: number;
+  discountAmountCents: number;
   feeAmountCents: number;
   netReceivedCents: number;
   /** Prefer order.cogsAmountMyrCents; fallback supplier total when unset */
@@ -80,6 +82,7 @@ export async function listLedgerRows(
       paymentProvider: order.paymentProvider,
       amount: order.amount,
       originalAmount: order.originalAmount,
+      discountAmount: order.discountAmount,
       paymentFeeCents: order.paymentFeeCents,
       status: order.status,
       paymentStatus: order.paymentStatus,
@@ -138,7 +141,7 @@ export async function listLedgerRows(
   }
 
   const rows: LedgerRow[] = records.map((r) => {
-    const gross = r.originalAmount ?? r.amount;
+    const gross = r.amount;
     const fee = r.paymentFeeCents ?? 0;
     const method = (r.paymentMethodKind === "DIRECT_TRANSFER" ? "DIRECT_TRANSFER" : "GATEWAY") as LedgerRow["paymentMethod"];
     const fallback = supplierFallback.get(r.id);
@@ -174,6 +177,7 @@ export async function listLedgerRows(
       paymentMethod: method,
       paymentProvider: r.paymentProvider,
       grossAmountCents: gross,
+      discountAmountCents: r.discountAmount ?? 0,
       feeAmountCents: method === "DIRECT_TRANSFER" ? 0 : fee,
       netReceivedCents: gross - (method === "DIRECT_TRANSFER" ? 0 : fee),
       cogsCostCents,
@@ -199,8 +203,9 @@ export function ledgerToCsv(rows: LedgerRow[]): string {
     "Customer_Email",
     "Payment_Method",
     "Payment_Provider",
-    "Gross_Amount",
-    "Fee_Amount",
+    "Customer_Paid_Amount_After_Discount",
+    "Discount_Amount",
+    "Gateway_Fee_Amount",
     "Net_Received",
     "COGS_Source",
     "COGS_Amount_MYR",
@@ -223,6 +228,7 @@ export function ledgerToCsv(rows: LedgerRow[]): string {
         csv(r.paymentMethod),
         csv(r.paymentProvider),
         (r.grossAmountCents / 100).toFixed(2),
+        (r.discountAmountCents / 100).toFixed(2),
         (r.feeAmountCents / 100).toFixed(2),
         (r.netReceivedCents / 100).toFixed(2),
         csv(r.cogsSource ?? ""),
