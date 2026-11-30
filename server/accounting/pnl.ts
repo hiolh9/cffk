@@ -150,7 +150,21 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .where(and(gte(acctSettlement.settlementDate, from), lt(acctSettlement.settlementDate, to)));
 
   const gatewayFeesMyr = round2(Number(settlements[0]?.fees ?? 0));
-  const realisedFxGainLossMyr = round2(Number(settlements[0]?.fx ?? 0));
+  const [refundFx] = await db.select({
+    gain: sql<number>`coalesce(sum(case when ${acctAccount.accountType} = 'FX_GAIN' then ${acctJournalLine.creditMyr} - ${acctJournalLine.debitMyr} else 0 end), 0)`,
+    loss: sql<number>`coalesce(sum(case when ${acctAccount.accountType} = 'FX_LOSS' then ${acctJournalLine.debitMyr} - ${acctJournalLine.creditMyr} else 0 end), 0)`,
+  }).from(acctJournalLine)
+    .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId))
+    .innerJoin(acctAccount, eq(acctAccount.accountId, acctJournalLine.accountId))
+    .where(and(
+      eq(acctJournalEntry.sourceType, "SALE_REFUND"),
+      gte(acctJournalEntry.entryDate, from),
+      lt(acctJournalEntry.entryDate, to),
+    ));
+  const refundFxGainLossMyr = round2(Number(refundFx?.gain ?? 0) - Number(refundFx?.loss ?? 0));
+  // Settlements are included from acctSettlement; refund-only FX adjustments
+  // are picked from SALE_REFUND journals to avoid counting payout FX twice.
+  const realisedFxGainLossMyr = round2(Number(settlements[0]?.fx ?? 0) + refundFxGainLossMyr);
 
   const glRows = await db
     .select()
