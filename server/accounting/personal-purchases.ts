@@ -115,9 +115,6 @@ export async function createPersonalPurchase(database: D1Database, input: Create
     database.prepare(
       'UPDATE "order" SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, cogsSource = ?, updatedAt = ? WHERE id = ?',
     ).bind(Math.round(amountMyr * 100), currency === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER", now.getTime(), orderRow.id),
-    database.prepare(
-      "UPDATE acctSale SET cogsMyr = COALESCE(cogsMyr, 0) + ?, updatedAt = ? WHERE orderId = ?",
-    ).bind(amountMyr, now.getTime(), orderNo),
   ];
   await database.batch(statements);
 
