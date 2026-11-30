@@ -1,7 +1,21 @@
 -- 0032: payment receipts, manual fulfilment mode, and dated opening balances.
 -- Additive only. Existing orders default to AUTO to preserve current behaviour.
 
-CREATE TABLE `acctReceiptSequence` (
+
+CREATE TABLE `acctReceiptProfile` (
+  `id` integer PRIMARY KEY NOT NULL DEFAULT 1,
+  `businessName` text NOT NULL,
+  `registrationNo` text,
+  `tin` text,
+  `businessAddress` text,
+  `businessEmail` text,
+  `businessPhone` text,
+  `sstRegistrationNo` text,
+  `updatedAt` integer NOT NULL,
+  `updatedBy` text
+);
+
+CREATE TABLE `acctReceiptSequence`CREATE TABLE `acctReceiptSequence` (
   `year` integer PRIMARY KEY NOT NULL,
   `nextValue` integer NOT NULL DEFAULT 1
 );
