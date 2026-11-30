@@ -8,7 +8,7 @@ import { parseThirdPartyProviderConfig, sendThirdPartyPush } from "@/server/push
 import { parseTelegramProviderConfig, sendTelegramPush } from "@/server/push/telegram-provider";
 import { buildSmtpMessage, buildSmtpTransport, parseEmailApiSuccessResponse, PUSH_MAX_ATTEMPTS, pushRetryDelayMs, renderPushTemplate, smtpSendError } from "@/lib/push-utils";
 import { sanitizeDatabaseLogText } from "@/server/database-log-sanitizer";
-import { ensureOrderInvoiceNo } from "@/server/accounting/invoice";
+import { ensureOrderInvoiceSnapshot } from "@/server/accounting/invoice";
 import { ensureOrderReceipt } from "@/server/accounting/receipt";
 
 import type { PushChannel, PushDispatchInput, PushDispatchResult, PushRecipient } from "./types";
@@ -695,7 +695,7 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   let invoiceNo = record.invoiceNo || "";
   let receiptNo = "";
   if (record.paymentStatus === "PAID" && !invoiceNo) {
-    invoiceNo = (await ensureOrderInvoiceNo(database, orderId)) || "";
+    invoiceNo = (await ensureOrderInvoiceSnapshot(database, orderId)) || "";
     if (!invoiceNo) throw new Error("ORDER_INVOICE_NUMBER_UNAVAILABLE");
   }
   if (record.paymentStatus === "PAID") {
