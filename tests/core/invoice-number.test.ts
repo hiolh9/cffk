@@ -91,6 +91,7 @@ test("paid invoices persist one immutable JSON snapshot for monthly PDF export",
   const context = createTestDatabase();
   databases.push(context);
   const orderId = createPaidOrder(context.sqlite, "INV-SNAPSHOT-1");
+  context.sqlite.exec(`ALTER TABLE "order" ADD COLUMN paymentReference text`);
   context.sqlite.exec(`
     CREATE TABLE acctReceiptProfile (
       id integer PRIMARY KEY NOT NULL DEFAULT 1,
