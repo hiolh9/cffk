@@ -2,12 +2,14 @@ import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 import {
+  acctAccount,
   acctAdjustment,
   acctSale,
   acctSettlement,
   acctSettlementOrder,
 } from "@/database/drizzle/schema-settlement";
 import { resolveTransactionFxRate, round2 } from "./fx";
+import { ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
 
 export type AcctSaleStatus = "Success" | "Refunded" | "Voided";
 
@@ -68,8 +70,16 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
   const orderId = (row.invoiceNo || row.orderNo).trim();
   if (!orderId) return null;
 
-  const [existing] = await db.select({ orderId: acctSale.orderId }).from(acctSale).where(eq(acctSale.orderId, orderId)).limit(1);
-  if (existing) return { orderId, already: true as const };
+  const [existing] = await db.select().from(acctSale).where(eq(acctSale.orderId, orderId)).limit(1);
+  if (existing) {
+    await recordPaidSaleJournal(database, {
+      orderId,
+      gatewayProvider: existing.gatewayProvider,
+      transactionDate: existing.transactionDate,
+      revenueMyr: Number(existing.revenueMyr),
+    });
+    return { orderId, already: true as const };
+  }
 
   const currency = (row.currency || "MYR").toUpperCase();
   // `order.amount` is the amount actually charged after discounts. `originalAmount`
@@ -112,6 +122,13 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     updatedAt: now,
   });
 
+  await recordPaidSaleJournal(database, {
+    orderId,
+    gatewayProvider: row.paymentProvider,
+    transactionDate: new Date(txMs),
+    revenueMyr,
+  });
+
   return { orderId, revenueMyr, rate, already: false as const };
 }
 
@@ -149,6 +166,10 @@ export async function createAcctSettlement(
     bankReceivedMyr: number;
     gatewayFeeMyr: number;
     orderIds: string[];
+    gatewayAccountId: string;
+    bankAccountId: string;
+    payoutReference?: string | null;
+    createdBy?: string | null;
     notes?: string | null;
   },
 ) {
@@ -163,6 +184,21 @@ export async function createAcctSettlement(
   }
   const gatewayProviders = new Set(sales.map((sale) => sale.gatewayProvider || "UNKNOWN"));
   if (gatewayProviders.size !== 1) throw new Error("SETTLEMENT_MIXED_GATEWAYS");
+
+  const gatewayAccountId = input.gatewayAccountId.trim();
+  const bankAccountId = input.bankAccountId.trim();
+  const [gatewayAccount] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, gatewayAccountId)).limit(1);
+  const [bankAccount] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+  if (!gatewayAccount || gatewayAccount.accountType !== "GATEWAY_CLEARING" || !gatewayAccount.isActive) {
+    throw new Error("SETTLEMENT_GATEWAY_ACCOUNT_INVALID");
+  }
+  if (!bankAccount || bankAccount.accountType !== "BANK" || !bankAccount.isActive) {
+    throw new Error("SETTLEMENT_BANK_ACCOUNT_INVALID");
+  }
+  const saleProviders = new Set(sales.map((sale) => (sale.gatewayProvider || "UNKNOWN").trim().toUpperCase()));
+  if (saleProviders.size !== 1 || !saleProviders.has((gatewayAccount.providerKey || "").trim().toUpperCase())) {
+    throw new Error("SETTLEMENT_GATEWAY_ACCOUNT_MISMATCH");
+  }
 
   const linked = await db
     .select({ orderId: acctSettlementOrder.orderId })
@@ -184,6 +220,9 @@ export async function createAcctSettlement(
   await db.insert(acctSettlement).values({
     settlementId,
     settlementDate: new Date(input.settlementDateMs),
+    gatewayAccountId,
+    bankAccountId,
+    payoutReference: input.payoutReference?.trim() || null,
     grossOrdersMyrTotal: totals.grossOrdersMyrTotal,
     gatewayFeeMyr: totals.gatewayFeeMyr,
     bankReceivedMyr: totals.bankReceivedMyr,
@@ -196,6 +235,32 @@ export async function createAcctSettlement(
   for (const orderId of orderIds) {
     await db.insert(acctSettlementOrder).values({ settlementId, orderId });
   }
+
+  const [bankAccountIdSystem, gatewayFeeAccountId, fxGainAccountId, fxLossAccountId] = await Promise.all([
+    Promise.resolve(bankAccountId),
+    ensureSystemAccount(database, "SYS-GATEWAY-FEE"),
+    ensureSystemAccount(database, "SYS-FX-GAIN"),
+    ensureSystemAccount(database, "SYS-FX-LOSS"),
+  ]);
+  const journalLines = [
+    { accountId: bankAccountIdSystem, debitMyr: totals.bankReceivedMyr, memo: "Net payout received by bank" },
+    ...(totals.gatewayFeeMyr > 0 ? [{ accountId: gatewayFeeAccountId, debitMyr: totals.gatewayFeeMyr, memo: "Gateway processing fee" }] : []),
+    { accountId: gatewayAccountId, creditMyr: totals.grossOrdersMyrTotal, memo: "Clear settled customer receipts" },
+    ...(totals.realisedFxGainLoss > 0
+      ? [{ accountId: fxGainAccountId, creditMyr: totals.realisedFxGainLoss, memo: "Settlement FX gain" }]
+      : totals.realisedFxGainLoss < 0
+        ? [{ accountId: fxLossAccountId, debitMyr: Math.abs(totals.realisedFxGainLoss), memo: "Settlement FX loss" }]
+        : []),
+  ];
+  await writeBalancedJournal(database, {
+    entryId: `JRN-SET-${settlementId}`,
+    entryDate: new Date(input.settlementDateMs),
+    sourceType: "GATEWAY_PAYOUT",
+    sourceId: settlementId,
+    description: `Gateway payout ${input.payoutReference?.trim() || settlementId}`,
+    createdBy: input.createdBy,
+    lines: journalLines,
+  });
 
   return { settlementId, ...totals };
 }
