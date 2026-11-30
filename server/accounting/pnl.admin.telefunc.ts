@@ -34,6 +34,13 @@ export const onCreateGlEntry = telefuncAction(async (input: {
   description: string;
   amountMyr: number;
   isTaxDeductible?: boolean;
+  relatedOrderPk?: number | null;
+  externalRef?: string | null;
+  originalCurrency?: string | null;
+  originalAmount?: number | null;
+  exchangeRate?: number | null;
+  paymentChannel?: string | null;
+  cashAccountId?: string | null;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
   const d = new Date(input.entryDate);
@@ -45,6 +52,13 @@ export const onCreateGlEntry = telefuncAction(async (input: {
       description: input.description,
       amountMyr: Number(input.amountMyr),
       isTaxDeductible: input.isTaxDeductible,
+      relatedOrderPk: input.relatedOrderPk,
+      externalRef: input.externalRef,
+      originalCurrency: input.originalCurrency,
+      originalAmount: input.originalAmount,
+      exchangeRate: input.exchangeRate,
+      paymentChannel: input.paymentChannel,
+      cashAccountId: input.cashAccountId,
       actorUserId: adminUserId,
     });
     await writeAuditLog(database, {
