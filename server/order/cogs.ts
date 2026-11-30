@@ -6,7 +6,7 @@
 import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
-import { acctSale } from "@/database/drizzle/schema-settlement";
+import { acctGeneralLedger, acctSale } from "@/database/drizzle/schema-settlement";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { writeAuditLog } from "@/server/accounting/audit";
 
@@ -136,6 +136,106 @@ export async function setOrderCogs(database: D1Database, input: SetOrderCogsInpu
     exchangeRateUsed,
     fxDifferenceCents,
     fxDifferenceMyr: round2(fxDifferenceCents / 100),
+  };
+}
+
+
+/**
+ * Record a personal-paid Taobao purchase that is directly attributable to a paid customer order.
+ * The order COGS is mirrored to acctSale; the linked GL row tracks the Owner Current Account.
+ * The stable entry id makes retries safe and updates the same purchase instead of duplicating it.
+ */
+export async function recordPersonalOrderCogs(
+  database: D1Database,
+  input: {
+    orderId: number;
+    cogsAmountMyr: number;
+    externalRef: string;
+    originalCurrency: "MYR" | "CNY";
+    originalAmount: number;
+    exchangeRateUsed?: number | null;
+    paymentChannel: string;
+    description?: string | null;
+    actorUserId?: string | null;
+  },
+) {
+  const db = createDrizzleDb(database);
+  const [paidOrder] = await db.select({
+    id: order.id,
+    orderNo: order.orderNo,
+    invoiceNo: order.invoiceNo,
+    paymentStatus: order.paymentStatus,
+  }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  if (!paidOrder) throw new Error("ORDER_NOT_FOUND");
+  if (paidOrder.paymentStatus !== "PAID") throw new Error("ORDER_NOT_PAID");
+  const myr = Number(input.cogsAmountMyr);
+  const originalAmount = Number(input.originalAmount);
+  if (!Number.isFinite(myr) || myr <= 0) throw new Error("COGS_MYR_INVALID");
+  if (!Number.isFinite(originalAmount) || originalAmount <= 0) throw new Error("COGS_ORIGINAL_AMOUNT_INVALID");
+  const externalRef = input.externalRef.trim();
+  const paymentChannel = input.paymentChannel.trim();
+  if (!externalRef || externalRef.length > 160) throw new Error("COGS_EXTERNAL_REF_INVALID");
+  if (!paymentChannel || paymentChannel.length > 80) throw new Error("COGS_PAYMENT_CHANNEL_INVALID");
+  if (input.originalCurrency !== "MYR" && input.originalCurrency !== "CNY") throw new Error("COGS_ORIGINAL_CURRENCY_INVALID");
+  const exchangeRate = input.exchangeRateUsed == null ? null : Number(input.exchangeRateUsed);
+  if (exchangeRate != null && (!Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
+    throw new Error("COGS_EXCHANGE_RATE_INVALID");
+  }
+  const orderKey = (paidOrder.invoiceNo || paidOrder.orderNo).trim();
+  const description = (input.description?.trim() ||
+    `Personal Taobao purchase for customer order ${orderKey}`).slice(0, 450);
+  const orderCogs = await setOrderCogs(database, {
+    orderId: input.orderId,
+    cogsAmountMyr: myr,
+    cogsSource: input.originalCurrency === "CNY" ? "CROSS_BORDER" : "LOCAL_STOCK",
+    cogsOriginalCny: input.originalCurrency === "CNY" ? originalAmount : null,
+    exchangeRateUsed: exchangeRate,
+    note: `personal-taobao:${externalRef}`,
+    actorUserId: input.actorUserId,
+  });
+  const entryId = `OWNER-COGS-${input.orderId}`;
+  const now = new Date();
+  await db.insert(acctGeneralLedger).values({
+    entryId,
+    entryDate: new Date(),
+    type: "Cogs_Personal_Advance",
+    description: `${description} [order:${orderKey}] [external-ref:${externalRef}]`.slice(0, 500),
+    relatedOrderPk: input.orderId,
+    externalRef,
+    originalCurrency: input.originalCurrency,
+    originalAmount,
+    exchangeRate,
+    paymentChannel,
+    amountMyr: -round2(myr),
+    isTaxDeductible: true,
+    createdAt: now,
+    createdBy: input.actorUserId ?? null,
+    updatedAt: now,
+  }).onConflictDoUpdate({
+    target: acctGeneralLedger.entryId,
+    set: {
+      entryDate: new Date(),
+      type: "Cogs_Personal_Advance",
+      description: `${description} [order:${orderKey}] [external-ref:${externalRef}]`.slice(0, 500),
+      relatedOrderPk: input.orderId,
+      externalRef,
+      originalCurrency: input.originalCurrency,
+      originalAmount,
+      exchangeRate,
+      paymentChannel,
+      amountMyr: -round2(myr),
+      isTaxDeductible: true,
+      updatedAt: now,
+    },
+  });
+  return {
+    ...orderCogs,
+    entryId,
+    externalRef,
+    originalCurrency: input.originalCurrency,
+    originalAmount,
+    paymentChannel,
+    ownerAdvanceMyr: round2(myr),
   };
 }
 
