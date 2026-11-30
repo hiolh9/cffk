@@ -130,7 +130,7 @@
         </div>
         <DialogFooter class="sticky bottom-0 z-10 border-t bg-background pt-3">
           <Button variant="outline" @click="manualOpen = false">取消</Button>
-          <Button  :disabled="saving || !manual.productSkuId || !manual.bankAccountId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
+          <Button :disabled="saving || !manual.productSkuId || (manual.paymentStatus === &quot;PAID&quot; &amp;&amp; (!manual.bankAccountId || !manual.paymentReference.trim())) || loadingManualFields" @click="createManual">{{ saving ? "保存中..." : manual.paymentStatus === "UNPAID" ? "建立待收款订单" : manual.fulfillmentMode === "MANUAL" ? "确认收款并建立人工订单" : "确认收款并处理履约" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -357,21 +357,28 @@ async function createManual() {
   saving.value = true;
   try {
     await runTelefunc(
-      () =>
-                onCreateManualBankOrder({
-          productSkuId: manual.productSkuId,
-          quantity: manual.quantity,
-          contactEmail: manual.customerEmail,
-          amountCents:
-            manual.grossAmount != null && manual.grossAmount !== ""
-              ? Math.round(Number(manual.grossAmount) * 100)
-              : undefined,
-          buyerNote: manual.note || undefined,
-          currency: manual.currency || "MYR",
-          validateFields: manual.validateFields,
-          bankAccountId: manual.bankAccountId,
-        }),
-      { successMessage: "手动开单成功，已触发履约" },
+      () => onCreateManualBankOrder({
+        productSkuId: manual.productSkuId,
+        quantity: manual.quantity,
+        contactEmail: manual.customerEmail,
+        amountCents: manual.grossAmount != null && manual.grossAmount !== ""
+          ? Math.round(Number(manual.grossAmount) * 100)
+          : undefined,
+        buyerNote: manual.note || undefined,
+        currency: manual.currency || "MYR",
+        validateFields: manual.validateFields,
+        paymentStatus: manual.paymentStatus,
+        fulfillmentMode: manual.fulfillmentMode,
+        bankAccountId: manual.paymentStatus === "PAID" ? manual.bankAccountId : undefined,
+        paymentReference: manual.paymentStatus === "PAID" ? manual.paymentReference : undefined,
+      }),
+      {
+        successMessage: manual.paymentStatus === "UNPAID"
+          ? "待收款订单已建立；尚未入账，也未生成收据。"
+          : manual.fulfillmentMode === "MANUAL"
+            ? "收款已入账，Invoice 和 Receipt 已生成；订单等待人工履约。"
+            : "收款已入账并开始自动履约。",
+      },
     );
     manualOpen.value = false;
     await load();
@@ -379,6 +386,5 @@ async function createManual() {
     saving.value = false;
   }
 }
-
 onMounted(load);
 </script>
