@@ -1,0 +1,223 @@
+import { and, asc, eq } from "drizzle-orm";
+import { createDrizzleDb } from "@/database/drizzle";
+import { acctAccount, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
+import { round2 } from "./fx";
+
+export type UserAccountType = "BANK" | "GATEWAY_CLEARING";
+export type JournalLineInput = {
+  accountId: string;
+  debitMyr?: number;
+  creditMyr?: number;
+  memo?: string;
+};
+
+const SYSTEM_ACCOUNTS = [
+  ["SYS-SALES-REVENUE", "SALES_REVENUE", "Sales Revenue"],
+  ["SYS-COGS", "COGS", "Cost of Goods Sold"],
+  ["SYS-GATEWAY-FEE", "GATEWAY_FEE", "Gateway Fees"],
+  ["SYS-OTHER-INCOME", "OTHER_INCOME", "Other Income"],
+  ["SYS-FX-GAIN", "FX_GAIN", "Realised FX Gain"],
+  ["SYS-FX-LOSS", "FX_LOSS", "Realised FX Loss"],
+  ["SYS-OWNER-CURRENT", "OWNER_CURRENT", "Owner Current Account"],
+] as const;
+
+function makeId(prefix: string) {
+  return `${prefix}-${crypto.randomUUID()}`;
+}
+
+export async function ensureSystemAccount(database: D1Database, accountId: string) {
+  const definition = SYSTEM_ACCOUNTS.find(([id]) => id === accountId);
+  if (!definition) throw new Error("ACCOUNT_SYSTEM_TYPE_INVALID");
+  const db = createDrizzleDb(database);
+  const now = new Date();
+  await db.insert(acctAccount).values({
+    accountId: definition[0],
+    accountType: definition[1],
+    accountName: definition[2],
+    currency: "MYR",
+    openingBalanceMyr: 0,
+    isSystem: true,
+    isActive: true,
+    createdAt: now,
+    updatedAt: now,
+  }).onConflictDoNothing();
+  return definition[0];
+}
+
+export async function ensureGatewayClearingAccount(database: D1Database, providerKey: string) {
+  const key = providerKey.trim().toUpperCase();
+  if (!key) throw new Error("ACCOUNT_GATEWAY_PROVIDER_REQUIRED");
+  const db = createDrizzleDb(database);
+  const [existing] = await db.select({ accountId: acctAccount.accountId })
+    .from(acctAccount)
+    .where(and(
+      eq(acctAccount.accountType, "GATEWAY_CLEARING"),
+      eq(acctAccount.providerKey, key),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+  if (existing) return existing.accountId;
+
+  const now = new Date();
+  const slug = key.replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "OTHER";
+  const accountId = `GW-${slug}`;
+  await db.insert(acctAccount).values({
+    accountId,
+    accountType: "GATEWAY_CLEARING",
+    accountName: `${key} Clearing`,
+    providerKey: key,
+    currency: "MYR",
+    openingBalanceMyr: 0,
+    isSystem: false,
+    isActive: true,
+    notes: "Automatically created clearing account. Confirm the merchant account mapping in Accounting.",
+    createdAt: now,
+    updatedAt: now,
+  }).onConflictDoNothing();
+  return accountId;
+}
+
+export async function createAccountingAccount(
+  database: D1Database,
+  input: {
+    accountType: UserAccountType;
+    accountName: string;
+    providerKey?: string | null;
+    openingBalanceMyr?: number;
+    notes?: string | null;
+  },
+) {
+  const name = input.accountName.trim();
+  if (!name || name.length > 100) throw new Error("ACCOUNT_NAME_INVALID");
+  const providerKey = input.accountType === "GATEWAY_CLEARING"
+    ? (input.providerKey ?? "").trim().toUpperCase()
+    : null;
+  if (input.accountType === "GATEWAY_CLEARING" && !providerKey) {
+    throw new Error("ACCOUNT_GATEWAY_PROVIDER_REQUIRED");
+  }
+  const opening = round2(Number(input.openingBalanceMyr ?? 0));
+  if (!Number.isFinite(opening) || opening < 0) throw new Error("ACCOUNT_OPENING_BALANCE_INVALID");
+
+  const db = createDrizzleDb(database);
+  if (providerKey) {
+    const [existing] = await db.select({ accountId: acctAccount.accountId })
+      .from(acctAccount)
+      .where(and(eq(acctAccount.accountType, "GATEWAY_CLEARING"), eq(acctAccount.providerKey, providerKey), eq(acctAccount.isActive, true)))
+      .limit(1);
+    if (existing) throw new Error("ACCOUNT_GATEWAY_PROVIDER_ALREADY_MAPPED");
+  }
+  const now = new Date();
+  const accountId = makeId(input.accountType === "BANK" ? "BANK" : "GW");
+  await db.insert(acctAccount).values({
+    accountId,
+    accountType: input.accountType,
+    accountName: name,
+    providerKey,
+    currency: "MYR",
+    openingBalanceMyr: opening,
+    isSystem: false,
+    isActive: true,
+    notes: input.notes?.trim() || null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  return { accountId, accountType: input.accountType, accountName: name, providerKey, openingBalanceMyr: opening };
+}
+
+export async function listAccountingAccounts(database: D1Database) {
+  const db = createDrizzleDb(database);
+  const accounts = await db.select().from(acctAccount).orderBy(asc(acctAccount.accountType), asc(acctAccount.accountName));
+  const lines = await db.select().from(acctJournalLine);
+  const netByAccount = new Map<string, number>();
+  for (const line of lines) {
+    netByAccount.set(line.accountId, round2(
+      (netByAccount.get(line.accountId) ?? 0) + Number(line.debitMyr || 0) - Number(line.creditMyr || 0),
+    ));
+  }
+  return accounts.map((account) => {
+    const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
+    const movement = netByAccount.get(account.accountId) ?? 0;
+    const signedMovement = debitNormal ? movement : -movement;
+    return {
+      ...account,
+      balanceMyr: round2(Number(account.openingBalanceMyr || 0) + signedMovement),
+    };
+  });
+}
+
+/**
+ * Append an immutable, balanced double-entry journal. D1 batch executes all
+ * statements atomically. Each line must contain either a debit or a credit.
+ */
+export async function writeBalancedJournal(
+  database: D1Database,
+  input: {
+    entryId?: string;
+    entryDate: Date;
+    sourceType: string;
+    sourceId: string;
+    description: string;
+    createdBy?: string | null;
+    lines: JournalLineInput[];
+  },
+) {
+  const lines = input.lines.map((line) => ({
+    accountId: line.accountId,
+    debitMyr: round2(Number(line.debitMyr ?? 0)),
+    creditMyr: round2(Number(line.creditMyr ?? 0)),
+    memo: line.memo?.trim() || null,
+  }));
+  if (!input.sourceType.trim() || !input.sourceId.trim() || !input.description.trim()) {
+    throw new Error("JOURNAL_REFERENCE_REQUIRED");
+  }
+  if (lines.length < 2 || lines.some((line) =>
+    !line.accountId ||
+    !Number.isFinite(line.debitMyr) ||
+    !Number.isFinite(line.creditMyr) ||
+    line.debitMyr < 0 ||
+    line.creditMyr < 0 ||
+    ((line.debitMyr > 0) === (line.creditMyr > 0))
+  )) throw new Error("JOURNAL_LINE_INVALID");
+  const debits = round2(lines.reduce((sum, line) => sum + line.debitMyr, 0));
+  const credits = round2(lines.reduce((sum, line) => sum + line.creditMyr, 0));
+  if (Math.abs(debits - credits) > 0.009) throw new Error("JOURNAL_NOT_BALANCED");
+
+  const db = createDrizzleDb(database);
+  const [existing] = await db.select({ entryId: acctJournalEntry.entryId })
+    .from(acctJournalEntry)
+    .where(and(eq(acctJournalEntry.sourceType, input.sourceType), eq(acctJournalEntry.sourceId, input.sourceId)))
+    .limit(1);
+  if (existing) return { entryId: existing.entryId, alreadyRecorded: true };
+
+  const now = new Date();
+  const entryId = input.entryId ?? makeId("JRN");
+  const statements = [
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(entryId, input.entryDate.getTime(), input.sourceType, input.sourceId, input.description.trim(), now.getTime(), input.createdBy ?? null),
+    ...lines.map((line) => database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(entryId, line.accountId, line.debitMyr, line.creditMyr, line.memo)),
+  ];
+  await database.batch(statements);
+  return { entryId, alreadyRecorded: false };
+}
+
+export async function recordPaidSaleJournal(
+  database: D1Database,
+  input: { orderId: string; gatewayProvider: string | null; transactionDate: Date; revenueMyr: number; createdBy?: string | null },
+) {
+  const provider = input.gatewayProvider || "UNKNOWN";
+  const gatewayAccountId = await ensureGatewayClearingAccount(database, provider);
+  const revenueAccountId = await ensureSystemAccount(database, "SYS-SALES-REVENUE");
+  return writeBalancedJournal(database, {
+    entryDate: input.transactionDate,
+    sourceType: "PAID_SALE",
+    sourceId: input.orderId,
+    description: `Customer payment for order ${input.orderId}`,
+    createdBy: input.createdBy,
+    lines: [
+      { accountId: gatewayAccountId, debitMyr: input.revenueMyr, memo: "Gateway funds pending payout" },
+      { accountId: revenueAccountId, creditMyr: input.revenueMyr, memo: "Net customer amount charged" },
+    ],
+  });
+}
