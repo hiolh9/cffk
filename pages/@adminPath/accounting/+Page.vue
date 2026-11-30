@@ -52,6 +52,26 @@
       <p v-if="profileLoading" class="mt-2 text-xs text-muted-foreground">正在读取商家资料...</p>
     </div>
 
+    <div class="rounded-lg border bg-card p-4">
+      <div class="mb-3">
+        <h2 class="text-sm font-semibold">最近收据 · 银行转账参考编号</h2>
+        <p class="mt-1 text-xs text-muted-foreground">为已开出的收据补充银行流水参考编号。该字段会随月度 JSON / CSV 归档导出，不会改写原始收据快照。</p>
+      </div>
+      <div v-if="!receiptRows.length" class="text-sm text-muted-foreground">暂时没有已开出的收据。</div>
+      <div v-else class="grid gap-3">
+        <div v-for="receipt in receiptRows" :key="receipt.receiptId" class="grid gap-2 rounded-md border p-3 sm:grid-cols-[1fr_1.3fr_auto] sm:items-center">
+          <div class="min-w-0">
+            <p class="text-sm font-medium">{{ receipt.receiptNo }} · {{ receipt.currency }} {{ (receipt.amountMinor / 100).toFixed(2) }}</p>
+            <p class="text-xs text-muted-foreground">订单 #{{ receipt.orderId }} · {{ new Date(receipt.issuedAt).toLocaleDateString("en-MY") }} · {{ receipt.paymentMethod }}</p>
+          </div>
+          <Input v-model="receiptReferenceDrafts[receipt.receiptId]" placeholder="银行转账参考编号（可选）" />
+          <Button size="sm" variant="outline" :disabled="receiptReferenceSaving === receipt.receiptId || !(receiptReferenceDrafts[receipt.receiptId] || '').trim()" @click="saveReceiptReference(receipt.receiptId)">
+            {{ receiptReferenceSaving === receipt.receiptId ? "保存中..." : "保存参考编号" }}
+          </Button>
+        </div>
+      </div>
+    </div>
+
     <div class="grid gap-2 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
       <p>收入按 <strong class="text-foreground">Gross（全额）</strong> 记账；手续费单独记费用。银行直转订单 Fee 强制为 0。</p>
       <p>预存款扣款记入 COGS（来自供应商采购成本）。订单不删除，仅变更状态；关键操作写入审计日志。</p>
@@ -174,10 +194,11 @@ import { runTelefunc } from "@/lib/telefunc-client";
 import { createStoredZip } from "@/lib/zip-store";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateManualBankOrder, onExportAccountingCsv, onExportMonthlyAccountingPack, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
-import { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
+import { onGetReceiptProfile, onListReceiptRecords, onSaveReceiptProfile, onUpdateReceiptBankReference } from "@/server/accounting/receipt.admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
 type ManualSkuOption = Awaited<ReturnType<typeof onSearchManualBankOrderSkus>>["items"][number];
+type ReceiptRow = Awaited<ReturnType<typeof onListReceiptRecords>>["items"][number];
 
 const columns: AdminTableColumn<Row>[] = [
   { key: "orderNo", label: "Order_ID" },
@@ -204,6 +225,9 @@ const query = ref("");
 const monthlyDownloading = ref(false);
 const profileLoading = ref(false);
 const profileSaving = ref(false);
+const receiptRows = ref<ReceiptRow[]>([]);
+const receiptReferenceDrafts = reactive<Record<string, string>>({});
+const receiptReferenceSaving = ref<string | null>(null);
 function localYearMonth(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
@@ -459,6 +483,30 @@ async function loadReceiptProfile() {
   }
 }
 
+
+async function loadReceiptRows() {
+  const result = await runTelefunc(() => onListReceiptRecords(), { errorMessage: "读取收据列表失败" });
+  receiptRows.value = result.items;
+  for (const row of result.items) {
+    receiptReferenceDrafts[row.receiptId] = row.bankTransferReference || "";
+  }
+}
+
+async function saveReceiptReference(receiptId: string) {
+  const reference = (receiptReferenceDrafts[receiptId] || "").trim();
+  if (!reference) return;
+  receiptReferenceSaving.value = receiptId;
+  try {
+    await runTelefunc(
+      () => onUpdateReceiptBankReference({ receiptId, bankTransferReference: reference }),
+      { successMessage: "银行转账参考编号已保存" },
+    );
+    await loadReceiptRows();
+  } finally {
+    receiptReferenceSaving.value = null;
+  }
+}
+
 async function saveReceiptProfile() {
   profileSaving.value = true;
   try {
@@ -471,5 +519,6 @@ async function saveReceiptProfile() {
 onMounted(() => {
   void load();
   void loadReceiptProfile();
+  void loadReceiptRows();
 });
 </script>
