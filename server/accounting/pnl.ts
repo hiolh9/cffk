@@ -157,7 +157,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .from(acctGeneralLedger)
     .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to)));
 
-  let glExpenseSumSigned = 0;
+  let glExpenseSumSigned = 0;\n  let taxAddBackMyr = 0;
   let taxDeductibleExpenseSumSigned = 0;
   let taxAddBackExpenseSumSigned = 0;
   let taxAddBackCogsMyr = 0;
@@ -300,6 +300,16 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       + Number(ownerLines[0]?.credit || 0) - Number(ownerLines[0]?.debit || 0);
     ownerAdvanceMyr = round2(ownerAdvanceMyr + journalOwnerBalance);
   }
+
+  const nonDeductiblePurchases = await db.select({
+    total: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)`,
+  }).from(acctPersonalPurchase).where(and(
+    gte(acctPersonalPurchase.purchaseDate, from),
+    lt(acctPersonalPurchase.purchaseDate, to),
+    eq(acctPersonalPurchase.isTaxDeductible, false),
+  ));
+  taxAddBackMyr += Number(nonDeductiblePurchases[0]?.total || 0);
+  taxAddBackMyr = round2(taxAddBackMyr);
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
   const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
@@ -641,7 +651,7 @@ export function annualPnlToCsv(pnl: AnnualPnL): string {
     `COGS,${pnl.cogsMyr}`,
     `Gross Profit,${pnl.grossProfitMyr}`,
     `Gateway Fees,${pnl.gatewayFeesMyr}`,
-    `Operating Expenses (GL),${pnl.glExpensesMyr}`,
+    `Operating Expenses (GL),${pnl.glExpensesMyr}`,\n    `Tax Add-back (non-deductible),${pnl.taxAddBackMyr}`,
     `Tax-deductible Expenses,${pnl.taxDeductibleExpensesMyr}`,
     `Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr}`,
     `Non-deductible COGS Add-backs,${pnl.taxAddBackCogsMyr}`,
