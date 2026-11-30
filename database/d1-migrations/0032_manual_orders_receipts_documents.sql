@@ -78,6 +78,7 @@ SET "templateJson" = json_set(
   ),
   '$.body',
   COALESCE(json_extract("templateJson", '$.body'), '') || char(10) || char(10) ||
+  'INVOICE DETAILS' || char(10) || '{{invoiceDetails}}' || char(10) || char(10) ||
   'RECEIPT DETAILS' || char(10) || '{{receiptDetails}}'
 )
 WHERE "scene" = 'ORDER_PAID'

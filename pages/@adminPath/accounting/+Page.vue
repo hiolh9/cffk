@@ -156,7 +156,7 @@
         </div>
         <DialogFooter class="sticky bottom-0 z-10 border-t bg-background pt-3">
           <Button variant="outline" @click="manualOpen = false">取消</Button>
-          <Button :disabled="saving || !manual.productSkuId || (manual.paymentStatus === &quot;PAID&quot; &amp;&amp; (!manual.bankAccountId || !manual.paymentReference.trim())) || loadingManualFields" @click="createManual">{{ saving ? "保存中..." : manual.paymentStatus === "UNPAID" ? "建立待收款订单" : manual.fulfillmentMode === "MANUAL" ? "确认收款并建立人工订单" : "确认收款并处理履约" }}</Button>
+          <Button :disabled="saving || !manual.productSkuId || (manual.paymentStatus === &quot;PAID&quot; && (!manual.bankAccountId || !manual.paymentReference.trim())) || loadingManualFields" @click="createManual">{{ saving ? "保存中..." : manual.paymentStatus === "UNPAID" ? "建立待收款订单" : manual.fulfillmentMode === "MANUAL" ? "确认收款并建立人工订单" : "确认收款并处理履约" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

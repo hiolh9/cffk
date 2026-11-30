@@ -1,14 +1,11 @@
-import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
+import { and, asc, desc, eq, like, or } from "drizzle-orm";
 import { acctAccount, order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
 import { acctBusinessProfile, acctDocumentArchive, auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
-import { createSupplierOrder } from "@/server/supplier/purchase";
-import { processSupplierOrder } from "@/server/supplier/process";
-import { deliverPaidOrder } from "@/server/order/service";
 import { generateOrderNo } from "@/server/order/order-number";
-import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
+import { notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { PaymentFlowService } from "@/server/payment/flow-service";
 import { ensureOrderDocuments } from "./documents";
@@ -23,8 +20,6 @@ import {
   exportMonthlySupplierCogsCsv,
   formatWalletStatementText,
 } from "./supplier-wallet";
-import { applyTaxNexusToPaidOrder } from "@/server/tax/apply-tax-nexus";
-import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-category";
 import { parseBuyerFormJson, validateBuyerFormValues } from "@/lib/buyer-form";
 import { resolveSupplierBuyerFormJson } from "@/server/supplier/validation-result";
 
@@ -299,12 +294,6 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch (cause) {
     console.error("manual-order-payment-notification", cause);
   }
-  try {
-    await applyTaxNexusToPaidOrder(database, created.id, { ipCountry, cardCountry });
-    await applyProductTaxCategoryToPaidOrder(database, created.id, { ipCountry, cardCountry });
-  } catch (cause) {
-    console.error("manual-order-tax-update", cause);
-  }
   return {
     orderId: created.id,
     orderNo: created.orderNo,
@@ -392,7 +381,7 @@ export const onUpdateAcctBusinessProfile = telefuncAction(async (input: {
     website: String(input.website ?? "").trim().slice(0, 240) || null,
   };
   if (!values.businessName) appError("BUSINESS_PROFILE_NAME_REQUIRED");
-  if (values.businessEmail && !/^\\S+@\\S+\\.\\S+$/.test(values.businessEmail)) appError("BUSINESS_PROFILE_EMAIL_INVALID");
+  if (values.businessEmail && !/^\S+@\S+\.\S+$/.test(values.businessEmail)) appError("BUSINESS_PROFILE_EMAIL_INVALID");
   const now = new Date();
   await db.insert(acctBusinessProfile).values({
     id: 1,
@@ -415,7 +404,7 @@ export const onUpdateAcctBusinessProfile = telefuncAction(async (input: {
 
 export const onExportAccountingDocumentPack = telefuncAction(async (input: { yearMonth: string }) => {
   const { database, runtime, adminUserId, db } = await requireAdminSecure();
-  if (!input?.yearMonth || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(input.yearMonth.trim())) appError("DATE_INVALID");
+  if (!input?.yearMonth || !/^\d{4}-(0[1-9]|1[0-2])$/.test(input.yearMonth.trim())) appError("DATE_INVALID");
   const yearMonth = input.yearMonth.trim();
   const pack = await buildMonthlyDocumentPack(database, yearMonth);
   const bucket = runtime.R2 as R2Bucket | undefined;
