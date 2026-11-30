@@ -77,7 +77,7 @@
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">月度 P&L 与一键归档</h2>
         <p class="mt-1 text-xs text-muted-foreground">
-          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费。一键导出为
+          收入按折扣后实际收款并扣除退款；COGS 来自销售成本及结构化采购；经营费用全部进入账面 P&L。不可抵扣费用另列税务加回，不会从账面利润中消失。一键导出为
           <strong>单个 ZIP</strong>（内含编号清晰的 CSV，如 Sparkpay-2026-11-01_acct_sales.csv）。
         </p>
         <div class="mt-4 flex flex-wrap items-end gap-2">
@@ -102,13 +102,13 @@
             </tr>
             <tr class="border-t"><td class="py-2 font-medium">Gross Profit</td><td class="text-right font-medium">{{ fmt(pnl.grossProfitMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Gateway Fees</td><td class="text-right">({{ fmt(pnl.gatewayFeesMyr) }})</td></tr>
-            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Expenses</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Operating Expenses（全部账面费用）</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：税前可扣除费用</td><td class="text-right text-xs">({{ fmt(pnl.taxDeductibleExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">税务加回（不可扣除）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackExpensesMyr) }}</td></tr>
             <tr v-if="pnl.otherIncomeMyr" class="border-t">
               <td class="py-2 text-muted-foreground">Add: Other Income</td>
               <td class="text-right">{{ fmt(pnl.otherIncomeMyr) }}</td>
             </tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">FX Gain/Loss</td><td class="text-right" :class="pnl.realisedFxGainLossMyr >= 0 ? 'text-emerald-600' : 'text-destructive'">{{ fmt(pnl.realisedFxGainLossMyr) }}</td></tr>
-            <tr class="border-t border-t-2"><td class="py-2 font-semibold">Net Profit (Form B)</td><td class="text-right font-semibold">{{ fmt(pnl.netProfitMyr) }}</td></tr>
+            <tr class="border-t border-t-2"><td class="py-2 font-semibold">Net Book Profit（账面净利润）</td><td class="text-right font-semibold">{{ fmt(pnl.netProfitMyr) }}</td></tr>
           </tbody>
         </table>
 
@@ -118,7 +118,7 @@
             {{ fmt(pnl.excluded.prepaymentsMyr) }} · 注资 {{ fmt(pnl.excluded.capitalInjectionMyr) }}
           </p>
           <p>
-            Owner Advance 本月净变动：
+            Owner Current Account 累计余额：
             <span class="font-medium text-foreground">{{ fmt(pnl.excluded.ownerAdvanceMyr) }}</span>
             （正数 = 公司仍欠老板垫款增加）
           </p>
