@@ -182,6 +182,7 @@ export const onMarkAcctSaleRefundOrVoid = telefuncAction(async (input: {
       msg === "ACCT_SALE_NOT_FOUND"
       || msg === "ACCT_SALE_ALREADY_CLOSED"
       || msg === "ACCT_REFUND_AMOUNT_INVALID"
+      || msg === "ACCT_REFUND_BANK_ACCOUNT_REQUIRED"
     ) {
       appError(msg as never);
     }
