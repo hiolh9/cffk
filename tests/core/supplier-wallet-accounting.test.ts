@@ -15,6 +15,8 @@ function createLedgerTable(sqlite: ReturnType<typeof createTestDatabase>["sqlite
       entryDate INTEGER NOT NULL,
       type TEXT NOT NULL,
       description TEXT NOT NULL,
+      bankAccountId TEXT,
+      journalEntryId TEXT,
       amountMyr REAL NOT NULL,
       isTaxDeductible INTEGER NOT NULL DEFAULT 0,
       createdAt INTEGER NOT NULL,
