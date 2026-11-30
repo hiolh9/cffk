@@ -17,7 +17,7 @@ import {
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
-import { createAccountingAccount, listAccountingAccounts } from "./accounts";
+import { createAccountingAccount, listAccountingAccounts, createPersonalPurchase, listPersonalPurchases, reimbursePersonalPurchase } from "./accounts";
 
 export const onListAcctAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
@@ -285,6 +285,81 @@ export const onListZeroCogsSales = telefuncAction(async (input: { yearMonth: str
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : "";
     if (msg === "YEAR_MONTH_INVALID") appError("DATE_INVALID");
+    throw cause;
+  }
+});
+
+
+export const onListPersonalPurchases = telefuncAction(async () => {
+  const { database } = requireAdmin();
+  const items = await listPersonalPurchases(database);
+  return { items: items.map((item) => ({
+    ...item,
+    purchaseDate: item.purchaseDate.toISOString(),
+    createdAt: item.createdAt.toISOString(),
+    updatedAt: item.updatedAt.toISOString(),
+    reimbursedAt: item.reimbursedAt?.toISOString() ?? null,
+  })) };
+});
+
+export const onCreatePersonalPurchase = telefuncAction(async (input: {
+  sourceOrderPk: number;
+  supplierName: string;
+  supplierOrderRef?: string;
+  purchaseDate: string;
+  currency: string;
+  originalAmount: number;
+  exchangeRateToMyr: number;
+  amountMyr: number;
+  paymentChannel?: string;
+  invoiceRef?: string;
+  receiptUrl?: string;
+  notes?: string;
+  isTaxDeductible: boolean;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const purchaseDate = new Date(input.purchaseDate);
+  if (Number.isNaN(purchaseDate.getTime())) appError("DATE_INVALID");
+  try {
+    const result = await createPersonalPurchase(database, { ...input, purchaseDate, createdBy: adminUserId });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_PERSONAL_PURCHASE_CREATE",
+      entityType: "acctPersonalPurchase",
+      entityId: result.purchaseId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (message.startsWith("PERSONAL_PURCHASE_") || message.startsWith("JOURNAL_")) appError(message as never);
+    throw cause;
+  }
+});
+
+export const onReimbursePersonalPurchase = telefuncAction(async (input: {
+  purchaseId: string;
+  bankAccountId: string;
+  amountMyr: number;
+  reimbursementDate: string;
+  reference?: string;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const reimbursementDate = new Date(input.reimbursementDate);
+  if (Number.isNaN(reimbursementDate.getTime())) appError("DATE_INVALID");
+  try {
+    const result = await reimbursePersonalPurchase(database, { ...input, reimbursementDate, createdBy: adminUserId });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_PERSONAL_PURCHASE_REIMBURSE",
+      entityType: "acctPersonalPurchase",
+      entityId: input.purchaseId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (message.startsWith("PERSONAL_PURCHASE_") || message.startsWith("JOURNAL_")) appError(message as never);
     throw cause;
   }
 });
