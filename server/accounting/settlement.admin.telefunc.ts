@@ -303,7 +303,7 @@ export const onListPersonalPurchases = telefuncAction(async () => {
 });
 
 export const onCreatePersonalPurchase = telefuncAction(async (input: {
-  sourceOrderPk: number;
+  orderReference: string;
   supplierName: string;
   supplierOrderRef?: string;
   purchaseDate: string;
