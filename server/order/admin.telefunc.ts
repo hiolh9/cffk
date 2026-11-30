@@ -139,10 +139,6 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
   return { ok: true };
 }
 
-// Append to server/order/admin.telefunc.ts
-
-import { setOrderCogs } from "@/server/order/cogs";
-
 /** Manual COGS for Taobao / variable cost â€” actual MYR required; CNY optional. */
 async function internalOnSetOrderCogs(input: {
   orderId: number;
@@ -212,7 +208,7 @@ async function internalOnCreatePersonalPurchase(input: {
     return result;
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : "";
-    if (message.startsWith("PERSONAL_PURCHASE_") || message === "ORDER_NOT_FOUND" || message === "ORDER_NOT_PAID" || message === "ACCOUNTING_FX_RATE_MISSING") {
+    if (message.startsWith("PERSONAL_PURCHASE_") || message === "ORDER_NOT_FOUND" || message === "ORDER_NOT_PAID" || message.startsWith("ACCOUNTING_FX_RATE_MISSING:")) {
       appError(message as never);
     }
     throw cause;
