@@ -366,50 +366,39 @@ export async function createPersonalPurchase(
   const [sale] = await db.select({ orderId: acctSale.orderId, cogsMyr: acctSale.cogsMyr })
     .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
   if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
-  await db.update(acctSale).set({
-    cogsMyr: round2(Number(sale.cogsMyr || 0) + amountMyr),
-    updatedAt: now,
-  }).where(eq(acctSale.orderId, sale.orderId));
-  await db.update(order).set({
-    cogsAmountMyrCents: Math.round(Number(source.cogsAmountMyrCents || 0) + amountMyr * 100),
-    updatedAt: now,
-  }).where(eq(order.id, source.id));
-
-  const journal = await writeBalancedJournal(database, {
-    entryDate: input.purchaseDate,
-    sourceType: "PERSONAL_TAOBAO_PURCHASE",
-    sourceId: purchaseId,
-    description: `Personal-funded ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`,
-    createdBy: input.createdBy,
-    lines: [
-      { accountId: cogsAccountId, debitMyr: amountMyr, memo: input.notes?.trim() || "Customer-specific digital product procurement" },
-      { accountId: ownerAccountId, creditMyr: amountMyr, memo: "Owner personally paid supplier" },
-    ],
-  });
-  // Keep order-level COGS reporting and the accounting sale in sync.
-  await db.insert(acctPersonalPurchase).values({
-    purchaseId,
-    sourceOrderPk: source.id,
-    orderNo: source.invoiceNo || source.orderNo,
-    supplierName,
-    supplierOrderRef: purchaseOrderRef,
-    purchaseDate: input.purchaseDate,
-    currency,
-    originalAmount,
-    exchangeRateToMyr: rate,
-    amountMyr,
-    paidBy: "OWNER",
-    paymentChannel: input.paymentChannel?.trim() || null,
-    invoiceRef: input.invoiceRef?.trim() || null,
-    receiptUrl: input.receiptUrl?.trim() || null,
-    notes: input.notes?.trim() || null,
-    isTaxDeductible: Boolean(input.isTaxDeductible),
-    reimbursementMyr: 0,
-    createdAt: now,
-    createdBy: input.createdBy ?? null,
-    updatedAt: now,
-  });
-  return { purchaseId, orderNo: source.invoiceNo || source.orderNo, journalEntryId: journal.entryId, amountMyr };
+  const journalEntryId = makeId("JRN");
+  const description = `Personal-funded ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
+  const debit = amountMyr;
+  const credit = amountMyr;
+  if (Math.abs(debit - credit) > 0.009) throw new Error("JOURNAL_NOT_BALANCED");
+  const statements = [
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, input.purchaseDate.getTime(), "PERSONAL_TAOBAO_PURCHASE", purchaseId, description, now.getTime(), input.createdBy ?? null),
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, cogsAccountId, debit, 0, input.notes?.trim() || "Customer-specific digital product procurement"),
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, ownerAccountId, 0, credit, "Owner personally paid supplier"),
+    database.prepare(
+      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      purchaseId, source.id, source.invoiceNo || source.orderNo, supplierName, purchaseOrderRef,
+      input.purchaseDate.getTime(), currency, originalAmount, rate, amountMyr, "OWNER",
+      input.paymentChannel?.trim() || null, null, input.invoiceRef?.trim() || null,
+      input.receiptUrl?.trim() || null, input.notes?.trim() || null,
+      input.isTaxDeductible ? 1 : 0, 0, null, now.getTime(), input.createdBy ?? null, now.getTime(),
+    ),
+    database.prepare(
+      "UPDATE acctSale SET cogsMyr = COALESCE(cogsMyr, 0) + ?, updatedAt = ? WHERE orderId = ?",
+    ).bind(amountMyr, now.getTime(), sale.orderId),
+    database.prepare(
+      "UPDATE `order` SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, updatedAt = ? WHERE id = ?",
+    ).bind(Math.round(amountMyr * 100), now.getTime(), source.id),
+  ];
+  await database.batch(statements);
+  return { purchaseId, orderNo: source.invoiceNo || source.orderNo, journalEntryId, amountMyr };
 }
 
 export async function listPersonalPurchases(database: D1Database) {
