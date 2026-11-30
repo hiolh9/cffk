@@ -301,16 +301,6 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     ownerAdvanceMyr = round2(ownerAdvanceMyr + journalOwnerBalance);
   }
 
-  const nonDeductiblePurchases = await db.select({
-    total: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)`,
-  }).from(acctPersonalPurchase).where(and(
-    gte(acctPersonalPurchase.purchaseDate, from),
-    lt(acctPersonalPurchase.purchaseDate, to),
-    eq(acctPersonalPurchase.isTaxDeductible, false),
-  ));
-  taxAddBackMyr += Number(nonDeductiblePurchases[0]?.total || 0);
-  taxAddBackMyr = round2(taxAddBackMyr);
-
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
   const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
   const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
