@@ -81,3 +81,6 @@ CREATE UNIQUE INDEX `acctPersonalPurchase_supplier_ref_unique` ON `acctPersonalP
 ALTER TABLE "order" ADD COLUMN "depositBankAccountId" text REFERENCES "acctAccount"("accountId") ON DELETE RESTRICT;
 
 ALTER TABLE "acctGeneralLedger" ADD COLUMN "bankAccountId" text REFERENCES "acctAccount"("accountId") ON DELETE RESTRICT;
+
+ALTER TABLE "acctGeneralLedger" ADD COLUMN "journalEntryId" text REFERENCES "acctJournalEntry"("entryId") ON DELETE RESTRICT;
+CREATE UNIQUE INDEX "acctGeneralLedger_journalEntry_unique" ON "acctGeneralLedger" ("journalEntryId") WHERE "journalEntryId" IS NOT NULL;
