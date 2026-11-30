@@ -34,8 +34,10 @@ export const onCreateAcctAccount = telefuncAction(async (input: {
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
+  const openingBalanceDate = input.openingBalanceDate ? new Date(input.openingBalanceDate) : new Date();
+  if (Number.isNaN(openingBalanceDate.getTime())) appError("DATE_INVALID");
   try {
-    const result = await createAccountingAccount(database, input);
+    const result = await createAccountingAccount(database, { ...input, openingBalanceDate });
     await writeAuditLog(database, {
       actorUserId: adminUserId,
       action: "ACCT_ACCOUNT_CREATE",
