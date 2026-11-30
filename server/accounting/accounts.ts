@@ -1,6 +1,6 @@
 import { and, asc, eq, lt, desc } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase } from "@/database/drizzle/schema-settlement";
+import { acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 import { order } from "@/database/drizzle/schema";
 import { round2 } from "./fx";
 
@@ -372,6 +372,15 @@ export async function createPersonalPurchase(
       { accountId: ownerAccountId, creditMyr: amountMyr, memo: "Owner personally paid supplier" },
     ],
   });
+  // Keep order-level COGS reporting and the accounting sale in sync.
+  const [sale] = await db.select({ orderId: acctSale.orderId, cogsMyr: acctSale.cogsMyr })
+    .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
+  if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
+  await db.update(acctSale).set({
+    cogsMyr: round2(Number(sale.cogsMyr || 0) + amountMyr),
+    updatedAt: now,
+  }).where(eq(acctSale.orderId, sale.orderId));
+
   await db.insert(acctPersonalPurchase).values({
     purchaseId,
     sourceOrderPk: source.id,
