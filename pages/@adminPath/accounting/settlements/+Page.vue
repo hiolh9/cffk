@@ -11,6 +11,41 @@
       <Button size="sm" variant="outline" @click="exportCsv('adjustments')">导出退款调整 CSV</Button>
     </div>
 
+    <div class="rounded-xl border bg-card p-4">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold">网关与银行账户</h2>
+          <p class="mt-1 text-xs text-muted-foreground">每个网关单独跟踪待结算余额；每笔 payout 指定实际收款银行账户。余额按 MYR 复式分录计算。</p>
+        </div>
+        <Button size="sm" variant="outline" :disabled="loadingAccounts" @click="loadAccounts">刷新账户</Button>
+      </div>
+      <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div v-for="account in accounts" :key="account.accountId" class="rounded-lg border p-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs text-muted-foreground">{{ account.accountType === 'BANK' ? '银行账户' : account.accountType === 'GATEWAY_CLEARING' ? '网关待结算' : '系统账户' }}</span>
+            <Badge variant="outline">{{ account.currency }}</Badge>
+          </div>
+          <p class="mt-1 break-words text-sm font-medium">{{ account.accountName }}</p>
+          <p v-if="account.providerKey" class="mt-1 text-xs text-muted-foreground">{{ account.providerKey }}</p>
+          <p class="mt-2 text-lg font-semibold tabular-nums">RM {{ Number(account.balanceMyr).toFixed(2) }}</p>
+          <p class="mt-1 break-all text-[11px] text-muted-foreground">{{ account.accountId }}</p>
+        </div>
+        <p v-if="!accounts.length" class="py-5 text-center text-sm text-muted-foreground">尚未建立账户。网关账户会在有付款记录时自动生成，银行账户请在下方添加。</p>
+      </div>
+      <div class="mt-4 grid gap-2 border-t pt-4 md:grid-cols-[10rem_minmax(12rem,1fr)_minmax(10rem,1fr)_8rem_auto]">
+        <Select :model-value="accountForm.accountType" @update:model-value="accountForm.accountType = $event as 'BANK' | 'GATEWAY_CLEARING'">
+          <SelectTrigger><SelectValue placeholder="账户类型" /></SelectTrigger>
+          <SelectContent><SelectItem value="BANK">银行账户</SelectItem><SelectItem value="GATEWAY_CLEARING">网关账户</SelectItem></SelectContent>
+        </Select>
+        <Input v-model="accountForm.accountName" placeholder="账户名称，例如 Maybank Business" />
+        <Input v-if="accountForm.accountType === 'GATEWAY_CLEARING'" v-model="accountForm.providerKey" placeholder="网关代码，例如 FIUU" />
+        <Input v-else v-model="accountForm.notes" placeholder="备注（可选）" />
+        <Input v-model.number="accountForm.openingBalanceMyr" type="number" min="0" step="0.01" placeholder="期初余额" />
+        <Button :disabled="creatingAccount" @click="createAccount">{{ creatingAccount ? '保存中...' : '添加账户' }}</Button>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">账户代码需与订单记录中的 payment provider 对应。当前账户账簿以 MYR 为记账本位币；外币流水先按订单交易日汇率折算。</p>
+    </div>
+
     <div class="grid gap-6 lg:grid-cols-2">
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">录入网关结算（MYR）</h2>
@@ -18,6 +53,32 @@
           只勾选 Success 且未结算订单。退款/作废订单不会出现在此列表。
         </p>
         <div class="mt-4 space-y-3">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="space-y-1">
+              <label class="text-xs font-medium">收款网关账户</label>
+              <Select :model-value="form.gatewayAccountId || 'NONE'" @update:model-value="form.gatewayAccountId = $event === 'NONE' ? '' : $event">
+                <SelectTrigger><SelectValue placeholder="选择网关账户" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE" disabled>请选择网关账户</SelectItem>
+                  <SelectItem v-for="account in gatewayAccounts" :key="account.accountId" :value="account.accountId">{{ account.accountName }} ({{ account.providerKey }})</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div class="space-y-1">
+              <label class="text-xs font-medium">到账银行账户</label>
+              <Select :model-value="form.bankAccountId || 'NONE'" @update:model-value="form.bankAccountId = $event === 'NONE' ? '' : $event">
+                <SelectTrigger><SelectValue placeholder="选择银行账户" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="NONE" disabled>请选择银行账户</SelectItem>
+                  <SelectItem v-for="account in bankAccounts" :key="account.accountId" :value="account.accountId">{{ account.accountName }}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs font-medium">Payout Reference / 网关打款编号</label>
+            <Input v-model="form.payoutReference" placeholder="例如 Fiuu settlement batch ID（可选）" />
+          </div>
           <div class="space-y-1">
             <label class="text-xs font-medium">到账日期</label>
             <Input v-model="form.settlementDate" type="date" />
@@ -40,7 +101,7 @@
             已选 {{ selectedIds.length }} 笔 · Gross {{ previewGross.toFixed(2) }} · Realised FX
             {{ previewRealised.toFixed(2) }}
           </p>
-          <Button :disabled="saving || !selectedIds.length" @click="createSettlement">
+          <Button :disabled="saving || !selectedIds.length || !form.gatewayAccountId || !form.bankAccountId" @click="createSettlement">
             {{ saving ? "提交中..." : "创建结算" }}
           </Button>
         </div>
@@ -201,6 +262,8 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import {
   onBackfillAcctSales,
   onCreateAcctSettlement,
+  onCreateAcctAccount,
+  onListAcctAccounts,
   onExportAcctAdjustmentsCsv,
   onExportAcctSalesCsv,
   onExportAcctSettlementsCsv,
@@ -223,6 +286,13 @@ type SaleRow = {
 };
 
 const unsettled = ref<SaleRow[]>([]);
+type AccountRow = { accountId: string; accountType: string; accountName: string; providerKey: string | null; currency: string; openingBalanceMyr: number; balanceMyr: number; isSystem: boolean; isActive: boolean };
+const accounts = ref<AccountRow[]>([]);
+const loadingAccounts = ref(false);
+const creatingAccount = ref(false);
+const gatewayAccounts = computed(() => accounts.value.filter((account) => account.accountType === "GATEWAY_CLEARING" && account.isActive));
+const bankAccounts = computed(() => accounts.value.filter((account) => account.accountType === "BANK" && account.isActive));
+const accountForm = reactive({ accountType: "BANK" as "BANK" | "GATEWAY_CLEARING", accountName: "", providerKey: "", openingBalanceMyr: 0, notes: "" });
 const settlements = ref<
   Array<{
     settlementId: string;
@@ -275,19 +345,64 @@ function monthRange() {
   return { startDate: start.toISOString(), endDate: end.toISOString() };
 }
 
+async function loadAccounts() {
+  loadingAccounts.value = true;
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts());
+    accounts.value = result.items as AccountRow[];
+  } catch (error) {
+    toast.error(userErrorMessage(error, "读取账户失败"));
+  } finally {
+    loadingAccounts.value = false;
+  }
+}
+
+async function createAccount() {
+  if (!accountForm.accountName.trim()) {
+    toast.error("请填写账户名称");
+    return;
+  }
+  if (accountForm.accountType === "GATEWAY_CLEARING" && !accountForm.providerKey.trim()) {
+    toast.error("网关账户必须填写 provider key");
+    return;
+  }
+  creatingAccount.value = true;
+  try {
+    await runTelefunc(() => onCreateAcctAccount({
+      accountType: accountForm.accountType,
+      accountName: accountForm.accountName,
+      providerKey: accountForm.accountType === "GATEWAY_CLEARING" ? accountForm.providerKey : undefined,
+      openingBalanceMyr: Number(accountForm.openingBalanceMyr || 0),
+      notes: accountForm.notes || undefined,
+    }));
+    toast.success("账户已添加");
+    accountForm.accountName = "";
+    accountForm.providerKey = "";
+    accountForm.openingBalanceMyr = 0;
+    accountForm.notes = "";
+    await loadAccounts();
+  } catch (error) {
+    toast.error(userErrorMessage(error, "添加账户失败"));
+  } finally {
+    creatingAccount.value = false;
+  }
+}
+
 async function load() {
   loading.value = true;
   try {
-    const [a, b, c, d] = await Promise.all([
+    const [a, b, c, d, e] = await Promise.all([
       runTelefunc(() => onListUnsettledAcctSales()),
       runTelefunc(() => onListAcctSettlements()),
       runTelefunc(() => onListFxRates()),
       runTelefunc(() => onListAcctAdjustments()),
+      runTelefunc(() => onListAcctAccounts()),
     ]);
     unsettled.value = a.items as SaleRow[];
     settlements.value = b.items;
     fxRates.value = c.items;
     adjustments.value = d.items;
+    accounts.value = e.items as AccountRow[];
   } catch (error) {
     toast.error(userErrorMessage(error, "加载失败"));
   } finally {
@@ -304,6 +419,9 @@ async function createSettlement() {
         bankReceivedMyr: Number(form.bankReceivedMyr),
         gatewayFeeMyr: Number(form.gatewayFeeMyr),
         orderIds: selectedIds.value,
+        gatewayAccountId: form.gatewayAccountId,
+        bankAccountId: form.bankAccountId,
+        payoutReference: form.payoutReference || undefined,
         notes: form.notes || undefined,
       }),
     );
