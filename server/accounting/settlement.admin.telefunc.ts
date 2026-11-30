@@ -19,6 +19,7 @@ import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
 import { createAccountTransfer, createFinancialAccount, listFinancialAccounts } from "./accounts";
+import { parseMalaysiaBusinessDate } from "./date";
 
 export const onListUnsettledAcctSales = telefuncAction(async () => {
   const { database } = requireAdmin();
@@ -88,7 +89,7 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
   settlementId?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
-  const date = new Date(input.settlementDate);
+  const date = parseMalaysiaBusinessDate(input.settlementDate);
   if (Number.isNaN(date.getTime())) appError("DATE_INVALID");
   if (!Array.isArray(input.orderIds) || !input.orderIds.length) appError("SETTLEMENT_NO_ORDERS");
   try {
@@ -134,7 +135,7 @@ export const onCreateAcctFinancialAccount = telefuncAction(async (input: {
   openingBalanceDate: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
-  const openingDate = new Date(input.openingBalanceDate);
+  const openingDate = parseMalaysiaBusinessDate(input.openingBalanceDate);
   if (Number.isNaN(openingDate.getTime())) appError("DATE_INVALID");
   try {
     const result = await createFinancialAccount(database, {
@@ -170,7 +171,7 @@ export const onCreateAcctAccountTransfer = telefuncAction(async (input: {
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
-  const date = new Date(input.transferDate);
+  const date = parseMalaysiaBusinessDate(input.transferDate);
   if (Number.isNaN(date.getTime())) appError("DATE_INVALID");
   try {
     const result = await createAccountTransfer(database, {
