@@ -137,7 +137,7 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
 
 // Append to server/order/admin.telefunc.ts
 
-import { setOrderCogs } from "@/server/order/cogs";
+import { recordPersonalOrderCogs, setOrderCogs } from "@/server/order/cogs";
 
 /** Manual COGS for Taobao / variable cost â€” actual MYR required; CNY optional. */
 async function internalOnSetOrderCogs(input: {
@@ -167,6 +167,36 @@ async function internalOnSetOrderCogs(input: {
     throw e;
   }
 }
+
+
+/** Personal Taobao purchase for a paid customer order: COGS + owner current account. */
+async function internalOnRecordPersonalOrderCogs(input: {
+  orderId: number;
+  cogsAmountMyr: number;
+  externalRef: string;
+  originalCurrency: "MYR" | "CNY";
+  originalAmount: number;
+  exchangeRateUsed?: number | null;
+  paymentChannel: string;
+  description?: string | null;
+}) {
+  const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
+  try {
+    return await recordPersonalOrderCogs(database, {
+      ...input,
+      actorUserId: adminUserId,
+    });
+  } catch (cause) {
+    const msg = cause instanceof Error ? cause.message : "";
+    if (msg === "ORDER_NOT_FOUND" || msg === "ORDER_NOT_PAID") appError(msg as never);
+    if (msg.startsWith("COGS_")) appError("VALIDATION_FAILED");
+    throw cause;
+  }
+}
+
+export const onRecordPersonalOrderCogs = telefuncAction(internalOnRecordPersonalOrderCogs);
 
 export const onSetOrderCogs = telefuncAction(internalOnSetOrderCogs);
 export const onGetAdminOrders = telefuncAction(internalOnGetAdminOrders);
