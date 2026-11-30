@@ -63,13 +63,13 @@
               <label class="text-xs font-medium">淘宝单号 / 付款参考（可选）</label>
               <Input v-model="gl.externalRef" placeholder="淘宝订单号或银行参考" />
             </div>
-            <div v-if="['Expense', 'Owner_Drawing', 'Prepayment', 'Capital_Injection', 'Other_Income', 'Reimburse_Owner'].includes(gl.type)" class="space-y-1 sm:col-span-2">
-              <label class="text-xs font-medium">资金使用 / 进入哪个银行账户（可选）</label>
-              <select v-model="gl.cashAccountId" class="h-9 w-full rounded-md border bg-background px-3 text-sm">
-                <option value="">暂不指定银行账户</option>
-                <option v-for="account in bankAccounts" :key="account.accountId" :value="account.accountId">{{ account.name }}</option>
-              </select>
-            </div>
+          </div>
+          <div v-if="['Expense', 'Owner_Drawing', 'Prepayment', 'Capital_Injection', 'Other_Income', 'Reimburse_Owner'].includes(gl.type)" class="space-y-1">
+            <label class="text-xs font-medium">资金使用 / 进入哪个银行账户（可选）</label>
+            <select v-model="gl.cashAccountId" class="h-9 w-full rounded-md border bg-background px-3 text-sm">
+              <option value="">暂不指定银行账户</option>
+              <option v-for="account in bankAccounts" :key="account.accountId" :value="account.accountId">{{ account.name }}</option>
+            </select>
           </div>
           <label class="flex items-center gap-2 text-xs">
             <input
