@@ -72,17 +72,34 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
   if (!orderId) return null;
 
   const [existing] = await db.select().from(acctSale).where(eq(acctSale.orderId, orderId)).limit(1);
+  const currency = (row.currency || "MYR").toUpperCase();
   if (existing) {
+    // Repair legacy acctSale rows that booked the undiscounted list price.
+    // The source order's amount is the actual amount captured after discount.
+    const paidAmount = majorFromCents(row.amount, currency);
+    const lockedRate = Number(existing.transactionFxRate);
+    const correctedRevenueMyr = round2(paidAmount * lockedRate);
+    if (
+      Math.abs(Number(existing.originalAmount) - paidAmount) > 0.001 ||
+      Math.abs(Number(existing.revenueMyr) - correctedRevenueMyr) > 0.001
+    ) {
+      await db.update(acctSale).set({
+        originalAmount: paidAmount,
+        originalCurrency: currency,
+        revenueMyr: correctedRevenueMyr,
+        updatedAt: new Date(),
+      }).where(eq(acctSale.orderId, orderId));
+    }
     await recordPaidSaleJournal(database, {
       orderId,
       gatewayProvider: existing.gatewayProvider,
       transactionDate: existing.transactionDate,
-      revenueMyr: Number(existing.revenueMyr),
+      revenueMyr: correctedRevenueMyr,
     });
-    return { orderId, already: true as const };
+    return { orderId, already: true as const, revenueMyr: correctedRevenueMyr };
   }
 
-  const currency = (row.currency || "MYR").toUpperCase();
+
   // `order.amount` is the amount actually charged after discounts. `originalAmount`
   // is the pre-discount list price and must never be treated as cash collected.
   const paidAmountMinor = row.amount;
