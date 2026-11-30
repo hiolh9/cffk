@@ -94,6 +94,8 @@ export const acctPersonalPurchase = sqliteTable(
   (table) => [
     index("acctPersonalPurchase_order_idx").on(table.sourceOrderPk),
     index("acctPersonalPurchase_date_idx").on(table.purchaseDate),
+    uniqueIndex("acctPersonalPurchase_supplier_ref_unique").on(table.supplierName, table.supplierOrderRef)
+      .where(sql`${table.supplierOrderRef} IS NOT NULL AND ${table.supplierOrderRef} <> ''`),
   ],
 );
 
