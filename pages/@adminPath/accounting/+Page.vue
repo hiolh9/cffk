@@ -39,9 +39,24 @@
       <DialogContent class="max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
         <DialogHeader>
           <DialogTitle>手动开单（银行直转）</DialogTitle>
-          <DialogDescription>手续费强制为 0。保存后标记已支付并自动履约（含供应商 API）。</DialogDescription>
+          <DialogDescription>可以先建立待收款订单，也可以登记已到账的银行转账。人工 Portal 模式不会调用供应商 API。</DialogDescription>
         </DialogHeader>
         <div class="grid gap-3">
+          <div class="grid gap-1">
+            <Label>履约方式</Label>
+            <select v-model="manual.fulfillmentMode" class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option value="AUTOMATIC">自动履约（供应商 API／自动卡密）</option>
+              <option value="MANUAL">人工履约（登录 Reseller Portal）</option>
+            </select>
+            <p v-if="manual.fulfillmentMode === 'MANUAL'" class="text-xs text-muted-foreground">保存为 LOCAL + MANUAL；不会触发供应商 API，需到订单后台手动确认完成。</p>
+          </div>
+          <div class="grid gap-1">
+            <Label>收款状态</Label>
+            <select v-model="manual.paymentStatus" class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option value="PAID">已经收到款项</option>
+              <option value="UNPAID">尚未收到款项（先建立订单）</option>
+            </select>
+          </div>
           <div class="grid gap-2">
             <Label>查找商品 / SKU / SKU ID</Label>
             <div class="flex gap-2">
@@ -82,13 +97,17 @@
             <Label>客户邮箱</Label>
             <Input v-model="manual.customerEmail" type="email" />
           </div>
-          <div class="grid gap-1">
+          <div v-if="manual.paymentStatus === 'PAID'" class="grid gap-1">
             <Label>实际收款银行账户</Label>
             <select v-model="manual.bankAccountId" required class="h-9 rounded-md border bg-background px-2 text-sm">
               <option value="" disabled>选择客户实际转入的银行</option>
               <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
             </select>
-            <p class="text-xs text-muted-foreground">选择银行结单中实际收到客户款项的账户；系统会直接借记该银行，不会放进网关待结算余额。</p>
+            <p class="text-xs text-muted-foreground">只有实际收到款项时才增加银行余额；顾客未付款时不选银行。</p>
+          </div>
+          <div v-if="manual.paymentStatus === 'PAID'" class="grid gap-1">
+            <Label>银行转账 Reference（必填）</Label>
+            <Input v-model="manual.paymentReference" placeholder="银行交易编号／TNG reference" maxlength="160" />
           </div>
           <div class="grid gap-1">
             <Label>金额（元，可选）</Label>
@@ -168,6 +187,9 @@ const manual = reactive({
   currency: "MYR",
   note: "",
   bankAccountId: "",
+  paymentReference: "",
+  paymentStatus: "PAID" as "PAID" | "UNPAID",
+  fulfillmentMode: "AUTOMATIC" as "AUTOMATIC" | "MANUAL",
   validateFields: {} as Record<string, string>,
 });
 const manualBuyerFields = ref<BuyerFormField[]>([]);
@@ -192,6 +214,9 @@ async function openManualOrder() {
     bankAccounts.value = [];
   }
   manual.bankAccountId = bankAccounts.value[0]?.accountId ?? "";
+  manual.paymentReference = "";
+  manual.paymentStatus = "PAID";
+  manual.fulfillmentMode = "AUTOMATIC";
   manualSkuSearch.value = "";
   manualSkuOptions.value = [];
   manualSkuSearchDone.value = false;
