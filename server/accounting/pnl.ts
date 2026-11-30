@@ -1,6 +1,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
+  acctAdjustment,
   acctGeneralLedger,
   acctFinancialAccount,
   acctPnLSnapshot,
@@ -69,6 +70,10 @@ function monthBoundsKL(yearMonth: string): { from: Date; to: Date } {
 
 export type MonthlyPnL = {
   yearMonth: string;
+  grossSalesRevenueMyr: number;
+  salesReturnsMyr: number;
+  grossSalesRevenueMyr: number;
+  salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
   grossProfitMyr: number;
@@ -120,22 +125,19 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const db = createDrizzleDb(database);
   const { from, to } = monthBoundsKL(yearMonth);
 
+  // Refund status must not erase the original sale from its transaction month.
   const sales = await db
-    .select({
-      revenue: sql<number>`coalesce(sum(${acctSale.revenueMyr}), 0)`,
-      cogs: sql<number>`coalesce(sum(${acctSale.cogsMyr}), 0)`,
-    })
+    .select({ revenue: acctSale.revenueMyr, cogs: acctSale.cogsMyr })
     .from(acctSale)
-    .where(
-      and(
-        eq(acctSale.status, "Success"),
-        gte(acctSale.transactionDate, from),
-        lt(acctSale.transactionDate, to),
-      ),
-    );
-
-  let salesRevenueMyr = round2(Number(sales[0]?.revenue ?? 0));
-  let cogsFromSalesMyr = round2(Number(sales[0]?.cogs ?? 0));
+    .where(and(gte(acctSale.transactionDate, from), lt(acctSale.transactionDate, to)));
+  const adjustments = await db
+    .select({ returns: acctAdjustment.revenueReversalMyr })
+    .from(acctAdjustment)
+    .where(and(gte(acctAdjustment.createdAt, from), lt(acctAdjustment.createdAt, to)));
+  const grossSalesRevenueMyr = round2(sales.reduce((sum, row) => sum + Number(row.revenue ?? 0), 0));
+  const salesReturnsMyr = round2(adjustments.reduce((sum, row) => sum + Number(row.returns ?? 0), 0));
+  const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
+  const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
 
   const settlements = await db
     .select({
@@ -308,8 +310,10 @@ export async function savePnLSnapshot(database: D1Database, pnl: MonthlyPnL) {
 export function pnlToCsv(pnl: MonthlyPnL): string {
   const lines = [
     "P&L Item,Amount_MYR,Source",
-    `Sales Revenue,${pnl.salesRevenueMyr},acctSale Success Revenue_MYR`,
-    `Less: Cost of Goods Sold,${-pnl.cogsMyr},acctSale COGS + Cogs_Personal_Advance`,
+    `Gross Sales Revenue,${pnl.grossSalesRevenueMyr},All paid sales by transaction date`,
+    `Less: Refunds / Sales Returns,${-pnl.salesReturnsMyr},acctAdjustment by refund date`,
+    `Net Sales Revenue,${pnl.salesRevenueMyr},Gross sales less refunds`,
+    `Less: Cost of Goods Sold,${-pnl.cogsMyr},acctSale COGS + unlinked Cogs_Personal_Advance`,
     `  of which Personal-Advance COGS,${-pnl.cogsPersonalAdvanceMyr},acctGeneralLedger Cogs_Personal_Advance`,
     `Gross Profit,${pnl.grossProfitMyr},Revenue - COGS`,
     `Less: Gateway Fees,${-pnl.gatewayFeesMyr},acctSettlement Gateway_Fee_MYR`,
@@ -451,6 +455,8 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
   return {
     year,
     months,
+    grossSalesRevenueMyr: sum((p) => p.grossSalesRevenueMyr),
+    salesReturnsMyr: sum((p) => p.salesReturnsMyr),
     salesRevenueMyr: sum((p) => p.salesRevenueMyr),
     cogsMyr: sum((p) => p.cogsMyr),
     grossProfitMyr: sum((p) => p.grossProfitMyr),
@@ -474,7 +480,9 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
 export function annualPnlToCsv(pnl: AnnualPnL): string {
   const lines = [
     `Annual P&L,${pnl.year}`,
-    `Sales Revenue,${pnl.salesRevenueMyr}`,
+    `Gross Sales Revenue,${pnl.grossSalesRevenueMyr}`,
+    `Sales Returns / Refunds,${pnl.salesReturnsMyr}`,
+    `Net Sales Revenue,${pnl.salesRevenueMyr}`,
     `COGS,${pnl.cogsMyr}`,
     `Gross Profit,${pnl.grossProfitMyr}`,
     `Gateway Fees,${pnl.gatewayFeesMyr}`,
@@ -483,10 +491,10 @@ export function annualPnlToCsv(pnl: AnnualPnL): string {
     `Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr}`,
     `Net Profit,${pnl.netProfitMyr}`,
     "",
-    "Month,Revenue,COGS,Gross,GatewayFees,OpEx,OtherIncome,FX,Net",
+    "Month,GrossSales,Refunds,NetSales,COGS,GrossProfit,GatewayFees,OpEx,OtherIncome,FX,Net",
     ...pnl.months.map(
       (m) =>
-        `${m.yearMonth},${m.salesRevenueMyr},${m.cogsMyr},${m.grossProfitMyr},${m.gatewayFeesMyr},${m.glExpensesMyr},${m.otherIncomeMyr},${m.realisedFxGainLossMyr},${m.netProfitMyr}`,
+        `${m.yearMonth},${m.grossSalesRevenueMyr},${m.salesReturnsMyr},${m.salesRevenueMyr},${m.cogsMyr},${m.grossProfitMyr},${m.gatewayFeesMyr},${m.glExpensesMyr},${m.otherIncomeMyr},${m.realisedFxGainLossMyr},${m.netProfitMyr}`,
     ),
   ];
   return lines.join("\n");
