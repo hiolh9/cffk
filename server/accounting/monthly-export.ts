@@ -42,7 +42,7 @@ function malaysiaMonthBounds(yearMonth: string): { from: Date; to: Date } {
     to: new Date(Date.UTC(y, m, 1) - malaysiaOffsetMs),
   };
 }
-\nfunction csvEscape(v: unknown): string {
+function csvEscape(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s = v instanceof Date ? v.toISOString() : String(v);
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
