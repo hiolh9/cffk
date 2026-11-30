@@ -1,6 +1,6 @@
-import { and, asc, eq, lt, desc, or } from "drizzle-orm";
+import { and, asc, eq, lt, desc, or, inArray, isNull } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
+import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 import { order } from "@/database/drizzle/schema";
 import { round2 } from "./fx";
 
@@ -156,13 +156,36 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
       (netByAccount.get(line.accountId) ?? 0) + Number(line.debitMyr || 0) - Number(line.creditMyr || 0),
     ));
   }
+
+  // Legacy pre-journal owner advances remain in the signed general ledger.
+  // Include them in the new Owner Current Account balance so migration does
+  // not make previously recorded personal advances disappear from the UI.
+  const legacyOwnerRows = await db.select({
+    type: acctGeneralLedger.type,
+    amountMyr: acctGeneralLedger.amountMyr,
+  }).from(acctGeneralLedger).where(and(
+    isNull(acctGeneralLedger.journalEntryId),
+    inArray(acctGeneralLedger.type, [
+      "Expense_Personal_Advance", "Cogs_Personal_Advance",
+      "Prepayment_Personal_Advance", "Reimburse_Owner",
+    ]),
+    asOfDate ? lt(acctGeneralLedger.entryDate, asOfDate) : undefined,
+  ));
+  const legacyOwnerBalance = round2(legacyOwnerRows.reduce((balance, row) => {
+    const amount = Math.abs(Number(row.amountMyr) || 0);
+    return row.type === "Reimburse_Owner" ? balance - amount : balance + amount;
+  }, 0));
+
   return accounts.map((account) => {
     const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
     const movement = netByAccount.get(account.accountId) ?? 0;
     const signedMovement = debitNormal ? movement : -movement;
     return {
       ...account,
-      balanceMyr: round2(Number(account.openingBalanceMyr || 0) + signedMovement),
+      balanceMyr: round2(
+        Number(account.openingBalanceMyr || 0) + signedMovement +
+        (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0),
+      ),
     };
   });
 }
