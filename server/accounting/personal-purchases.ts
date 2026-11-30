@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 import { acctAccount, acctPersonalPurchase } from "@/database/drizzle/schema-settlement";
@@ -46,6 +46,9 @@ export async function createPersonalPurchase(database: D1Database, input: Create
     throw new Error("PERSONAL_PURCHASE_AMOUNT_INVALID");
   }
   if (Number.isNaN(input.purchaseDate.getTime())) throw new Error("PERSONAL_PURCHASE_DATE_INVALID");
+  if (currency === "MYR" && Math.abs(originalAmount - amountMyr) > 0.01) {
+    throw new Error("PERSONAL_PURCHASE_MYR_AMOUNT_MISMATCH");
+  }
 
   const suppliedRate = input.exchangeRateToMyr == null ? null : Number(input.exchangeRateToMyr);
   const exchangeRateToMyr = currency === "MYR"
@@ -63,6 +66,16 @@ export async function createPersonalPurchase(database: D1Database, input: Create
   // Make sure the sale row exists before adding purchase COGS to it.
   await recordAcctSaleFromPaidOrder(database, orderRow.id);
   const orderNo = (orderRow.invoiceNo || orderRow.orderNo).trim();
+  const supplierOrderRef = input.supplierOrderRef?.trim() || null;
+  if (supplierOrderRef) {
+    const [duplicate] = await db.select({ purchaseId: acctPersonalPurchase.purchaseId })
+      .from(acctPersonalPurchase)
+      .where(and(
+        eq(acctPersonalPurchase.supplierName, supplierName),
+        eq(acctPersonalPurchase.supplierOrderRef, supplierOrderRef),
+      )).limit(1);
+    if (duplicate) throw new Error("PERSONAL_PURCHASE_DUPLICATE_SUPPLIER_REF");
+  }
 
   let creditAccountId: string;
   if (input.paidBy === "OWNER") {
@@ -82,7 +95,7 @@ export async function createPersonalPurchase(database: D1Database, input: Create
     database.prepare(
       "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)",
     ).bind(
-      purchaseId, orderRow.id, orderNo, supplierName, input.supplierOrderRef?.trim() || null,
+      purchaseId, orderRow.id, orderNo, supplierName, supplierOrderRef,
       input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, input.paidBy,
       input.paymentChannel?.trim() || null, input.paidBy === "BUSINESS" ? input.bankAccountId?.trim() || null : null,
       input.invoiceRef?.trim() || null, input.receiptUrl?.trim() || null, input.notes?.trim() || null,
@@ -138,20 +151,20 @@ export async function reimbursePersonalPurchase(
   const entryId = newId("JRN");
   const statements = [
     database.prepare(
-      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "UPDATE acctPersonalPurchase SET reimbursementMyr = ?, reimbursedAt = ?, updatedAt = ? WHERE purchaseId = ? AND paidBy = 'OWNER' AND reimbursementMyr = ? AND amountMyr - reimbursementMyr >= ?",
+    ).bind(purchaseReimbursed, isFullyReimbursed ? input.reimbursementDate.getTime() : null, now.getTime(), purchase.purchaseId, Number(purchase.reimbursementMyr || 0), amount),
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1",
     ).bind(entryId, input.reimbursementDate.getTime(), "OWNER_REIMBURSEMENT", purchase.purchaseId + ":" + entryId, "Reimbursement for " + purchase.orderNo + " (" + purchase.supplierName + ")", now.getTime(), input.createdBy ?? null),
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-    ).bind(entryId, ownerAccountId, amount, "Clear owner current account"),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, 0, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(entryId, ownerAccountId, amount, "Clear owner current account", entryId),
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
-    ).bind(entryId, bank.accountId, amount, "Business bank reimbursement payment"),
-    database.prepare(
-      "UPDATE acctPersonalPurchase SET reimbursementMyr = ?, reimbursedAt = ?, updatedAt = ? WHERE purchaseId = ? AND reimbursementMyr = ?",
-    ).bind(purchaseReimbursed, isFullyReimbursed ? input.reimbursementDate.getTime() : null, now.getTime(), purchase.purchaseId, Number(purchase.reimbursementMyr || 0)),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(entryId, bank.accountId, amount, "Business bank reimbursement payment", entryId),
   ];
   const result = await database.batch(statements);
-  const updateResult = result[result.length - 1];
+  const updateResult = result[0];
   if (updateResult?.meta && typeof updateResult.meta.changes === "number" && updateResult.meta.changes !== 1) {
     throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_CONFLICT");
   }
