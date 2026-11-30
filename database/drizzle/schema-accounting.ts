@@ -70,6 +70,29 @@ export const acctReceipt = sqliteTable(
   ],
 );
 
+
+export const acctInvoice = sqliteTable(
+  "acctInvoice",
+  {
+    invoiceId: text("invoiceId").primaryKey(),
+    invoiceNo: text("invoiceNo").notNull(),
+    orderId: integer("orderId").notNull(),
+    issuedAt: integer("issuedAt", { mode: "timestamp_ms" }).notNull(),
+    amountMinor: integer("amountMinor").notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    status: text("status", { enum: ["ISSUED", "VOIDED"] }).notNull().default("ISSUED"),
+    voidReason: text("voidReason"),
+    snapshotJson: text("snapshotJson").notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+  },
+  (table) => [
+    uniqueIndex("acctInvoice_invoiceNo_unique").on(table.invoiceNo),
+    uniqueIndex("acctInvoice_order_unique").on(table.orderId),
+    index("acctInvoice_issuedAt_idx").on(table.issuedAt),
+  ],
+);
+
 export const accountingArchive = sqliteTable(
   "accountingArchive",
   {
