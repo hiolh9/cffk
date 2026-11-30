@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { acctReceipt, acctReceiptProfile } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
@@ -50,6 +50,24 @@ export const onSaveReceiptProfile = telefuncAction(async (input: {
     after: values,
   });
   return { ok: true };
+});
+
+
+export const onListReceiptRecords = telefuncAction(async () => {
+  const { db } = await requireAdminSecure();
+  const items = await db.select({
+    receiptId: acctReceipt.receiptId,
+    receiptNo: acctReceipt.receiptNo,
+    orderId: acctReceipt.orderId,
+    issuedAt: acctReceipt.issuedAt,
+    amountMinor: acctReceipt.amountMinor,
+    currency: acctReceipt.currency,
+    paymentMethod: acctReceipt.paymentMethod,
+    paymentReference: acctReceipt.paymentReference,
+    bankTransferReference: acctReceipt.bankTransferReference,
+    status: acctReceipt.status,
+  }).from(acctReceipt).orderBy(desc(acctReceipt.issuedAt)).limit(50);
+  return { items };
 });
 
 export const onUpdateReceiptBankReference = telefuncAction(async (input: {
