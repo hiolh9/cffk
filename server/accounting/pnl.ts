@@ -1,6 +1,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
+  acctAccount,
   acctGeneralLedger,
   acctJournalEntry,
   acctJournalLine,
@@ -10,6 +11,7 @@ import {
   acctSettlement,
 } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
+import { ensureSystemAccount } from "./accounts";
 
 /**
  * General Ledger entry types.
@@ -386,6 +388,7 @@ export async function createGlEntry(
     type: GlType;
     description: string;
     amountMyr: number;
+    bankAccountId?: string | null;
     isTaxDeductible?: boolean;
     actorUserId?: string | null;
   },
@@ -396,8 +399,8 @@ export async function createGlEntry(
   const desc = input.description.trim();
   if (!desc) throw new Error("GL_DESCRIPTION_REQUIRED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) throw new Error("GL_AMOUNT_INVALID");
-  // The GL UI uses signed cash movements: expenses/payments are negative;
-  // income, capital injections and supplier wallet refunds are positive.
+
+  // The form convention is positive = money in / negative = money out.
   const positiveOnly: GlType[] = ["Other_Income", "Capital_Injection", "Prepayment_Refund"];
   const negativeOnly: GlType[] = [
     "Owner_Drawing", "Expense", "Prepayment", "Expense_Personal_Advance",
@@ -406,6 +409,24 @@ export async function createGlEntry(
   if (positiveOnly.includes(type) && input.amountMyr < 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
   if (negativeOnly.includes(type) && input.amountMyr > 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
 
+  const bankFundedTypes: GlType[] = [
+    "Expense", "Other_Income", "Owner_Drawing", "Prepayment", "Capital_Injection", "Reimburse_Owner",
+  ];
+  const bankAccountId = input.bankAccountId?.trim() || null;
+  if (bankFundedTypes.includes(type) && !bankAccountId) {
+    throw new Error("GL_BANK_ACCOUNT_REQUIRED");
+  }
+  if (bankAccountId) {
+    const [bank] = await db.select({
+      accountId: acctAccount.accountId,
+      accountType: acctAccount.accountType,
+      isActive: acctAccount.isActive,
+    }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+    if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+      throw new Error("GL_BANK_ACCOUNT_INVALID");
+    }
+  }
+
   let deductible = Boolean(input.isTaxDeductible);
   if (input.isTaxDeductible === undefined) {
     deductible =
@@ -413,7 +434,6 @@ export async function createGlEntry(
       type === "Expense_Personal_Advance" ||
       type === "Cogs_Personal_Advance";
   }
-  // Force non-deductible for pure balance-sheet / equity movements
   if (
     type === "Owner_Drawing" ||
     type === "Prepayment" ||
@@ -423,28 +443,108 @@ export async function createGlEntry(
     type === "Capital_Injection" ||
     type === "Asset_Transfer" ||
     type === "Reimburse_Owner"
-  ) {
-    deductible = false;
-  }
+  ) deductible = false;
 
   const d = new Date(input.entryDateMs);
-  const entryId =
-    input.entryId?.trim() ||
-    `GL-${d.toISOString().slice(0, 7).replace("-", "")}-${String(Date.now()).slice(-4)}`;
-
+  if (Number.isNaN(d.getTime())) throw new Error("GL_DATE_INVALID");
+  const entryId = input.entryId?.trim() || `GL-${crypto.randomUUID()}`;
+  const amount = round2(input.amountMyr);
+  const absoluteAmount = Math.abs(amount);
   const now = new Date();
-  await db.insert(acctGeneralLedger).values({
+  const description = bankFundedTypes.includes(type) ? `${desc} [journaled]` : desc;
+
+  let journalLines: Array<{ accountId: string; debitMyr: number; creditMyr: number; memo: string }> = [];
+  const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const operatingExpenseAccountId = await ensureSystemAccount(database, "SYS-OPERATING-EXPENSE");
+  const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
+  const supplierPrepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
+  const otherIncomeAccountId = await ensureSystemAccount(database, "SYS-OTHER-INCOME");
+
+  switch (type) {
+    case "Expense":
+      journalLines = [
+        { accountId: operatingExpenseAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: bankAccountId!, debitMyr: 0, creditMyr: absoluteAmount, memo: "Business expense paid from bank" },
+      ];
+      break;
+    case "Expense_Personal_Advance":
+      journalLines = [
+        { accountId: operatingExpenseAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: "Owner personally funded business expense" },
+      ];
+      break;
+    case "Cogs_Personal_Advance":
+      journalLines = [
+        { accountId: cogsAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: "Owner personally funded business purchase" },
+      ];
+      break;
+    case "Reimburse_Owner":
+    case "Owner_Drawing":
+      journalLines = [
+        { accountId: ownerAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: bankAccountId!, debitMyr: 0, creditMyr: absoluteAmount, memo: "Payment from business bank" },
+      ];
+      break;
+    case "Other_Income":
+      journalLines = [
+        { accountId: bankAccountId!, debitMyr: absoluteAmount, creditMyr: 0, memo: "Other income received by bank" },
+        { accountId: otherIncomeAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: desc },
+      ];
+      break;
+    case "Capital_Injection":
+      journalLines = [
+        { accountId: bankAccountId!, debitMyr: absoluteAmount, creditMyr: 0, memo: "Owner capital introduced to bank" },
+        { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: desc },
+      ];
+      break;
+    case "Prepayment":
+      journalLines = [
+        { accountId: supplierPrepaidAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: bankAccountId!, debitMyr: 0, creditMyr: absoluteAmount, memo: "Supplier wallet funded from bank" },
+      ];
+      break;
+    case "Prepayment_Personal_Advance":
+      journalLines = [
+        { accountId: supplierPrepaidAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
+        { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: "Owner personally funded supplier wallet" },
+      ];
+      break;
+    case "Asset_Transfer":
+      // A single amount cannot identify both sides. Use the dedicated bank transfer workflow.
+      break;
+    case "Prepayment_Refund":
+      // Supplier refunds must be linked to the supplier wallet's originating cost/credit note.
+      break;
+    default:
+      break;
+  }
+
+  const journalEntryId = journalLines.length ? `JRN-${entryId}` : null;
+  const statements = [
+    database.prepare(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(entryId, d.getTime(), type, description, bankAccountId, amount, deductible ? 1 : 0, now.getTime(), input.actorUserId ?? null, now.getTime()),
+  ];
+  if (journalEntryId) {
+    statements.push(database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, d.getTime(), "GENERAL_LEDGER", entryId, desc, now.getTime(), input.actorUserId ?? null));
+    for (const line of journalLines) {
+      statements.push(database.prepare(
+        "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+      ).bind(journalEntryId, line.accountId, line.debitMyr, line.creditMyr, line.memo));
+    }
+  }
+  await database.batch(statements);
+  return {
     entryId,
-    entryDate: d,
+    journalEntryId,
     type,
-    description: desc,
-    amountMyr: round2(input.amountMyr),
+    amountMyr: amount,
+    bankAccountId,
     isTaxDeductible: deductible,
-    createdAt: now,
-    createdBy: input.actorUserId ?? null,
-    updatedAt: now,
-  });
-  return { entryId, type, amountMyr: round2(input.amountMyr), isTaxDeductible: deductible };
+  };
 }
 
 export type AnnualPnL = {
