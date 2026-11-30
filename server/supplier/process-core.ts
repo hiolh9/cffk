@@ -18,7 +18,6 @@ import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from ".
 import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
-import { canSafelyStopSupplierOrderForManualFulfilment } from "@/server/order/fulfillment-mode";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -337,6 +336,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       return { status: "pending" as const, errorCode: "auto_fulfill_paused" };
     }
   } catch {
+    // Preserve the existing fail-open behavior if the ops kill-switch cannot be read.
   }
 
   if (task.orderId != null) {
