@@ -160,7 +160,7 @@ export async function recordSupplierWalletRefund(
   const signed = amount > 0 ? amount : -amount;
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
-  const refundRef = input.refundRef?.trim().replace(/[\[\]]/g, "").slice(0, 160);
+  const refundRef = input.refundRef?.trim().replaceAll("[", "").replaceAll("]", "").slice(0, 160);
   const refTag = refundRef ? ` [refund-ref:${refundRef.toLowerCase()}]` : "";
   const desc =
     (input.description?.trim() || "Supplier prepaid wallet refund") +
