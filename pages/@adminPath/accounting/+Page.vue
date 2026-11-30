@@ -343,7 +343,8 @@ async function createManual() {
               : undefined,
           buyerNote: manual.note || undefined,
           currency: manual.currency || "MYR",
-          validateFields: manual.validateFields,\n          bankAccountId: manual.bankAccountId,
+          validateFields: manual.validateFields,
+          bankAccountId: manual.bankAccountId,
         }),
       { successMessage: "手动开单成功，已触发履约" },
     );
