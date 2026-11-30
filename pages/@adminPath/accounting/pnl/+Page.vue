@@ -100,9 +100,10 @@
               <td class="py-1 pl-4 text-xs text-muted-foreground">of which personal-advance COGS</td>
               <td class="text-right text-xs">({{ fmt(pnl.cogsPersonalAdvanceMyr) }})</td>
             </tr>
+            <tr v-if="pnl.taxAddBackCogsMyr" class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：不可扣税 COGS 加回（仅税务调整）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackCogsMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 font-medium">Gross Profit</td><td class="text-right font-medium">{{ fmt(pnl.grossProfitMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Gateway Fees</td><td class="text-right">({{ fmt(pnl.gatewayFeesMyr) }})</td></tr>
-            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Operating Expenses（全部账面费用）</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：税前可扣除费用</td><td class="text-right text-xs">({{ fmt(pnl.taxDeductibleExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">税务加回（不可扣除）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackExpensesMyr) }}</td></tr>
+            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Operating Expenses（全部账面费用）</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：税前可扣除费用</td><td class="text-right text-xs">({{ fmt(pnl.taxDeductibleExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">税务加回（不可扣除经营费用）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackExpensesMyr) }}</td></tr>
             <tr v-if="pnl.otherIncomeMyr" class="border-t">
               <td class="py-2 text-muted-foreground">Add: Other Income</td>
               <td class="text-right">{{ fmt(pnl.otherIncomeMyr) }}</td>
