@@ -33,6 +33,19 @@ CREATE TABLE `acctReceiptProfile` (
   `updatedBy` text
 );
 
+INSERT INTO `acctReceiptProfile` (
+  `id`, `businessName`, `registrationNo`, `tin`, `businessAddress`,
+  `businessEmail`, `businessPhone`, `sstRegistrationNo`, `updatedAt`, `updatedBy`
+) VALUES (
+  1,
+  'Sparkpay Digital Services',
+  '202603310655 (PG0596685-T)',
+  NULL, NULL, NULL, NULL, NULL,
+  CAST(strftime('%s', 'now') AS INTEGER) * 1000,
+  NULL
+)
+ON CONFLICT(`id`) DO NOTHING;
+
 CREATE TABLE `acctReceiptSequence` (
   `year` integer PRIMARY KEY NOT NULL,
   `nextValue` integer NOT NULL DEFAULT 1
