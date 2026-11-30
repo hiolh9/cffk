@@ -110,7 +110,7 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     cogsMyr,
     status: "Success",
     gatewayProvider: row.paymentProvider,
-    paymentMethodKind: row.paymentMethodKind ?? "GATEWAY",
+    paymentMethodKind: row.paymentMethodKind === "DIRECT_TRANSFER" || !row.paymentProvider ? "DIRECT_TRANSFER" : "GATEWAY",
     gatewayRef: null,
     discountAmountOriginal,
     discountMyr,
