@@ -1,0 +1,35 @@
+-- 0032: payment receipts, manual fulfilment mode, and dated opening balances.
+-- Additive only. Existing orders default to AUTO to preserve current behaviour.
+
+CREATE TABLE `acctReceiptSequence` (
+  `year` integer PRIMARY KEY NOT NULL,
+  `nextValue` integer NOT NULL DEFAULT 1
+);
+
+CREATE TABLE `acctReceipt` (
+  `receiptId` text PRIMARY KEY NOT NULL,
+  `receiptNo` text NOT NULL,
+  `orderId` integer NOT NULL,
+  `issuedAt` integer NOT NULL,
+  `amountMinor` integer NOT NULL,
+  `currency` text NOT NULL DEFAULT 'MYR',
+  `paymentMethod` text NOT NULL,
+  `paymentReference` text,
+  `bankTransferReference` text,
+  `status` text NOT NULL DEFAULT 'ISSUED',
+  `voidReason` text,
+  `snapshotJson` text NOT NULL,
+  `createdAt` integer NOT NULL,
+  `createdBy` text,
+  FOREIGN KEY (`orderId`) REFERENCES `order`(`id`) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX `acctReceipt_receiptNo_unique` ON `acctReceipt` (`receiptNo`);
+CREATE UNIQUE INDEX `acctReceipt_order_unique` ON `acctReceipt` (`orderId`);
+CREATE INDEX `acctReceipt_issuedAt_idx` ON `acctReceipt` (`issuedAt`);
+
+ALTER TABLE `order` ADD COLUMN `fulfillmentModeSnapshot` text NOT NULL DEFAULT 'AUTO';
+ALTER TABLE `order` ADD COLUMN `manualFulfillmentReference` text;
+ALTER TABLE `order` ADD COLUMN `manualFulfillmentNote` text;
+ALTER TABLE `order` ADD COLUMN `paymentReference` text;
+
+ALTER TABLE `acctAccount` ADD COLUMN `openingBalanceDate` integer;
