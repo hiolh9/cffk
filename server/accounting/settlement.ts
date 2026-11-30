@@ -83,7 +83,8 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     const resolved = await resolveTransactionFxRate(database, currency, txMs);
     rate = resolved.rate;
   } catch {
-    if (currency !== "MYR") rate = 1;
+    // Never silently book a foreign-currency sale at 1:1 when the FX rate is missing.
+    if (currency !== "MYR") throw new Error(`ACCOUNTING_FX_RATE_MISSING:${currency}`);
   }
 
   const revenueMyr = round2(originalAmount * rate);
@@ -160,6 +161,8 @@ export async function createAcctSettlement(
   for (const s of sales) {
     if (s.status !== "Success") throw new Error(`SETTLEMENT_ORDER_NOT_SUCCESS:${s.orderId}`);
   }
+  const gatewayProviders = new Set(sales.map((sale) => sale.gatewayProvider || "UNKNOWN"));
+  if (gatewayProviders.size !== 1) throw new Error("SETTLEMENT_MIXED_GATEWAYS");
 
   const linked = await db
     .select({ orderId: acctSettlementOrder.orderId })
