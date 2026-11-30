@@ -24,7 +24,7 @@
       <template #cell-payment="{ row }"><Badge :variant="row.paymentStatus === 'PAID' ? 'default' : 'secondary'">{{ paymentLabel(row.paymentStatus) }}</Badge></template>
       <template #cell-delivery="{ row }"><Badge :variant="row.deliveryStatus === 'FAILED' ? 'destructive' : row.deliveryStatus === 'DELIVERED' ? 'default' : 'secondary'">{{ deliveryLabel(row.deliveryStatus) }}</Badge></template>
       <template #cell-createdAt="{ row }"><span class="whitespace-nowrap text-xs">{{ formatDate(row.createdAt) }}</span></template>
-      <template #actions="{ row }"><div class="flex min-w-[22rem] justify-end gap-1"><Button variant="ghost" size="sm" @click="showDetail(row.id)">查看</Button><Button v-if="row.status === 'PENDING'" variant="ghost" size="sm" @click="closeOrder(row.id)">关闭</Button><Button v-if="row.paymentStatus === 'UNPAID'" variant="ghost" size="sm" :disabled="replenishingOrderId === row.id" @click="openReplenish(row)">{{ replenishingOrderId === row.id ? '补单中...' : '补单' }}</Button><Button v-if="row.paymentStatus === 'PAID' && row.deliveryStatus !== 'DELIVERED'" variant="ghost" size="sm" @click="row.deliveryType === 'SUPPLIER' ? retrySupplierOrder(row.id) : openDelivery(row.id)">{{ row.deliveryType === 'SUPPLIER' ? '重试供应商发货' : '处理发货' }}</Button></div></template>
+      <template #actions="{ row }"><div class="flex min-w-[26rem] justify-end gap-1"><Button variant="ghost" size="sm" @click="showDetail(row.id)">查看</Button><Button v-if="row.paymentStatus === 'PAID'" variant="ghost" size="sm" @click="openPersonalCogs(row)">录入个人垫付成本</Button><Button v-if="row.status === 'PENDING'" variant="ghost" size="sm" @click="closeOrder(row.id)">关闭</Button><Button v-if="row.paymentStatus === 'UNPAID'" variant="ghost" size="sm" :disabled="replenishingOrderId === row.id" @click="openReplenish(row)">{{ replenishingOrderId === row.id ? '补单中...' : '补单' }}</Button><Button v-if="row.paymentStatus === 'PAID' && row.deliveryStatus !== 'DELIVERED'" variant="ghost" size="sm" @click="row.deliveryType === 'SUPPLIER' ? retrySupplierOrder(row.id) : openDelivery(row.id)">{{ row.deliveryType === 'SUPPLIER' ? '重试供应商发货' : '处理发货' }}</Button></div></template>
       <template #pagination><Pagination :total="total" :page="page" :page-size="pageSize" :page-size-options="[10, 20, 50, 100]" @update:page="changePage" @update:page-size="changePageSize" /></template>
     </AdminDataTable>
 
@@ -154,6 +154,59 @@
       </DialogContent>
     </Dialog>
 
+
+    <Dialog v-model:open="personalCogsOpen">
+      <DialogContent class="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>记录个人垫付的淘宝成本</DialogTitle>
+          <DialogDescription>
+            订单 {{ personalCogsOrderNo }}。填写实际从个人 TNG / 银行卡扣除的 MYR 金额。系统会同时更新订单 COGS 和 Owner Current Account；重复保存会覆盖同一订单的这笔成本。
+          </DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <div class="space-y-1">
+            <label class="text-xs font-medium">采购日期</label>
+            <Input v-model="personalCogsForm.purchaseDate" type="date" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs font-medium">实际个人扣款 MYR（必填）</label>
+            <Input v-model.number="personalCogsForm.cogsAmountMyr" type="number" min="0.01" step="0.01" placeholder="例如 32.80" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs font-medium">淘宝原币</label>
+            <select v-model="personalCogsForm.originalCurrency" class="h-9 w-full rounded-md border bg-background px-3 text-sm">
+              <option value="CNY">CNY 人民币</option><option value="MYR">MYR 马币</option>
+            </select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs font-medium">淘宝原币金额</label>
+            <Input v-model.number="personalCogsForm.originalAmount" type="number" min="0.01" step="0.01" placeholder="例如 50.00" />
+          </div>
+          <div v-if="personalCogsForm.originalCurrency === 'CNY'" class="space-y-1">
+            <label class="text-xs font-medium">换算汇率（可选）</label>
+            <Input v-model.number="personalCogsForm.exchangeRateUsed" type="number" min="0.000001" step="0.000001" placeholder="留空则按采购月份取 BNM 月均" />
+          </div>
+          <div class="space-y-1">
+            <label class="text-xs font-medium">个人付款渠道</label>
+            <Input v-model="personalCogsForm.paymentChannel" placeholder="个人 TNG / 个人银行卡 / 个人信用卡" />
+          </div>
+          <div class="space-y-1 sm:col-span-2">
+            <label class="text-xs font-medium">淘宝订单号 / 发票参考</label>
+            <Input v-model="personalCogsForm.externalRef" placeholder="淘宝订单编号" />
+          </div>
+          <div class="space-y-1 sm:col-span-2">
+            <label class="text-xs font-medium">备注（可选）</label>
+            <Input v-model="personalCogsForm.description" placeholder="例如：客户抖音钻石代充采购" />
+          </div>
+        </div>
+        <p class="text-xs text-muted-foreground">请留存淘宝订单/发票、个人钱包扣款截图，以及该采购与客户订单的对应证据。实际 MYR 扣款是利润表 COGS 的金额。</p>
+        <DialogFooter>
+          <Button variant="outline" :disabled="personalCogsSaving" @click="personalCogsOpen = false">取消</Button>
+          <Button :disabled="personalCogsSaving" @click="savePersonalCogs">{{ personalCogsSaving ? "保存中..." : "保存个人垫付" }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="replenishDialogOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
@@ -186,7 +239,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RefreshCwIcon } from "@lucide/vue";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { formatDateInTimezone, useSiteTimezone } from "@/lib/site-timezone";
-import { onCloseAdminOrder, onGetAdminOrderDetail, onGetAdminOrders, onRecordManualDelivery, onReplenishAdminOrder, onRetryAutomaticDelivery } from "@/server/order/admin.telefunc";
+import { onCloseAdminOrder, onGetAdminOrderDetail, onGetAdminOrders, onRecordManualDelivery, onRecordPersonalOrderCogs, onReplenishAdminOrder, onRetryAutomaticDelivery } from "@/server/order/admin.telefunc";
 
 type Order = Awaited<ReturnType<typeof onGetAdminOrders>>["orders"][number];
 const timezone = useSiteTimezone();
@@ -204,6 +257,17 @@ const columns: AdminTableColumn<Order>[] = [
   { key: "orderNo", label: "订单" }, { key: "productName", label: "商品" }, { key: "quantity", label: "数量" }, { key: "deliveryType", label: "发货方式" }, { key: "contactValue", label: "联系方式" }, { key: "amount", label: "金额" }, { key: "payment", label: "支付" }, { key: "delivery", label: "发货" }, { key: "createdAt", label: "创建时间" },
 ];
 const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
+const personalCogsOpen = ref(false); const personalCogsSaving = ref(false); const personalCogsOrderId = ref<number | null>(null); const personalCogsOrderNo = ref("");
+const personalCogsForm = reactive({
+  purchaseDate: new Date().toISOString().slice(0, 10),
+  cogsAmountMyr: 0,
+  originalCurrency: "CNY" as "MYR" | "CNY",
+  originalAmount: 0,
+  exchangeRateUsed: undefined as number | undefined,
+  paymentChannel: "个人 TNG",
+  externalRef: "",
+  description: "",
+});
 const filters = reactive<{ query: string; status: "" | Order["status"]; deliveryStatus: "" | Order["deliveryStatus"]; startDate: string; endDate: string }>({ query: "", status: "", deliveryStatus: "", startDate: "", endDate: "" });
 const dateRange = computed({ get: () => ({ start: filters.startDate, end: filters.endDate }), set: (value: { start: string; end: string }) => { filters.startDate = value.start; filters.endDate = value.end; } });
 async function loadOrders() { loading.value = true; try { const result = await runTelefunc(() => onGetAdminOrders({ page: page.value, pageSize: pageSize.value, ...(filters.query ? { query: filters.query } : {}), ...(filters.status ? { status: filters.status } : {}), ...(filters.deliveryStatus ? { deliveryStatus: filters.deliveryStatus } : {}), ...(filters.startDate ? { startDate: filters.startDate } : {}), ...(filters.endDate ? { endDate: filters.endDate } : {}) }), { errorMessage: "读取订单失败，请稍后重试。" }); orders.value = result.orders; total.value = result.total; page.value = result.page; } finally { loading.value = false; } }
@@ -211,6 +275,51 @@ async function showDetail(orderId: number) { detail.value = await runTelefunc(()
 async function closeOrder(orderId: number) { try { await runTelefunc(() => onCloseAdminOrder({ orderId }), { successMessage: "订单已关闭，已释放预占资源。" }); await loadOrders(); if (detail.value?.order.id === orderId) await showDetail(orderId); } catch { /* runTelefunc already displayed the error toast. */ } }
 function openReplenish(order: Order) { if (replenishingOrderId.value !== null) return; replenishTarget.value = order; replenishDialogOpen.value = true; }
 async function confirmReplenish() { const target = replenishTarget.value; if (!target || replenishingOrderId.value !== null) return; replenishingOrderId.value = target.id; try { await runTelefunc(() => onReplenishAdminOrder({ orderId: target.id }), { successMessage: "补单成功，订单已按支付成功处理。" }); replenishDialogOpen.value = false; await loadOrders(); if (detail.value?.order.id === target.id) await showDetail(target.id); } catch { /* runTelefunc already displayed the error toast. */ } finally { replenishingOrderId.value = null; replenishTarget.value = null; } }
+function openPersonalCogs(row: Order) {
+  personalCogsOrderId.value = row.id;
+  personalCogsOrderNo.value = row.orderNo;
+  personalCogsForm.purchaseDate = new Date().toISOString().slice(0, 10);
+  personalCogsForm.cogsAmountMyr = 0;
+  personalCogsForm.originalCurrency = "CNY";
+  personalCogsForm.originalAmount = 0;
+  personalCogsForm.exchangeRateUsed = undefined;
+  personalCogsForm.paymentChannel = "个人 TNG";
+  personalCogsForm.externalRef = row.orderNo;
+  personalCogsForm.description = `Personal Taobao purchase for ${row.orderNo}`;
+  personalCogsOpen.value = true;
+}
+async function savePersonalCogs() {
+  if (!personalCogsOrderId.value) return;
+  if (!(Number(personalCogsForm.cogsAmountMyr) > 0) || !(Number(personalCogsForm.originalAmount) > 0)) {
+    toast.error("请填写大于 0 的实际 MYR 扣款和淘宝原币金额");
+    return;
+  }
+  if (!personalCogsForm.externalRef.trim() || !personalCogsForm.paymentChannel.trim()) {
+    toast.error("请填写淘宝订单号和个人付款渠道");
+    return;
+  }
+  personalCogsSaving.value = true;
+  try {
+    await runTelefunc(() => onRecordPersonalOrderCogs({
+      orderId: personalCogsOrderId.value!,
+      purchaseDate: new Date(personalCogsForm.purchaseDate).toISOString(),
+      cogsAmountMyr: Number(personalCogsForm.cogsAmountMyr),
+      externalRef: personalCogsForm.externalRef.trim(),
+      originalCurrency: personalCogsForm.originalCurrency,
+      originalAmount: Number(personalCogsForm.originalAmount),
+      exchangeRateUsed: personalCogsForm.exchangeRateUsed,
+      paymentChannel: personalCogsForm.paymentChannel.trim(),
+      description: personalCogsForm.description.trim() || undefined,
+    }), { successMessage: "个人垫付成本已记录，订单 COGS 与 Owner Current Account 已同步。" });
+    personalCogsOpen.value = false;
+    await loadOrders();
+    if (detail.value?.order.id === personalCogsOrderId.value) await showDetail(personalCogsOrderId.value);
+  } catch {
+    // runTelefunc already displayed the error toast.
+  } finally {
+    personalCogsSaving.value = false;
+  }
+}
 function openDelivery(orderId: number) { deliveryOrderId.value = orderId; deliveryContent.value = ""; deliveryOpen.value = true; }
 function closeDelivery() { deliveryOpen.value = false; deliveryOrderId.value = null; deliveryContent.value = ""; }
 function onDeliveryOpenChange(open: boolean) { if (!open && !delivering.value) closeDelivery(); }
