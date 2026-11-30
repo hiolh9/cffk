@@ -145,7 +145,7 @@
       </div>
     </div>
 
-    <div class="rounded-xl border bg-card p-4">
+    <PersonalPurchasePanel />\n\n    <div class="rounded-xl border bg-card p-4">
       <h2 class="text-sm font-semibold">退款 / 作废（会计）</h2>
       <p class="mt-1 text-xs text-muted-foreground">
         未结算：仅改状态，不再进结算。已结算：写调整分录（冲减收入 + 银行流出），不删历史结算。
@@ -254,7 +254,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { toast } from "vue-sonner";
-import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
+import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";\nimport PersonalPurchasePanel from "@/components/admin/PersonalPurchasePanel.vue";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
