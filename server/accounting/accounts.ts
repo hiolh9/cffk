@@ -94,6 +94,7 @@ export async function createAccountingAccount(
     accountName: string;
     providerKey?: string | null;
     openingBalanceMyr?: number;
+    openingBalanceDate?: Date | null;
     notes?: string | null;
   },
 ) {
@@ -125,13 +126,14 @@ export async function createAccountingAccount(
     providerKey,
     currency: "MYR",
     openingBalanceMyr: opening,
+    openingBalanceDate: input.openingBalanceDate ?? now,
     isSystem: false,
     isActive: true,
     notes: input.notes?.trim() || null,
     createdAt: now,
     updatedAt: now,
   });
-  return { accountId, accountType: input.accountType, accountName: name, providerKey, openingBalanceMyr: opening };
+  return { accountId, accountType: input.accountType, accountName: name, providerKey, openingBalanceMyr: opening, openingBalanceDate: input.openingBalanceDate ?? now };
 }
 
 export async function listAccountingAccounts(database: D1Database, asOfDate?: Date) {
