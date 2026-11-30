@@ -49,6 +49,7 @@ jobs:
           pages/@adminPath/accounting/pnl/+Page.vue
           pages/@adminPath/accounting/settlements/+Page.vue
           pages/@adminPath/orders/+Page.vue
+          pages/@adminPath/suppliers/orders/+Page.vue
           server/accounting/accounts.ts
           server/accounting/admin.telefunc.ts
           server/accounting/ledger.ts
