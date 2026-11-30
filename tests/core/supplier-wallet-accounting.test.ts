@@ -128,8 +128,8 @@ test("manual supplier portal debit reduces the prepaid wallet once per upstream 
     assert.equal(rows[0]?.type, "Prepayment_Consumption");
     assert.equal(rows[0]?.amountMyr, -8.28);
     assert.equal(rows[0]?.isTaxDeductible, 0);
-    assert.match(rows[0]?.description ?? "", /\\[supplier:moogold\\]/);
-    assert.match(rows[0]?.description ?? "", /\\[manual-order:42\\]/);
+    assert.ok(rows[0]?.description.includes("[supplier:moogold]"));
+    assert.ok(rows[0]?.description.includes("[manual-order:42]"));
 
     await assert.rejects(
       () => recordSupplierWalletManualDeduction(database, { ...input, orderId: 43 }),
