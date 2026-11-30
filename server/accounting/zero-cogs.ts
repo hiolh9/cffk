@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctGeneralLedger, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 
@@ -51,7 +51,7 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
   const structuredPurchases = sourceOrderPks.length
     ? await db.select({ sourceOrderPk: acctPersonalPurchase.sourceOrderPk })
         .from(acctPersonalPurchase)
-        .where(sql`${acctPersonalPurchase.sourceOrderPk} IN (${sql.join(sourceOrderPks.map((id) => sql`${id}`), sql`, `)})`)
+        .where(inArray(acctPersonalPurchase.sourceOrderPk, sourceOrderPks))
     : [];
   const coveredOrderIds = new Set<string>();
   const structuredOrderPks = new Set(structuredPurchases.map((item) => item.sourceOrderPk));
