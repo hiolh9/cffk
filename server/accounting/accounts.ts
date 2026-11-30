@@ -173,12 +173,6 @@ export async function createAccountingAccount(
 export async function listAccountingAccounts(database: D1Database, asOfDate?: Date) {
   const db = createDrizzleDb(database);
   const accounts = await db.select().from(acctAccount)
-    .where(asOfDate
-      ? or(
-          and(isNull(acctAccount.openingBalanceDate), lt(acctAccount.createdAt, asOfDate)),
-          lt(acctAccount.openingBalanceDate, asOfDate),
-        )
-      : undefined)
     .orderBy(asc(acctAccount.accountType), asc(acctAccount.accountName));
   const journalQuery = db
     .select({
@@ -194,7 +188,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     : journalQuery);
   const effectiveDateByAccount = new Map(accounts.map((account) => [
     account.accountId,
-    account.openingBalanceDate?.getTime() ?? account.createdAt.getTime(),
+    account.openingBalanceDate?.getTime(),
   ]));
   const netByAccount = new Map<string, number>();
   for (const line of lines) {
