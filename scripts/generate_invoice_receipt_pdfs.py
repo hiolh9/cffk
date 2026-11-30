@@ -20,6 +20,7 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -71,7 +72,7 @@ def local_date(value: Any) -> str:
         return ""
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return parsed.astimezone().strftime("%d %b %Y, %H:%M")
+        return parsed.astimezone(ZoneInfo("Asia/Kuala_Lumpur")).strftime("%d %b %Y, %H:%M")
     except (TypeError, ValueError):
         return str(value)
 
@@ -263,7 +264,7 @@ def main() -> int:
             if not isinstance(record, dict):
                 continue
             snapshot = record.get("snapshot") or {}
-            number = snapshot.get("invoiceNo") if is_invoice else snapshot.get("receiptNo")
+            number = (snapshot.get("invoiceNo") if is_invoice else snapshot.get("receiptNo"))
             number = number or record.get("invoiceNo") or record.get("receiptNo") or f"{kind}-{record.get('orderId', 'UNKNOWN')}"
             destination = folder / f"{safe_filename(str(number))}.pdf"
             build_document(record, kind, destination, regular_font, bold_font)
