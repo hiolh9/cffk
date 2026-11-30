@@ -127,6 +127,10 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
     const [existingTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(eq(supplierOrder.orderId, input.orderId)).limit(1);
     if (existingTask) appError("SUPPLIER_ORDER_ALREADY_CREATED");
   }
+  if (record.paymentStatus === "PAID" && input.mode === "MANUAL") {
+    const [activeTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(eq(supplierOrder.orderId, input.orderId), eq(supplierOrder.status, "PROCESSING"))).limit(1);
+    if (activeTask) appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
+  }
   await db.update(order).set({ fulfillmentModeSnapshot: input.mode, updatedAt: new Date() }).where(eq(order.id, input.orderId));
   await writeAuditLog(database, {
     actorUserId: adminUserId,
