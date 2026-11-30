@@ -358,6 +358,7 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   processingFeeMyr?: number;
   paymentChannel?: string;
   fundedBy?: "company" | "owner";
+  bankAccountId?: string;
 }) => {
   const { database, user } = await requireAdminSecure();
   if (!input?.invoiceRef?.trim()) appError("VALIDATION_FAILED");
@@ -369,6 +370,8 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   }
   const fee = Number(input.processingFeeMyr) || 0;
   if (fee < 0) appError("VALIDATION_FAILED");
+  const fundedBy = input.fundedBy ?? "company";
+  if (fundedBy === "company" && !input.bankAccountId?.trim()) appError("VALIDATION_FAILED");
   const entryDate = input.entryDate ? new Date(input.entryDate) : new Date();
   if (Number.isNaN(entryDate.getTime())) appError("DATE_INVALID");
   const result = await recordPrepaymentTopup(database, {
@@ -379,7 +382,8 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
     description: input.description,
     processingFeeMyr: fee > 0 ? fee : undefined,
     paymentChannel: input.paymentChannel?.trim() || undefined,
-    fundedBy: input.fundedBy ?? "company",
+    fundedBy,
+    bankAccountId: fundedBy === "company" ? input.bankAccountId : undefined,
     createdBy: user.id,
   });
   await writeAuditLog(database, {
