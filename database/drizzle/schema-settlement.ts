@@ -20,6 +20,7 @@ export const acctAccount = sqliteTable(
     providerKey: text("providerKey"),
     currency: text("currency").notNull().default("MYR"),
     openingBalanceMyr: real("openingBalanceMyr").notNull().default(0),
+    openingBalanceDate: integer("openingBalanceDate", { mode: "timestamp_ms" }),
     isSystem: integer("isSystem", { mode: "boolean" }).notNull().default(false),
     isActive: integer("isActive", { mode: "boolean" }).notNull().default(true),
     notes: text("notes"),
