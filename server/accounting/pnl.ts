@@ -125,7 +125,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   // Refund status must not erase the original sale from its transaction month.
   const sales = await db
-    .select({ revenue: acctSale.revenueMyr, cogs: acctSale.cogsMyr })
+    .select({ sourceOrderPk: acctSale.sourceOrderPk, revenue: acctSale.revenueMyr, cogs: acctSale.cogsMyr })
     .from(acctSale)
     .where(and(gte(acctSale.transactionDate, from), lt(acctSale.transactionDate, to)));
   const adjustments = await db
@@ -136,6 +136,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const salesReturnsMyr = round2(adjustments.reduce((sum, row) => sum + Number(row.returns ?? 0), 0));
   const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
+  const salesOrderPks = new Set(sales.map((row) => row.sourceOrderPk).filter((id): id is number => id != null));
 
   const settlements = await db
     .select({
@@ -171,7 +172,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     if (!Number.isFinite(amt)) continue;
     switch (row.type) {
       case "Expense":
-      case "Expense_Personal_Advance":
+      case "Expense_Personal_Advance": {
         // Book P&L always includes business expenses. Tax deductibility is a
         // separate tax adjustment and must not hide non-deductible book costs.
         const expenseImpact = -Math.abs(amt);
@@ -180,11 +181,14 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         else nonDeductibleExpenseSumSigned += expenseImpact;
         if (row.type === "Expense_Personal_Advance") ownerAdvanceMyr += Math.abs(amt);
         break;
+      }
       case "Cogs_Personal_Advance":
         // Linked order costs are already mirrored to acctSale.cogsMyr. Count
         // them for owner-current-account balance, but not a second time as COGS.
         cogsPersonalAdvanceMyr += Math.abs(amt);
-        if (row.relatedOrderPk == null) cogsPersonalAdvanceUnlinkedMyr += Math.abs(amt);
+        if (row.relatedOrderPk == null || !salesOrderPks.has(row.relatedOrderPk)) {
+          cogsPersonalAdvanceUnlinkedMyr += Math.abs(amt);
+        }
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
