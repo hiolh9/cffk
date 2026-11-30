@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, gt, lt, or, sql } from "drizzle-orm";
 import { order } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctReceipt, auditLog } from "@/database/drizzle/schema-accounting";
+import { acctInvoice, acctReceipt, auditLog } from "@/database/drizzle/schema-accounting";
 import {
   acctAccount,
   acctAdjustment,
@@ -82,6 +82,34 @@ export async function buildMonthlyExportPack(
         r.revenueMyr, r.cogsMyr, r.status, r.refundMyr, r.gatewayProvider, r.gatewayRef,
       ]),
     ),
+  });
+
+  const invoices = await db
+    .select()
+    .from(acctInvoice)
+    .where(and(gte(acctInvoice.issuedAt, from), lt(acctInvoice.issuedAt, to)))
+    .orderBy(acctInvoice.issuedAt);
+  files.push({
+    filename: `${prefix}-19_invoices.csv`,
+    rowCount: invoices.length,
+    content: toCsv(
+      ["Invoice_No", "Order_ID", "Issued_At", "Amount_Minor", "Currency", "Status", "Snapshot_JSON"],
+      invoices.map((r) => [r.invoiceNo, r.orderId, r.issuedAt, r.amountMinor, r.currency, r.status, r.snapshotJson]),
+    ),
+  });
+  files.push({
+    filename: `${prefix}-20_invoice_snapshots.json`,
+    rowCount: invoices.length,
+    content: JSON.stringify(invoices.map((r) => ({
+      invoiceId: r.invoiceId,
+      invoiceNo: r.invoiceNo,
+      orderId: r.orderId,
+      issuedAt: r.issuedAt,
+      amountMinor: r.amountMinor,
+      currency: r.currency,
+      status: r.status,
+      snapshot: JSON.parse(r.snapshotJson),
+    })), null, 2),
   });
 
   const receipts = await db
