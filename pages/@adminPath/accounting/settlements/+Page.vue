@@ -254,7 +254,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from "vue";
 import { toast } from "vue-sonner";
-import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";\nimport PersonalPurchasePanel from "@/components/admin/PersonalPurchasePanel.vue";
+import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
+import PersonalPurchasePanel from "@/components/admin/PersonalPurchasePanel.vue";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
