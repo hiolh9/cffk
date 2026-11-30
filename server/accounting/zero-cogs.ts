@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctSale } from "@/database/drizzle/schema-settlement";
+import { acctGeneralLedger, acctSale } from "@/database/drizzle/schema-settlement";
 
 /** Month-end: Success sales with zero COGS (possible missing cost entry). */
 export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: string) {
@@ -14,6 +14,7 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
   const rows = await db
     .select({
       orderId: acctSale.orderId,
+      sourceOrderPk: acctSale.sourceOrderPk,
       transactionDate: acctSale.transactionDate,
       productDesc: acctSale.productDesc,
       revenueMyr: acctSale.revenueMyr,
@@ -31,5 +32,18 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
       ),
     )
     .orderBy(acctSale.transactionDate);
-  return rows;
+  if (!rows.length) return rows;
+  const ownerCogsRows = await db.select({
+    relatedOrderPk: acctGeneralLedger.relatedOrderPk,
+    description: acctGeneralLedger.description,
+  }).from(acctGeneralLedger).where(eq(acctGeneralLedger.type, "Cogs_Personal_Advance"));
+  const coveredOrderPks = new Set(ownerCogsRows.map((r) => r.relatedOrderPk).filter((id): id is number => id != null));
+  const legacyDescriptions = ownerCogsRows.map((r) => (r.description || "").toLowerCase());
+  // Older manual GL entries had no structured order link. Use the documented
+  // order/invoice reference in their description as a backwards-compatible check.
+  return rows.filter((row) => {
+    if (row.sourceOrderPk != null && coveredOrderPks.has(row.sourceOrderPk)) return false;
+    const orderKey = row.orderId.toLowerCase();
+    return !legacyDescriptions.some((description) => description.includes(orderKey));
+  });
 }
