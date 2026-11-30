@@ -348,16 +348,20 @@ export async function markAcctSaleRefundOrVoid(
       "UPDATE acctSale SET status = ?, refundedAt = ?, refundMyr = ?, refundNote = ?, updatedAt = ? WHERE orderId = ? AND status = 'Success'",
     ).bind(status, now.getTime(), reversal, input.note?.trim() || null, now.getTime(), orderId),
     database.prepare(
-      "INSERT INTO acctAdjustment (orderId, settlementId, type, revenueReversalMyr, bankImpactMyr, note, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctAdjustment (orderId, settlementId, type, revenueReversalMyr, bankImpactMyr, note, createdAt, createdBy) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1",
     ).bind(orderId, link?.settlementId ?? null, input.type, reversal, bankImpact, input.note?.trim() || null, now.getTime(), input.actorUserId ?? null),
     database.prepare(
-      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(journalEntryId, now.getTime(), "SALE_REFUND", adjustmentId, `${input.type} for ${orderId}`, now.getTime(), input.actorUserId ?? null),
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM acctAdjustment WHERE orderId = ? AND createdAt = ? AND type = ?)",
+    ).bind(journalEntryId, now.getTime(), "SALE_REFUND", adjustmentId, `${input.type} for ${orderId}`, now.getTime(), input.actorUserId ?? null, orderId, now.getTime(), input.type),
     ...journalLines.map((line) => database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
-    ).bind(journalEntryId, line.accountId, line.debitMyr ?? 0, line.creditMyr ?? 0, line.memo)),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(journalEntryId, line.accountId, line.debitMyr ?? 0, line.creditMyr ?? 0, line.memo, journalEntryId)),
   ];
-  await database.batch(statements);
+  const result = await database.batch(statements);
+  const updateResult = result[0];
+  if (updateResult?.meta && typeof updateResult.meta.changes === "number" && updateResult.meta.changes !== 1) {
+    throw new Error("ACCT_SALE_ALREADY_CLOSED");
+  }
 
   return {
     orderId,
