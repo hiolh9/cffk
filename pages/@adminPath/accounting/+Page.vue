@@ -19,6 +19,39 @@
       <Button @click="openManualOrder">手动开单（银行转账）</Button>
     </div>
 
+    <div class="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3">
+      <div class="grid gap-1">
+        <Label>月度归档</Label>
+        <Input v-model="exportYearMonth" type="month" class="h-9 w-44" />
+      </div>
+      <Button variant="outline" :disabled="monthlyDownloading" @click="downloadMonthlyArchive">
+        {{ monthlyDownloading ? "正在打包..." : "下载本月会计归档 ZIP" }}
+      </Button>
+      <p class="text-xs text-muted-foreground">包含当月 Invoice / Receipt JSON、CSV 和其他会计报表；可在本地用 Python 批量生成 PDF。</p>
+    </div>
+
+    <div class="rounded-lg border bg-card p-4">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">Invoice / Receipt 商家抬头资料</h2>
+          <p class="mt-1 text-xs text-muted-foreground">已从旧发票模板带入现有 SSM 资料；请补齐 TIN、地址、联系方式及 SST 注册资料。</p>
+        </div>
+        <Button size="sm" variant="outline" :disabled="profileSaving || profileLoading" @click="saveReceiptProfile">
+          {{ profileSaving ? "保存中..." : "保存商家资料" }}
+        </Button>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2">
+        <div class="grid gap-1"><Label>商家名称</Label><Input v-model="receiptProfile.businessName" /></div>
+        <div class="grid gap-1"><Label>SSM 注册号码</Label><Input v-model="receiptProfile.registrationNo" /></div>
+        <div class="grid gap-1"><Label>TIN</Label><Input v-model="receiptProfile.tin" /></div>
+        <div class="grid gap-1"><Label>SST 注册号码（如适用）</Label><Input v-model="receiptProfile.sstRegistrationNo" /></div>
+        <div class="grid gap-1"><Label>商业电邮</Label><Input v-model="receiptProfile.businessEmail" type="email" /></div>
+        <div class="grid gap-1"><Label>联系电话</Label><Input v-model="receiptProfile.businessPhone" /></div>
+        <div class="grid gap-1 sm:col-span-2"><Label>商业地址</Label><Input v-model="receiptProfile.businessAddress" /></div>
+      </div>
+      <p v-if="profileLoading" class="mt-2 text-xs text-muted-foreground">正在读取商家资料...</p>
+    </div>
+
     <div class="grid gap-2 rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
       <p>收入按 <strong class="text-foreground">Gross（全额）</strong> 记账；手续费单独记费用。银行直转订单 Fee 强制为 0。</p>
       <p>预存款扣款记入 COGS（来自供应商采购成本）。订单不删除，仅变更状态；关键操作写入审计日志。</p>
@@ -105,6 +138,14 @@
             </select>
           </div>
           <div class="grid gap-1">
+            <Label>履约方式</Label>
+            <select v-model="manual.fulfillmentMode" class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option value="AUTO">自动履约（调用已配置的 API）</option>
+              <option value="MANUAL">人工履约（我会在供应商 / 分销商后台充值）</option>
+            </select>
+            <p class="text-xs text-muted-foreground">{{ manual.fulfillmentMode === "MANUAL" ? "不会创建供应商 API 订单，也不会自动重试；之后可在订单列表记录人工发货及上游参考编号。" : "按商品当前配置调用本地自动发货或供应商 API。" }}</p>
+          </div>
+          <div class="grid gap-1">
             <Label>备注</Label>
             <Input v-model="manual.note" />
           </div>
@@ -129,9 +170,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { runTelefunc } from "@/lib/telefunc-client";\nimport { createStoredZip } from "@/lib/zip-store";
+import { runTelefunc } from "@/lib/telefunc-client";
+import { createStoredZip } from "@/lib/zip-store";
+import { createStoredZip } from "@/lib/zip-store";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
-import { onCreateManualBankOrder, onExportAccountingCsv, onExportMonthlyAccountingPack, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";\nimport { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
+import { onCreateManualBankOrder, onExportAccountingCsv, onExportMonthlyAccountingPack, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
+import { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
+import { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
 type ManualSkuOption = Awaited<ReturnType<typeof onSearchManualBankOrderSkus>>["items"][number];
@@ -158,6 +203,22 @@ const exporting = ref(false);
 const startDate = ref("");
 const endDate = ref("");
 const query = ref("");
+const monthlyDownloading = ref(false);
+const profileLoading = ref(false);
+const profileSaving = ref(false);
+function localYearMonth(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+const exportYearMonth = ref(localYearMonth());
+const receiptProfile = reactive({
+  businessName: "Sparkpay Digital Services",
+  registrationNo: "202603310655 (PG0596685-T)",
+  tin: "",
+  businessAddress: "",
+  businessEmail: "",
+  businessPhone: "",
+  sstRegistrationNo: "",
+});
 const manualOpen = ref(false);
 const saving = ref(false);
 const manual = reactive({
@@ -166,6 +227,7 @@ const manual = reactive({
   customerEmail: "",
   grossAmount: undefined as number | undefined,
   currency: "MYR",
+  fulfillmentMode: "AUTO" as "AUTO" | "MANUAL",
   note: "",
   bankAccountId: "",
   validateFields: {} as Record<string, string>,
@@ -198,6 +260,7 @@ async function openManualOrder() {
   manualSkuSearchError.value = "";
   manual.productSkuId = 0;
   manual.quantity = 1;
+  manual.fulfillmentMode = "AUTO";
   manualSkuMinBuy.value = 1;
   manualSkuMaxBuy.value = 100;
   manualSkuLabel.value = "";
@@ -345,8 +408,9 @@ async function createManual() {
           currency: manual.currency || "MYR",
           validateFields: manual.validateFields,
           bankAccountId: manual.bankAccountId,
+          fulfillmentMode: manual.fulfillmentMode,
         }),
-      { successMessage: "手动开单成功，已触发履约" },
+      { successMessage: manual.fulfillmentMode === "MANUAL" ? "订单已开立并标记为人工履约" : "手动开单成功，已触发自动履约" },
     );
     manualOpen.value = false;
     await load();
