@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, gt, lt, or, sql } from "drizzle-orm";
 import { order } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
-import { auditLog } from "@/database/drizzle/schema-accounting";
+import { acctReceipt, auditLog } from "@/database/drizzle/schema-accounting";
 import {
   acctAccount,
   acctAdjustment,
@@ -82,6 +82,37 @@ export async function buildMonthlyExportPack(
         r.revenueMyr, r.cogsMyr, r.status, r.refundMyr, r.gatewayProvider, r.gatewayRef,
       ]),
     ),
+  });
+
+  const receipts = await db
+    .select()
+    .from(acctReceipt)
+    .where(and(gte(acctReceipt.issuedAt, from), lt(acctReceipt.issuedAt, to)))
+    .orderBy(acctReceipt.issuedAt);
+  files.push({
+    filename: `${prefix}-02_receipts.csv`,
+    rowCount: receipts.length,
+    content: toCsv(
+      ["Receipt_No", "Order_ID", "Issued_At", "Amount_Minor", "Currency", "Payment_Method", "Payment_Reference", "Bank_Transfer_Reference", "Status", "Snapshot_JSON"],
+      receipts.map((r) => [r.receiptNo, r.orderId, r.issuedAt, r.amountMinor, r.currency, r.paymentMethod, r.paymentReference, r.bankTransferReference, r.status, r.snapshotJson]),
+    ),
+  });
+  files.push({
+    filename: `${prefix}-02_receipt_snapshots.json`,
+    rowCount: receipts.length,
+    content: JSON.stringify(receipts.map((r) => ({
+      receiptId: r.receiptId,
+      receiptNo: r.receiptNo,
+      orderId: r.orderId,
+      issuedAt: r.issuedAt,
+      amountMinor: r.amountMinor,
+      currency: r.currency,
+      paymentMethod: r.paymentMethod,
+      paymentReference: r.paymentReference,
+      bankTransferReference: r.bankTransferReference,
+      status: r.status,
+      snapshot: JSON.parse(r.snapshotJson),
+    })), null, 2),
   });
 
   const settlements = await db
