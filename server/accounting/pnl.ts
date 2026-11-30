@@ -15,7 +15,7 @@ import { malaysiaMonthBounds } from "./date";
  * General Ledger entry types.
  *
  * Expense_Personal_Advance — 老板个人垫付公司费用/材料（如个人 TNG 付淘宝包装）：
- *   · 进 P&L 费用（当 isTaxDeductible=true）
+ *   · 进账面 P&L 费用；isTaxDeductible 只用于税务分类
  *   · 同时增加 Owner Advance 负债
  *
  * Cogs_Personal_Advance — 个人垫付的进货/COGS：
@@ -184,18 +184,17 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         if (row.type === "Expense_Personal_Advance") ownerAdvanceMyr += Math.abs(amt);
         break;
       }
-      case "Cogs_Personal_Advance":
-        // Linked order costs are already mirrored to acctSale.cogsMyr. Count
-        // them for owner-current-account balance, but not a second time as COGS.
+      case "Cogs_Personal_Advance": {
+        // Linked order costs are normally mirrored to acctSale.cogsMyr. Count
+        // only any unreconciled difference to avoid double counting.
         cogsPersonalAdvanceMyr += Math.abs(amt);
         const linkedSaleCogs = row.relatedOrderPk == null
           ? 0
           : salesOrderCogsByPk.get(row.relatedOrderPk) ?? 0;
-        // The order COGS is normally mirrored to acctSale. If a prior partial
-        // failure left it lower or missing, include only the unreconciled gap.
         cogsPersonalAdvanceUnlinkedMyr += Math.max(0, Math.abs(amt) - linkedSaleCogs);
         ownerAdvanceMyr += Math.abs(amt);
         break;
+      }
       case "Reimburse_Owner":
         ownerAdvanceMyr -= Math.abs(amt);
         break;
