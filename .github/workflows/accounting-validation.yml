@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
+      - name: Sync and validate Wrangler D1 migrations
+        run: bun run scripts/sync-d1-migrations.ts
+
       - name: Check Drizzle migrations
         run: bun run db:check
 
@@ -63,6 +66,7 @@ jobs:
           server/order/admin.telefunc.ts
           tests/core/accounting-migration.test.ts
           tests/core/accounting-settlement.test.ts
+          scripts/sync-d1-migrations.ts
 
       - name: Run full repository ESLint (baseline information)
         if: always()
