@@ -83,6 +83,14 @@
             <Input v-model="manual.customerEmail" type="email" />
           </div>
           <div class="grid gap-1">
+            <Label>实际收款银行账户</Label>
+            <select v-model="manual.bankAccountId" required class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option value="" disabled>选择客户实际转入的银行</option>
+              <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+            </select>
+            <p class="text-xs text-muted-foreground">选择银行结单中实际收到客户款项的账户；系统会直接借记该银行，不会放进网关待结算余额。</p>
+          </div>
+          <div class="grid gap-1">
             <Label>金额（元，可选）</Label>
             <Input v-model.number="manual.grossAmount" type="number" step="0.01" min="0" placeholder="留空用商品价" />
           </div>
@@ -103,7 +111,7 @@
         </div>
         <DialogFooter class="sticky bottom-0 z-10 border-t bg-background pt-3">
           <Button variant="outline" @click="manualOpen = false">取消</Button>
-          <Button :disabled="saving || !manual.productSkuId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
+          <Button  :disabled="saving || !manual.productSkuId || !manual.bankAccountId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -122,6 +130,7 @@ import { Label } from "@/components/ui/label";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { runTelefunc } from "@/lib/telefunc-client";
+import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
@@ -158,9 +167,11 @@ const manual = reactive({
   grossAmount: undefined as number | undefined,
   currency: "MYR",
   note: "",
+  bankAccountId: "",
   validateFields: {} as Record<string, string>,
 });
 const manualBuyerFields = ref<BuyerFormField[]>([]);
+const bankAccounts = ref<Array<{ accountId: string; accountName: string }>>([]);
 const manualSkuLabel = ref("");
 const manualSkuSearch = ref("");
 const manualSkuOptions = ref<ManualSkuOption[]>([]);
@@ -174,6 +185,13 @@ const manualSkuMaxBuy = ref(100);
 
 async function openManualOrder() {
   manualOpen.value = true;
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts());
+    bankAccounts.value = result.items.filter((account: { accountType: string; isActive: boolean }) => account.accountType === "BANK" && account.isActive).map((account: { accountId: string; accountName: string }) => ({ accountId: account.accountId, accountName: account.accountName }));
+  } catch {
+    bankAccounts.value = [];
+  }
+  manual.bankAccountId = bankAccounts.value[0]?.accountId ?? "";
   manualSkuSearch.value = "";
   manualSkuOptions.value = [];
   manualSkuSearchDone.value = false;
@@ -325,7 +343,7 @@ async function createManual() {
               : undefined,
           buyerNote: manual.note || undefined,
           currency: manual.currency || "MYR",
-          validateFields: manual.validateFields,
+          validateFields: manual.validateFields,\n          bankAccountId: manual.bankAccountId,
         }),
       { successMessage: "手动开单成功，已触发履约" },
     );
