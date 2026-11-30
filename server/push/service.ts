@@ -694,8 +694,8 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
 
   let invoiceNo = record.invoiceNo || "";
   let receiptNo = "";
-  if (record.paymentStatus === "PAID" && !invoiceNo) {
-    invoiceNo = (await ensureOrderInvoiceSnapshot(database, orderId)) || "";
+  if (record.paymentStatus === "PAID") {
+    invoiceNo = (await ensureOrderInvoiceSnapshot(database, orderId)) || invoiceNo;
     if (!invoiceNo) throw new Error("ORDER_INVOICE_NUMBER_UNAVAILABLE");
   }
   if (record.paymentStatus === "PAID") {
