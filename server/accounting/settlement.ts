@@ -9,6 +9,7 @@ import {
   acctSettlementOrder,
 } from "@/database/drizzle/schema-settlement";
 import { resolveTransactionFxRate, round2 } from "./fx";
+import { ensureGatewayClearingAccount, ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
 import { ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
 
 export type AcctSaleStatus = "Success" | "Refunded" | "Voided";
@@ -21,7 +22,7 @@ export function computeSettlementTotals(input: {
   const gross = round2(input.revenuesMyr.reduce((s, n) => s + Number(n || 0), 0));
   const fee = round2(Number(input.gatewayFeeMyr) || 0);
   const bank = round2(Number(input.bankReceivedMyr) || 0);
-  if (bank < 0 || fee < 0) throw new Error("SETTLEMENT_AMOUNT_INVALID");
+  if (bank <= 0 || fee < 0) throw new Error("SETTLEMENT_AMOUNT_INVALID");
   const realisedFxGainLoss = round2(bank + fee - gross);
   return { grossOrdersMyrTotal: gross, gatewayFeeMyr: fee, bankReceivedMyr: bank, realisedFxGainLoss };
 }
@@ -300,44 +301,74 @@ export async function markAcctSaleRefundOrVoid(
   );
   if (bankImpact < 0) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
 
+  if (reversal <= 0) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+
   const [link] = await db
-    .select()
+    .select({
+      settlementId: acctSettlementOrder.settlementId,
+      gatewayAccountId: acctSettlement.gatewayAccountId,
+      bankAccountId: acctSettlement.bankAccountId,
+    })
     .from(acctSettlementOrder)
+    .leftJoin(acctSettlement, eq(acctSettlement.settlementId, acctSettlementOrder.settlementId))
     .where(eq(acctSettlementOrder.orderId, orderId))
     .limit(1);
 
   const now = new Date();
   const status = input.type === "VOID" ? "Voided" : "Refunded";
+  const saleRevenueAccountId = await ensureSystemAccount(database, "SYS-SALES-REVENUE");
+  const fxLossAccountId = await ensureSystemAccount(database, "SYS-FX-LOSS");
+  const fxGainAccountId = await ensureSystemAccount(database, "SYS-FX-GAIN");
+  const gatewayAccountId = link?.gatewayAccountId
+    || await ensureGatewayClearingAccount(database, sale.gatewayProvider || "UNKNOWN");
 
-  await db
-    .update(acctSale)
-    .set({
-      status,
-      refundedAt: now,
-      refundMyr: reversal,
-      refundNote: input.note?.trim() || null,
-      updatedAt: now,
-    })
-    .where(eq(acctSale.orderId, orderId));
+  const journalLines: Array<{ accountId: string; debitMyr?: number; creditMyr?: number; memo: string }> = [
+    { accountId: saleRevenueAccountId, debitMyr: reversal, memo: `${input.type} revenue reversal for ${orderId}` },
+  ];
 
-  // Always record adjustment for audit; settlementId set when already settled
-  await db.insert(acctAdjustment).values({
-    orderId,
-    settlementId: link?.settlementId ?? null,
-    type: input.type,
-    revenueReversalMyr: reversal,
-    bankImpactMyr: bankImpact,
-    note: input.note?.trim() || null,
-    createdAt: now,
-    createdBy: input.actorUserId ?? null,
-  });
+  if (!link?.settlementId) {
+    // Before payout, the gateway still holds the funds. Reduce the clearing receivable.
+    journalLines.push({ accountId: gatewayAccountId, creditMyr: reversal, memo: "Reduce gateway clearing for refund before payout" });
+  } else if (bankImpact <= reversal) {
+    if (bankImpact > 0 && link.bankAccountId) {
+      journalLines.push({ accountId: link.bankAccountId, creditMyr: bankImpact, memo: "Customer refund / gateway clawback from bank" });
+    } else if (bankImpact > 0) {
+      journalLines.push({ accountId: gatewayAccountId, creditMyr: bankImpact, memo: "Gateway refund offset" });
+    }
+    const clearingOffset = round2(reversal - bankImpact);
+    if (clearingOffset > 0) {
+      journalLines.push({ accountId: gatewayAccountId, creditMyr: clearingOffset, memo: "Refund offset against gateway clearing" });
+    }
+  } else {
+    if (!link.bankAccountId) throw new Error("ACCT_REFUND_BANK_ACCOUNT_REQUIRED");
+    journalLines.push({ accountId: fxLossAccountId, debitMyr: round2(bankImpact - reversal), memo: "Additional FX / refund loss" });
+    journalLines.push({ accountId: link.bankAccountId, creditMyr: bankImpact, memo: "Customer refund / gateway clawback from bank" });
+  }
+
+  const adjustmentId = `ADJ-${orderId}-${now.getTime()}`;
+  const journalEntryId = `JRN-REFUND-${orderId}-${now.getTime()}`;
+  const statements = [
+    database.prepare(
+      "UPDATE acctSale SET status = ?, refundedAt = ?, refundMyr = ?, refundNote = ?, updatedAt = ? WHERE orderId = ? AND status = 'Success'",
+    ).bind(status, now.getTime(), reversal, input.note?.trim() || null, now.getTime(), orderId),
+    database.prepare(
+      "INSERT INTO acctAdjustment (orderId, settlementId, type, revenueReversalMyr, bankImpactMyr, note, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(orderId, link?.settlementId ?? null, input.type, reversal, bankImpact, input.note?.trim() || null, now.getTime(), input.actorUserId ?? null),
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, now.getTime(), "SALE_REFUND", adjustmentId, `${input.type} for ${orderId}`, now.getTime(), input.actorUserId ?? null),
+    ...journalLines.map((line) => database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, line.accountId, line.debitMyr ?? 0, line.creditMyr ?? 0, line.memo)),
+  ];
+  await database.batch(statements);
 
   return {
     orderId,
     status,
     revenueReversalMyr: reversal,
     bankImpactMyr: bankImpact,
-    wasSettled: Boolean(link),
+    wasSettled: Boolean(link?.settlementId),
     settlementId: link?.settlementId ?? null,
   };
 }
