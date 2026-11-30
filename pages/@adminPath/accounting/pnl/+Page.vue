@@ -115,7 +115,9 @@
 
         <table v-if="pnl" class="mt-4 w-full text-sm">
           <tbody>
-            <tr class="border-t"><td class="py-2">Sales Revenue</td><td class="text-right font-medium">{{ fmt(pnl.salesRevenueMyr) }}</td></tr>
+            <tr class="border-t"><td class="py-2">Gross Sales Revenue</td><td class="text-right">{{ fmt(pnl.grossSalesRevenueMyr) }}</td></tr>
+            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Refunds / Sales Returns</td><td class="text-right">({{ fmt(pnl.salesReturnsMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-2 font-medium">Net Sales Revenue</td><td class="text-right font-medium">{{ fmt(pnl.salesRevenueMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: COGS</td><td class="text-right">({{ fmt(pnl.cogsMyr) }})</td></tr>
             <tr v-if="pnl.cogsPersonalAdvanceMyr" class="border-t">
               <td class="py-1 pl-4 text-xs text-muted-foreground">of which personal-advance COGS</td>
@@ -231,6 +233,8 @@ const entries = ref<
 
 const yearMonth = ref(new Date().toISOString().slice(0, 7));
 const pnl = ref<null | {
+  grossSalesRevenueMyr: number;
+  salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
   grossProfitMyr: number;
