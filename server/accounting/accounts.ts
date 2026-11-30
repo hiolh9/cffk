@@ -224,6 +224,60 @@ export async function writeBalancedJournal(
   return { entryId, alreadyRecorded: false };
 }
 
+export async function createBankTransfer(
+  database: D1Database,
+  input: {
+    fromBankAccountId: string;
+    toBankAccountId: string;
+    amountMyr: number;
+    transferDate: Date;
+    reference?: string | null;
+    notes?: string | null;
+    createdBy?: string | null;
+  },
+) {
+  const fromId = input.fromBankAccountId.trim();
+  const toId = input.toBankAccountId.trim();
+  const amountMyr = round2(Number(input.amountMyr));
+  if (!fromId || !toId || fromId === toId) throw new Error("BANK_TRANSFER_ACCOUNTS_INVALID");
+  if (!Number.isFinite(amountMyr) || amountMyr <= 0) throw new Error("BANK_TRANSFER_AMOUNT_INVALID");
+  if (Number.isNaN(input.transferDate.getTime())) throw new Error("BANK_TRANSFER_DATE_INVALID");
+
+  const db = createDrizzleDb(database);
+  const [fromBank] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, fromId)).limit(1);
+  const [toBank] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, toId)).limit(1);
+  if (!fromBank || fromBank.accountType !== "BANK" || !fromBank.isActive) {
+    throw new Error("BANK_TRANSFER_SOURCE_INVALID");
+  }
+  if (!toBank || toBank.accountType !== "BANK" || !toBank.isActive) {
+    throw new Error("BANK_TRANSFER_DESTINATION_INVALID");
+  }
+
+  const transferId = makeId("BTR");
+  const journalEntryId = makeId("JRN");
+  await writeBalancedJournal(database, {
+    entryId: journalEntryId,
+    entryDate: input.transferDate,
+    sourceType: "BANK_TRANSFER",
+    sourceId: transferId,
+    description: input.reference?.trim()
+      ? `Bank transfer ${input.reference.trim()}`
+      : `Transfer from ${fromBank.accountName} to ${toBank.accountName}`,
+    createdBy: input.createdBy,
+    lines: [
+      { accountId: toId, debitMyr: amountMyr, memo: input.notes?.trim() || "Funds received into destination bank" },
+      { accountId: fromId, creditMyr: amountMyr, memo: input.notes?.trim() || "Funds sent from source bank" },
+    ],
+  });
+  return {
+    transferId,
+    journalEntryId,
+    fromBankAccountId: fromId,
+    toBankAccountId: toId,
+    amountMyr,
+  };
+}
+
 export async function recordPaidSaleJournal(
   database: D1Database,
   input: {
