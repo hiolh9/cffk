@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, desc } from "drizzle-orm";
+import { and, asc, eq, lt, desc, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 import { order } from "@/database/drizzle/schema";
@@ -323,7 +323,7 @@ export async function recordPaidSaleJournal(
 export async function createPersonalPurchase(
   database: D1Database,
   input: {
-    sourceOrderPk: number;
+    orderReference: string;
     supplierName: string;
     supplierOrderRef?: string | null;
     purchaseDate: Date;
@@ -340,8 +340,10 @@ export async function createPersonalPurchase(
   },
 ) {
   const db = createDrizzleDb(database);
+  const orderReference = input.orderReference.trim();
+  if (!orderReference) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
   const [source] = await db.select({ id: order.id, orderNo: order.orderNo, invoiceNo: order.invoiceNo })
-    .from(order).where(eq(order.id, input.sourceOrderPk)).limit(1);
+    .from(order).where(or(eq(order.orderNo, orderReference), eq(order.invoiceNo, orderReference))).limit(1);
   if (!source) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
   const supplierName = input.supplierName.trim();
   const currency = input.currency.trim().toUpperCase();
