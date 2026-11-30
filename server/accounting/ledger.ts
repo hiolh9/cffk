@@ -138,7 +138,8 @@ export async function listLedgerRows(
   }
 
   const rows: LedgerRow[] = records.map((r) => {
-    const gross = r.originalAmount ?? r.amount;
+    // Customer paid amount is stored in `amount`; `originalAmount` is before discount.
+    const gross = r.amount;
     const fee = r.paymentFeeCents ?? 0;
     const method = (r.paymentMethodKind === "DIRECT_TRANSFER" ? "DIRECT_TRANSFER" : "GATEWAY") as LedgerRow["paymentMethod"];
     const fallback = supplierFallback.get(r.id);
