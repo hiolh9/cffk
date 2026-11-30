@@ -8,6 +8,7 @@ import { notifyOrderEmailEvents } from "@/server/email/order-events";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { requireAdminSecure } from "@/server/telefunc-context";
 import { assertStepUp } from "@/server/security/step-up";
+import { parseMalaysiaBusinessDate } from "@/server/accounting/date";
 import type { AddressSnapshot } from "@/server/payment/types";
 import { closePendingOrder, deliverPaidOrder } from "./service";
 import { PaymentFlowService } from "@/server/payment/flow-service";
@@ -185,7 +186,7 @@ async function internalOnRecordPersonalOrderCogs(input: {
   await assertStepUp(database, adminUserId);
   if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
   try {
-    const purchaseDate = new Date(input.purchaseDate);
+    const purchaseDate = parseMalaysiaBusinessDate(input.purchaseDate);
     if (Number.isNaN(purchaseDate.getTime())) appError("DATE_INVALID");
     return await recordPersonalOrderCogs(database, {
       ...input,
