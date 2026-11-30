@@ -1,6 +1,7 @@
-import { and, asc, eq, lt } from "drizzle-orm";
+import { and, asc, eq, lt, desc } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctAccount, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
+import { acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase } from "@/database/drizzle/schema-settlement";
+import { order } from "@/database/drizzle/schema";
 import { round2 } from "./fx";
 
 export type UserAccountType = "BANK" | "GATEWAY_CLEARING";
@@ -316,4 +317,123 @@ export async function recordPaidSaleJournal(
       { accountId: revenueAccountId, creditMyr: input.revenueMyr, memo: "Net customer amount charged" },
     ],
   });
+}
+
+
+export async function createPersonalPurchase(
+  database: D1Database,
+  input: {
+    sourceOrderPk: number;
+    supplierName: string;
+    supplierOrderRef?: string | null;
+    purchaseDate: Date;
+    currency: string;
+    originalAmount: number;
+    exchangeRateToMyr: number;
+    amountMyr: number;
+    paymentChannel?: string | null;
+    invoiceRef?: string | null;
+    receiptUrl?: string | null;
+    notes?: string | null;
+    isTaxDeductible: boolean;
+    createdBy?: string | null;
+  },
+) {
+  const db = createDrizzleDb(database);
+  const [source] = await db.select({ id: order.id, orderNo: order.orderNo, invoiceNo: order.invoiceNo })
+    .from(order).where(eq(order.id, input.sourceOrderPk)).limit(1);
+  if (!source) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
+  const supplierName = input.supplierName.trim();
+  const currency = input.currency.trim().toUpperCase();
+  const originalAmount = round2(Number(input.originalAmount));
+  const rate = Number(input.exchangeRateToMyr);
+  const amountMyr = round2(Number(input.amountMyr));
+  if (!supplierName || supplierName.length > 100) throw new Error("PERSONAL_PURCHASE_SUPPLIER_INVALID");
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("PERSONAL_PURCHASE_CURRENCY_INVALID");
+  if (![originalAmount, rate, amountMyr].every(Number.isFinite) || originalAmount <= 0 || rate <= 0 || amountMyr <= 0) {
+    throw new Error("PERSONAL_PURCHASE_AMOUNT_INVALID");
+  }
+  if (Math.abs(round2(originalAmount * rate) - amountMyr) > 0.05) {
+    throw new Error("PERSONAL_PURCHASE_FX_MISMATCH");
+  }
+  const purchaseId = makeId("PP");
+  const now = new Date();
+  const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
+  const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const purchaseOrderRef = input.supplierOrderRef?.trim() || null;
+  const journal = await writeBalancedJournal(database, {
+    entryDate: input.purchaseDate,
+    sourceType: "PERSONAL_TAOBAO_PURCHASE",
+    sourceId: purchaseId,
+    description: `Personal-funded ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`,
+    createdBy: input.createdBy,
+    lines: [
+      { accountId: cogsAccountId, debitMyr: amountMyr, memo: input.notes?.trim() || "Customer-specific digital product procurement" },
+      { accountId: ownerAccountId, creditMyr: amountMyr, memo: "Owner personally paid supplier" },
+    ],
+  });
+  await db.insert(acctPersonalPurchase).values({
+    purchaseId,
+    sourceOrderPk: source.id,
+    orderNo: source.invoiceNo || source.orderNo,
+    supplierName,
+    supplierOrderRef: purchaseOrderRef,
+    purchaseDate: input.purchaseDate,
+    currency,
+    originalAmount,
+    exchangeRateToMyr: rate,
+    amountMyr,
+    paidBy: "OWNER",
+    paymentChannel: input.paymentChannel?.trim() || null,
+    invoiceRef: input.invoiceRef?.trim() || null,
+    receiptUrl: input.receiptUrl?.trim() || null,
+    notes: input.notes?.trim() || null,
+    isTaxDeductible: Boolean(input.isTaxDeductible),
+    reimbursementMyr: 0,
+    createdAt: now,
+    createdBy: input.createdBy ?? null,
+    updatedAt: now,
+  });
+  return { purchaseId, orderNo: source.invoiceNo || source.orderNo, journalEntryId: journal.entryId, amountMyr };
+}
+
+export async function listPersonalPurchases(database: D1Database) {
+  const db = createDrizzleDb(database);
+  return db.select().from(acctPersonalPurchase).orderBy(desc(acctPersonalPurchase.purchaseDate), desc(acctPersonalPurchase.createdAt)).limit(500);
+}
+
+export async function reimbursePersonalPurchase(
+  database: D1Database,
+  input: { purchaseId: string; bankAccountId: string; amountMyr: number; reimbursementDate: Date; reference?: string | null; createdBy?: string | null },
+) {
+  const db = createDrizzleDb(database);
+  const amountMyr = round2(Number(input.amountMyr));
+  if (!Number.isFinite(amountMyr) || amountMyr <= 0) throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_AMOUNT_INVALID");
+  const [purchase] = await db.select().from(acctPersonalPurchase)
+    .where(eq(acctPersonalPurchase.purchaseId, input.purchaseId)).limit(1);
+  if (!purchase || purchase.paidBy !== "OWNER") throw new Error("PERSONAL_PURCHASE_NOT_FOUND");
+  const outstanding = round2(Number(purchase.amountMyr) - Number(purchase.reimbursementMyr || 0));
+  if (amountMyr > outstanding + 0.009) throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_EXCEEDS_OUTSTANDING");
+  const [bank] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, input.bankAccountId)).limit(1);
+  if (!bank || bank.accountType !== "BANK" || !bank.isActive) throw new Error("PERSONAL_PURCHASE_BANK_INVALID");
+  const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const reimbursementId = makeId("PPR");
+  const journal = await writeBalancedJournal(database, {
+    entryDate: input.reimbursementDate,
+    sourceType: "PERSONAL_PURCHASE_REIMBURSEMENT",
+    sourceId: reimbursementId,
+    description: `Reimburse owner for ${purchase.supplierName} / ${purchase.orderNo}`,
+    createdBy: input.createdBy,
+    lines: [
+      { accountId: ownerAccountId, debitMyr: amountMyr, memo: input.reference?.trim() || "Clear owner current-account balance" },
+      { accountId: bank.accountId, creditMyr: amountMyr, memo: "Business bank reimbursement to owner" },
+    ],
+  });
+  const nextReimbursed = round2(Number(purchase.reimbursementMyr || 0) + amountMyr);
+  await db.update(acctPersonalPurchase).set({
+    reimbursementMyr: nextReimbursed,
+    reimbursedAt: nextReimbursed >= Number(purchase.amountMyr) - 0.009 ? input.reimbursementDate : null,
+    updatedAt: new Date(),
+  }).where(eq(acctPersonalPurchase.purchaseId, purchase.purchaseId));
+  return { reimbursementId, journalEntryId: journal.entryId, reimbursedMyr: nextReimbursed, outstandingMyr: round2(Number(purchase.amountMyr) - nextReimbursed) };
 }
