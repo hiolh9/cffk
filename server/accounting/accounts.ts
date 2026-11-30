@@ -94,6 +94,8 @@ export async function createAccountingAccount(
     accountName: string;
     providerKey?: string | null;
     openingBalanceMyr?: number;
+    openingBalanceDate?: Date | null;
+    openingBalanceReference?: string | null;
     notes?: string | null;
   },
 ) {
@@ -107,6 +109,8 @@ export async function createAccountingAccount(
   }
   const opening = round2(Number(input.openingBalanceMyr ?? 0));
   if (!Number.isFinite(opening) || opening < 0) throw new Error("ACCOUNT_OPENING_BALANCE_INVALID");
+  const openingDate = input.openingBalanceDate ?? new Date();
+  if (Number.isNaN(openingDate.getTime())) throw new Error("ACCOUNT_OPENING_BALANCE_DATE_INVALID");
 
   const db = createDrizzleDb(database);
   if (providerKey) {
@@ -125,6 +129,8 @@ export async function createAccountingAccount(
     providerKey,
     currency: "MYR",
     openingBalanceMyr: opening,
+    openingBalanceDate: openingDate,
+    openingBalanceReference: input.openingBalanceReference?.trim() || null,
     isSystem: false,
     isActive: true,
     notes: input.notes?.trim() || null,
@@ -183,7 +189,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     return {
       ...account,
       balanceMyr: round2(
-        Number(account.openingBalanceMyr || 0) + signedMovement +
+        ((asOfDate && account.openingBalanceDate && account.openingBalanceDate.getTime() >= asOfDate.getTime()) ? 0 : Number(account.openingBalanceMyr || 0)) + signedMovement +
         (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0),
       ),
     };

@@ -40,10 +40,12 @@
         <Input v-model="accountForm.accountName" placeholder="账户名称，例如 Maybank Business" />
         <Input v-if="accountForm.accountType === 'GATEWAY_CLEARING'" v-model="accountForm.providerKey" placeholder="网关代码，例如 FIUU" />
         <Input v-else v-model="accountForm.notes" placeholder="备注（可选）" />
-        <Input v-model.number="accountForm.openingBalanceMyr" type="number" min="0" step="0.01" placeholder="期初余额" />
+        <Input v-model.number="accountForm.openingBalanceMyr" type="number" min="0" step="0.01" placeholder="启用日实际余额" />
+        <Input v-model="accountForm.openingBalanceDate" type="date" title="余额基准日期" />
+        <Input v-model="accountForm.openingBalanceReference" placeholder="余额依据／对账单参考（可选）" />
         <Button :disabled="creatingAccount" @click="createAccount">{{ creatingAccount ? '保存中...' : '添加账户' }}</Button>
       </div>
-      <p class="mt-2 text-xs text-muted-foreground">账户代码需与订单记录中的 payment provider 对应。当前账户账簿以 MYR 为记账本位币；外币流水先按订单交易日汇率折算。</p>
+      <p class="mt-2 text-xs text-muted-foreground">“启用日实际余额”是你开始使用账簿时该银行／网关的真实余额，之后订单收款和网关结算才逐笔更新。不要把已经录入过的收款再加进期初余额。账簿以 MYR 为记账本位币。</p>
     </div>
 
     <div class="grid gap-6 lg:grid-cols-2">
@@ -296,7 +298,7 @@ const loadingAccounts = ref(false);
 const creatingAccount = ref(false);
 const gatewayAccounts = computed(() => accounts.value.filter((account) => account.accountType === "GATEWAY_CLEARING" && account.isActive));
 const bankAccounts = computed(() => accounts.value.filter((account) => account.accountType === "BANK" && account.isActive));
-const accountForm = reactive({ accountType: "BANK" as "BANK" | "GATEWAY_CLEARING", accountName: "", providerKey: "", openingBalanceMyr: 0, notes: "" });
+const accountForm = reactive({ accountType: "BANK" as "BANK" | "GATEWAY_CLEARING", accountName: "", providerKey: "", openingBalanceMyr: 0, openingBalanceDate: new Date().toISOString().slice(0, 10), openingBalanceReference: "", notes: "" });
 const settlements = ref<
   Array<{
     settlementId: string;
@@ -383,12 +385,16 @@ async function createAccount() {
       accountName: accountForm.accountName,
       providerKey: accountForm.accountType === "GATEWAY_CLEARING" ? accountForm.providerKey : undefined,
       openingBalanceMyr: Number(accountForm.openingBalanceMyr || 0),
+      openingBalanceDate: accountForm.openingBalanceDate,
+      openingBalanceReference: accountForm.openingBalanceReference || undefined,
       notes: accountForm.notes || undefined,
     }));
     toast.success("账户已添加");
     accountForm.accountName = "";
     accountForm.providerKey = "";
     accountForm.openingBalanceMyr = 0;
+    accountForm.openingBalanceDate = new Date().toISOString().slice(0, 10);
+    accountForm.openingBalanceReference = "";
     accountForm.notes = "";
     await loadAccounts();
   } catch (error) {
