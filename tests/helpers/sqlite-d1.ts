@@ -71,10 +71,6 @@ export function createTestDatabase() {
     }
   }
 
-  // Keep test databases aligned with the current accounting schema. This
-  // migration adds the account/journal references used by ledger writes.
-  const accountingMigrationPath = fileURLToPath(new URL("../../database/migrations/0031_accounting_accounts_journals.sql", import.meta.url));
-  sqlite.exec(readFileSync(accountingMigrationPath, "utf8"));
 
   const database = {
     prepare(sql: string) {
