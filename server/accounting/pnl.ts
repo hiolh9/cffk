@@ -436,7 +436,7 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
       prepaymentsMyr: sum((p) => p.excluded.prepaymentsMyr),
       capitalInjectionMyr: sum((p) => p.excluded.capitalInjectionMyr),
       assetTransferMyr: sum((p) => p.excluded.assetTransferMyr),
-      ownerAdvanceMyr: sum((p) => p.excluded.ownerAdvanceMyr),
+      ownerAdvanceMyr: months.length ? months[months.length - 1].excluded.ownerAdvanceMyr : 0,
       prepaymentRefundsMyr: sum((p) => p.excluded.prepaymentRefundsMyr),
     },
   };
