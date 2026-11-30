@@ -1,4 +1,4 @@
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
   acctAccountTransfer,
@@ -164,7 +164,7 @@ export async function createAccountTransfer(
   if (!Number.isFinite(input.transferDateMs)) throw new Error("DATE_INVALID");
   const ids = [fromId, toId];
   const accounts = await db.select().from(acctFinancialAccount)
-    .where(and(sql`${acctFinancialAccount.accountId} in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`));
+    .where(inArray(acctFinancialAccount.accountId, ids));
   if (accounts.length !== 2 || accounts.some((a) => a.accountType !== "BANK" || !a.isActive)) {
     throw new Error("ACCOUNT_TRANSFER_ACCOUNT_INVALID");
   }
