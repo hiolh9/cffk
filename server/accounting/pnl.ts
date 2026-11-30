@@ -70,6 +70,7 @@ function monthBoundsKL(yearMonth: string): { from: Date; to: Date } {
 export type MonthlyPnL = {
   yearMonth: string;
   grossSalesRevenueMyr: number;
+  salesDiscountsMyr: number;
   salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
@@ -122,16 +123,20 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   // Refund status must not erase the original sale from its transaction month.
   const sales = await db
-    .select({ sourceOrderPk: acctSale.sourceOrderPk, revenue: acctSale.revenueMyr, cogs: acctSale.cogsMyr })
+    .select({ sourceOrderPk: acctSale.sourceOrderPk, revenue: acctSale.revenueMyr, discountMyr: acctSale.discountMyr, cogs: acctSale.cogsMyr })
     .from(acctSale)
     .where(and(gte(acctSale.transactionDate, from), lt(acctSale.transactionDate, to)));
   const adjustments = await db
     .select({ returns: acctAdjustment.revenueReversalMyr })
     .from(acctAdjustment)
     .where(and(gte(acctAdjustment.createdAt, from), lt(acctAdjustment.createdAt, to)));
-  const grossSalesRevenueMyr = round2(sales.reduce((sum, row) => sum + Number(row.revenue ?? 0), 0));
+  // Stored revenueMyr is the captured amount after coupon; add discount back
+  // to present gross sales, then deduct discounts and actual refunds separately.
+  const capturedSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.revenue ?? 0), 0));
+  const salesDiscountsMyr = round2(sales.reduce((sum, row) => sum + Number(row.discountMyr ?? 0), 0));
+  const grossSalesRevenueMyr = round2(capturedSalesMyr + salesDiscountsMyr);
   const salesReturnsMyr = round2(adjustments.reduce((sum, row) => sum + Number(row.returns ?? 0), 0));
-  const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
+  const salesRevenueMyr = round2(grossSalesRevenueMyr - salesDiscountsMyr - salesReturnsMyr);
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
   const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk, cogsMyr: acctSale.cogsMyr })
     .from(acctSale).where(sql`${acctSale.sourceOrderPk} IS NOT NULL`);
@@ -256,6 +261,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   return {
     yearMonth,
     grossSalesRevenueMyr,
+    salesDiscountsMyr,
     salesReturnsMyr,
     salesRevenueMyr,
     cogsMyr,
@@ -318,9 +324,10 @@ export async function savePnLSnapshot(database: D1Database, pnl: MonthlyPnL) {
 export function pnlToCsv(pnl: MonthlyPnL): string {
   const lines = [
     "P&L Item,Amount_MYR,Source",
-    `Gross Sales Revenue,${pnl.grossSalesRevenueMyr},All paid sales by transaction date`,
+    `Gross Sales Revenue,${pnl.grossSalesRevenueMyr},Captured sales plus discounts by transaction date`,
+    `Less: Sales Discounts,${-pnl.salesDiscountsMyr},Coupons / promotional discounts`,
     `Less: Refunds / Sales Returns,${-pnl.salesReturnsMyr},acctAdjustment by refund date`,
-    `Net Sales Revenue,${pnl.salesRevenueMyr},Gross sales less refunds`,
+    `Net Sales Revenue,${pnl.salesRevenueMyr},Gross sales less discounts and refunds`,
     `Less: Cost of Goods Sold,${-pnl.cogsMyr},acctSale COGS + unlinked Cogs_Personal_Advance`,
     `  of which Personal-Advance COGS,${-pnl.cogsPersonalAdvanceMyr},acctGeneralLedger Cogs_Personal_Advance`,
     `Gross Profit,${pnl.grossProfitMyr},Revenue - COGS`,
@@ -466,6 +473,7 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
     year,
     months,
     grossSalesRevenueMyr: sum((p) => p.grossSalesRevenueMyr),
+    salesDiscountsMyr: sum((p) => p.salesDiscountsMyr),
     salesReturnsMyr: sum((p) => p.salesReturnsMyr),
     salesRevenueMyr: sum((p) => p.salesRevenueMyr),
     cogsMyr: sum((p) => p.cogsMyr),
@@ -491,8 +499,9 @@ export function annualPnlToCsv(pnl: AnnualPnL): string {
   const lines = [
     `Annual P&L,${pnl.year}`,
     `Gross Sales Revenue,${pnl.grossSalesRevenueMyr}`,
+    `Sales Discounts,${pnl.salesDiscountsMyr}`,
     `Sales Returns / Refunds,${pnl.salesReturnsMyr}`,
-    `Net Sales Revenue,${pnl.salesRevenueMyr}`,
+    `Net Sales Revenue,${pnl.salesRevenueMyr}`
     `COGS,${pnl.cogsMyr}`,
     `Gross Profit,${pnl.grossProfitMyr}`,
     `Gateway Fees,${pnl.gatewayFeesMyr}`,
