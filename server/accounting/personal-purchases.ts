@@ -21,6 +21,7 @@ export type CreatePersonalPurchaseInput = {
   invoiceRef?: string | null;
   receiptUrl?: string | null;
   notes?: string | null;
+  isTaxDeductible?: boolean;
   createdBy?: string | null;
 };
 
@@ -93,12 +94,13 @@ export async function createPersonalPurchase(database: D1Database, input: Create
 
   const statements = [
     database.prepare(
-      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)",
+      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)",
     ).bind(
       purchaseId, orderRow.id, orderNo, supplierName, supplierOrderRef,
       input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, input.paidBy,
       input.paymentChannel?.trim() || null, input.paidBy === "BUSINESS" ? input.bankAccountId?.trim() || null : null,
       input.invoiceRef?.trim() || null, input.receiptUrl?.trim() || null, input.notes?.trim() || null,
+      input.isTaxDeductible !== false ? 1 : 0,
       now.getTime(), input.createdBy ?? null, now.getTime(),
     ),
     database.prepare(
