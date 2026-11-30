@@ -46,7 +46,7 @@ describe("accounting accounts migration", () => {
     sqlite.exec(readFileSync(path, "utf8"));
 
     const now = Date.now();
-    sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, currency, createdAt, updatedAt) VALUES ('GW-FIUU', 'GATEWAY_CLEARING', 'Fiuu Clearing', 'MYR', ?, ?)").run(now, now);
+    sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, providerKey, currency, createdAt, updatedAt) VALUES ('GW-FIUU', 'GATEWAY_CLEARING', 'Fiuu Clearing', 'FIUU', 'MYR', ?, ?)").run(now, now);
     sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, currency, createdAt, updatedAt) VALUES ('BANK-MBB', 'BANK', 'Maybank Business', 'MYR', ?, ?)").run(now, now);
     expect(() => sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, providerKey, currency, createdAt, updatedAt) VALUES ('GW-FIUU-2', 'GATEWAY_CLEARING', 'Fiuu Duplicate', 'FIUU', 'MYR', ?, ?)").run(now, now)).toThrow();
     sqlite.query('INSERT INTO "order" (orderNo, depositBankAccountId) VALUES (?, ?)').run("ORD-1", "BANK-MBB");
