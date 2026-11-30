@@ -138,8 +138,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       ),
     );
 
-  let salesRevenueMyr = round2(Number(sales[0]?.revenue ?? 0));
-  let cogsFromSalesMyr = round2(Number(sales[0]?.cogs ?? 0));
+  const salesRevenueMyr = round2(Number(sales[0]?.revenue ?? 0));
+  const cogsFromSalesMyr = round2(Number(sales[0]?.cogs ?? 0));
 
   const settlements = await db
     .select({
