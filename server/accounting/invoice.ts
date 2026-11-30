@@ -28,8 +28,7 @@ export async function ensureOrderInvoiceNo(
   if (!record || record.paymentStatus !== "PAID") return null;
   if (record.invoiceNo) return record.invoiceNo;
 
-  const invoiceDate = record.paidAt ?? issuedAt;
-  const year = invoiceYear(invoiceDate);
+  const year = invoiceYear(issuedAt);
   await database.batch([
     database.prepare(`
       INSERT INTO "invoiceSequence" ("id", "year", "nextValue")
@@ -53,7 +52,7 @@ export async function ensureOrderInvoiceNo(
         FROM "invoiceSequence" WHERE "id" = 1
       ), "updatedAt" = ?
       WHERE "id" = ? AND "paymentStatus" = 'PAID' AND "invoiceNo" IS NULL
-    `).bind(invoiceDate.getTime(), orderId),
+    `).bind(issuedAt.getTime(), orderId),
   ]);
 
   const [latest] = await db.select({ invoiceNo: order.invoiceNo })
