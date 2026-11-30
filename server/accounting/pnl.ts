@@ -136,7 +136,10 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
   const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk, cogsMyr: acctSale.cogsMyr })
     .from(acctSale).where(sql`${acctSale.sourceOrderPk} IS NOT NULL`);
-  const salesOrderCogsByPk = new Map(allSaleOrderRows.filter((row) => row.sourceOrderPk != null).map((row) => [row.sourceOrderPk!, Number(row.cogsMyr ?? 0)]));
+  const salesOrderCogsByPk = new Map<number, number>();
+  for (const row of allSaleOrderRows) {
+    if (row.sourceOrderPk != null) salesOrderCogsByPk.set(row.sourceOrderPk, Number(row.cogsMyr ?? 0));
+  }
 
   const settlements = await db
     .select({
