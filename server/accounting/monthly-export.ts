@@ -170,13 +170,13 @@ export async function buildMonthlyExportPack(
       [
         "Purchase_ID", "Order_ID", "Order_No", "Supplier", "Supplier_Order_Ref", "Purchase_Date",
         "Currency", "Original_Amount", "Exchange_Rate_To_MYR", "Actual_Amount_MYR", "Paid_By",
-        "Payment_Channel", "Bank_Account_ID", "Invoice_Ref", "Receipt_URL", "Notes",
+        "Payment_Channel", "Bank_Account_ID", "Invoice_Ref", "Receipt_URL", "Notes", "Is_Tax_Deductible",
         "Reimbursed_MYR", "Reimbursed_At",
       ],
       personalPurchases.map((r) => [
         r.purchaseId, r.sourceOrderPk, r.orderNo, r.supplierName, r.supplierOrderRef, r.purchaseDate,
         r.currency, r.originalAmount, r.exchangeRateToMyr, r.amountMyr, r.paidBy,
-        r.paymentChannel, r.bankAccountId, r.invoiceRef, r.receiptUrl, r.notes,
+        r.paymentChannel, r.bankAccountId, r.invoiceRef, r.receiptUrl, r.notes, r.isTaxDeductible ? 1 : 0,
         r.reimbursementMyr, r.reimbursedAt,
       ]),
     ),
