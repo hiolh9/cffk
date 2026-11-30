@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import {
   acctAccountTransfer,
@@ -11,6 +11,13 @@ import {
 import { round2 } from "./fx";
 
 export type FinancialAccountType = "GATEWAY" | "BANK";
+export async function listGatewayProviderKeys(database: D1Database): Promise<string[]> {
+  const db = createDrizzleDb(database);
+  const rows = await db.selectDistinct({ providerKey: acctSale.gatewayProvider })
+    .from(acctSale).where(isNotNull(acctSale.gatewayProvider));
+  return rows.map((row) => row.providerKey?.trim() ?? "").filter(Boolean).sort();
+}
+
 
 export async function listFinancialAccounts(database: D1Database) {
   const db = createDrizzleDb(database);
