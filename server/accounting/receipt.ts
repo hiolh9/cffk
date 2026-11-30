@@ -107,18 +107,18 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
   ]);
 
   const [receipt] = await db.select({
-    receiptNo: (await import("@/database/drizzle/schema-accounting")).acctReceipt.receiptNo,
-    snapshotJson: (await import("@/database/drizzle/schema-accounting")).acctReceipt.snapshotJson,
-  }).from((await import("@/database/drizzle/schema-accounting")).acctReceipt)
-    .where(eq((await import("@/database/drizzle/schema-accounting")).acctReceipt.orderId, orderId))
+    receiptNo: acctReceipt.receiptNo,
+    snapshotJson: acctReceipt.snapshotJson,
+  }).from(acctReceipt)
+    .where(eq(acctReceipt.orderId, orderId))
     .limit(1);
   if (!receipt) return null;
 
   // Fill the allocated number into the immutable JSON snapshot once.
   const stored = JSON.parse(receipt.snapshotJson) as Record<string, unknown>;
   stored.receiptNo = receipt.receiptNo;
-  await db.update((await import("@/database/drizzle/schema-accounting")).acctReceipt)
+  await db.update(acctReceipt)
     .set({ snapshotJson: JSON.stringify(stored) })
-    .where(eq((await import("@/database/drizzle/schema-accounting")).acctReceipt.orderId, orderId));
+    .where(eq(acctReceipt.orderId, orderId));
   return receipt.receiptNo;
 }
