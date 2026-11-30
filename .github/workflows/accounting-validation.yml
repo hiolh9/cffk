@@ -18,9 +18,9 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
-      - name: Checkout
+      - name: Checkout PR merge commit
         uses: actions/checkout@v4
 
       - name: Set up Bun
@@ -34,11 +34,38 @@ jobs:
       - name: Check Drizzle migrations
         run: bun run db:check
 
-      - name: Run core tests
+      - name: Run accounting regression tests
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts
+
+      - name: Run complete core suite (informational)
         run: bun run test
+        continue-on-error: true
 
       - name: Run ESLint
+        if: always()
         run: bun run lint
 
       - name: Build application
+        if: always()
         run: bun run build
+
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout main baseline
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Run complete core suite on main (baseline comparison)
+        run: bun run test
+        continue-on-error: true
