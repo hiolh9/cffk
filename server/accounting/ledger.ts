@@ -148,8 +148,8 @@ export async function listLedgerRows(
     let cogsOriginalCurrency = (r.cogsOriginalCurrency as "MYR" | "CNY" | null) ?? null;
     let cogsOriginalAmountMinor = r.cogsOriginalAmountMinor ?? null;
     let cogsCostCents = r.cogsAmountMyrCents ?? 0;
-    let fxDifferenceCents = r.fxDifferenceCents ?? 0;
-    let exchangeRateUsed = r.exchangeRateUsed ?? null;
+    const fxDifferenceCents = r.fxDifferenceCents ?? 0;
+    const exchangeRateUsed = r.exchangeRateUsed ?? null;
 
     if (!cogsSource && fallback) {
       cogsSource = classifyCogsSource(fallback.currency, r.fulfillmentSourceSnapshot);
