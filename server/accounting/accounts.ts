@@ -422,22 +422,27 @@ export async function reimbursePersonalPurchase(
   if (!bank || bank.accountType !== "BANK" || !bank.isActive) throw new Error("PERSONAL_PURCHASE_BANK_INVALID");
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
   const reimbursementId = makeId("PPR");
-  const journal = await writeBalancedJournal(database, {
-    entryDate: input.reimbursementDate,
-    sourceType: "PERSONAL_PURCHASE_REIMBURSEMENT",
-    sourceId: reimbursementId,
-    description: `Reimburse owner for ${purchase.supplierName} / ${purchase.orderNo}`,
-    createdBy: input.createdBy,
-    lines: [
-      { accountId: ownerAccountId, debitMyr: amountMyr, memo: input.reference?.trim() || "Clear owner current-account balance" },
-      { accountId: bank.accountId, creditMyr: amountMyr, memo: "Business bank reimbursement to owner" },
-    ],
-  });
+  const journalEntryId = makeId("JRN");
+  const now = new Date();
   const nextReimbursed = round2(Number(purchase.reimbursementMyr || 0) + amountMyr);
-  await db.update(acctPersonalPurchase).set({
-    reimbursementMyr: nextReimbursed,
-    reimbursedAt: nextReimbursed >= Number(purchase.amountMyr) - 0.009 ? input.reimbursementDate : null,
-    updatedAt: new Date(),
-  }).where(eq(acctPersonalPurchase.purchaseId, purchase.purchaseId));
-  return { reimbursementId, journalEntryId: journal.entryId, reimbursedMyr: nextReimbursed, outstandingMyr: round2(Number(purchase.amountMyr) - nextReimbursed) };
+  const description = `Reimburse owner for ${purchase.supplierName} / ${purchase.orderNo}`;
+  await database.batch([
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, input.reimbursementDate.getTime(), "PERSONAL_PURCHASE_REIMBURSEMENT", reimbursementId, description, now.getTime(), input.createdBy ?? null),
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, ownerAccountId, amountMyr, 0, input.reference?.trim() || "Clear owner current-account balance"),
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, bank.accountId, 0, amountMyr, "Business bank reimbursement to owner"),
+    database.prepare(
+      "UPDATE acctPersonalPurchase SET reimbursementMyr = ?, reimbursedAt = ?, updatedAt = ? WHERE purchaseId = ? AND COALESCE(reimbursementMyr, 0) = ?",
+    ).bind(
+      nextReimbursed,
+      nextReimbursed >= Number(purchase.amountMyr) - 0.009 ? input.reimbursementDate.getTime() : null,
+      now.getTime(), purchase.purchaseId, Number(purchase.reimbursementMyr || 0),
+    ),
+  ]);
+  return { reimbursementId, journalEntryId, reimbursedMyr: nextReimbursed, outstandingMyr: round2(Number(purchase.amountMyr) - nextReimbursed) };
 }
