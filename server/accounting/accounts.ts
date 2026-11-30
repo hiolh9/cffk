@@ -94,6 +94,7 @@ export async function createAccountingAccount(
     accountName: string;
     providerKey?: string | null;
     openingBalanceMyr?: number;
+    openingBalanceDate?: Date | null;
     notes?: string | null;
   },
 ) {
@@ -107,6 +108,8 @@ export async function createAccountingAccount(
   }
   const opening = round2(Number(input.openingBalanceMyr ?? 0));
   if (!Number.isFinite(opening) || opening < 0) throw new Error("ACCOUNT_OPENING_BALANCE_INVALID");
+  const openingDate = input.openingBalanceDate ?? new Date();
+  if (Number.isNaN(openingDate.getTime())) throw new Error("ACCOUNT_OPENING_BALANCE_DATE_INVALID");
 
   const db = createDrizzleDb(database);
   if (providerKey) {
@@ -116,42 +119,81 @@ export async function createAccountingAccount(
       .limit(1);
     if (existing) throw new Error("ACCOUNT_GATEWAY_PROVIDER_ALREADY_MAPPED");
   }
+
   const now = new Date();
   const accountId = makeId(input.accountType === "BANK" ? "BANK" : "GW");
-  await db.insert(acctAccount).values({
+  const hasBankOpening = input.accountType === "BANK" && opening > 0;
+  const ownerCurrentId = hasBankOpening ? await ensureSystemAccount(database, "SYS-OWNER-CURRENT") : null;
+  const entryId = hasBankOpening ? makeId("JRN") : null;
+  const statements: D1PreparedStatement[] = [
+    database.prepare(`
+      INSERT INTO "acctAccount" (
+        "accountId", "accountType", "accountName", "providerKey", "currency",
+        "openingBalanceMyr", "openingBalanceDate", "isSystem", "isActive",
+        "notes", "createdAt", "updatedAt"
+      ) VALUES (?, ?, ?, ?, 'MYR', ?, ?, 0, 1, ?, ?, ?)
+    `).bind(
+      accountId, input.accountType, name, providerKey,
+      hasBankOpening ? 0 : opening, openingDate.getTime(),
+      input.notes?.trim() || null, now.getTime(), now.getTime(),
+    ),
+  ];
+
+  if (hasBankOpening && ownerCurrentId && entryId) {
+    statements.push(
+      database.prepare(`
+        INSERT INTO "acctJournalEntry"
+          ("entryId", "entryDate", "sourceType", "sourceId", "description", "createdAt", "createdBy")
+        VALUES (?, ?, 'ACCOUNT_OPENING_BALANCE', ?, ?, ?, NULL)
+      `).bind(entryId, openingDate.getTime(), accountId, `Opening bank balance — ${name}`, now.getTime()),
+      database.prepare(`
+        INSERT INTO "acctJournalLine" ("entryId", "accountId", "debitMyr", "creditMyr", "memo")
+        VALUES (?, ?, ?, 0, 'Opening bank balance')
+      `).bind(entryId, accountId, opening),
+      database.prepare(`
+        INSERT INTO "acctJournalLine" ("entryId", "accountId", "debitMyr", "creditMyr", "memo")
+        VALUES (?, ?, 0, ?, 'Owner-funded opening balance')
+      `).bind(entryId, ownerCurrentId, opening),
+    );
+  }
+  await database.batch(statements);
+
+  return {
     accountId,
     accountType: input.accountType,
     accountName: name,
     providerKey,
-    currency: "MYR",
     openingBalanceMyr: opening,
-    isSystem: false,
-    isActive: true,
-    notes: input.notes?.trim() || null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  return { accountId, accountType: input.accountType, accountName: name, providerKey, openingBalanceMyr: opening };
+    openingBalanceDate: openingDate,
+    openingBalanceJournalId: entryId,
+    openingBalanceContraAccountId: ownerCurrentId,
+  };
 }
 
 export async function listAccountingAccounts(database: D1Database, asOfDate?: Date) {
   const db = createDrizzleDb(database);
   const accounts = await db.select().from(acctAccount)
-    .where(asOfDate ? lt(acctAccount.createdAt, asOfDate) : undefined)
     .orderBy(asc(acctAccount.accountType), asc(acctAccount.accountName));
   const journalQuery = db
     .select({
       accountId: acctJournalLine.accountId,
       debitMyr: acctJournalLine.debitMyr,
       creditMyr: acctJournalLine.creditMyr,
+      entryDate: acctJournalEntry.entryDate,
     })
     .from(acctJournalLine)
     .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId));
   const lines = await (asOfDate
     ? journalQuery.where(lt(acctJournalEntry.entryDate, asOfDate))
     : journalQuery);
+  const effectiveDateByAccount = new Map(accounts.map((account) => [
+    account.accountId,
+    account.openingBalanceDate?.getTime(),
+  ]));
   const netByAccount = new Map<string, number>();
   for (const line of lines) {
+    const effectiveDate = effectiveDateByAccount.get(line.accountId);
+    if (effectiveDate !== undefined && line.entryDate.getTime() < effectiveDate) continue;
     netByAccount.set(line.accountId, round2(
       (netByAccount.get(line.accountId) ?? 0) + Number(line.debitMyr || 0) - Number(line.creditMyr || 0),
     ));
@@ -180,10 +222,11 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
     const movement = netByAccount.get(account.accountId) ?? 0;
     const signedMovement = debitNormal ? movement : -movement;
+    const openingIsEffective = !asOfDate || !account.openingBalanceDate || account.openingBalanceDate < asOfDate;
     return {
       ...account,
       balanceMyr: round2(
-        Number(account.openingBalanceMyr || 0) + signedMovement +
+        (openingIsEffective ? Number(account.openingBalanceMyr || 0) : 0) + signedMovement +
         (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0),
       ),
     };

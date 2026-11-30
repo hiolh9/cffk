@@ -26,6 +26,73 @@ export const invoiceSequence = sqliteTable("invoiceSequence", {
   nextValue: integer("nextValue").notNull().default(1),
 });
 
+
+export const acctReceiptProfile = sqliteTable("acctReceiptProfile", {
+  id: integer("id").primaryKey().default(1),
+  businessName: text("businessName").notNull(),
+  registrationNo: text("registrationNo"),
+  tin: text("tin"),
+  businessAddress: text("businessAddress"),
+  businessEmail: text("businessEmail"),
+  businessPhone: text("businessPhone"),
+  sstRegistrationNo: text("sstRegistrationNo"),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  updatedBy: text("updatedBy"),
+});
+
+export const acctReceiptSequence = sqliteTable("acctReceiptSequence", {
+  year: integer("year").primaryKey(),
+  nextValue: integer("nextValue").notNull().default(1),
+});
+
+export const acctReceipt = sqliteTable(
+  "acctReceipt",
+  {
+    receiptId: text("receiptId").primaryKey(),
+    receiptNo: text("receiptNo").notNull(),
+    orderId: integer("orderId").notNull(),
+    issuedAt: integer("issuedAt", { mode: "timestamp_ms" }).notNull(),
+    amountMinor: integer("amountMinor").notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    paymentMethod: text("paymentMethod").notNull(),
+    paymentReference: text("paymentReference"),
+    bankTransferReference: text("bankTransferReference"),
+    status: text("status", { enum: ["ISSUED", "VOIDED"] }).notNull().default("ISSUED"),
+    voidReason: text("voidReason"),
+    snapshotJson: text("snapshotJson").notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+  },
+  (table) => [
+    uniqueIndex("acctReceipt_receiptNo_unique").on(table.receiptNo),
+    uniqueIndex("acctReceipt_order_unique").on(table.orderId),
+    index("acctReceipt_issuedAt_idx").on(table.issuedAt),
+  ],
+);
+
+
+export const acctInvoice = sqliteTable(
+  "acctInvoice",
+  {
+    invoiceId: text("invoiceId").primaryKey(),
+    invoiceNo: text("invoiceNo").notNull(),
+    orderId: integer("orderId").notNull(),
+    issuedAt: integer("issuedAt", { mode: "timestamp_ms" }).notNull(),
+    amountMinor: integer("amountMinor").notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    status: text("status", { enum: ["ISSUED", "VOIDED"] }).notNull().default("ISSUED"),
+    voidReason: text("voidReason"),
+    snapshotJson: text("snapshotJson").notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+  },
+  (table) => [
+    uniqueIndex("acctInvoice_invoiceNo_unique").on(table.invoiceNo),
+    uniqueIndex("acctInvoice_order_unique").on(table.orderId),
+    index("acctInvoice_issuedAt_idx").on(table.issuedAt),
+  ],
+);
+
 export const accountingArchive = sqliteTable(
   "accountingArchive",
   {

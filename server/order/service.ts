@@ -256,6 +256,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     discountCodeId: order.discountCodeId,
     physicalStockReserved: order.physicalStockReserved,
     fulfillmentSource: order.fulfillmentSourceSnapshot,
+    fulfillmentMode: order.fulfillmentModeSnapshot,
     deliveryType: order.deliveryTypeSnapshot,
     productSkuId: order.productSkuId,
     quantity: order.quantity,
@@ -268,7 +269,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     if (record.status === "CLOSED" && record.deliveryStatus === "FAILED") {
       return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
     }
-    if (record.fulfillmentSource === "SUPPLIER") {
+    if (record.fulfillmentSource === "SUPPLIER" && record.fulfillmentMode !== "MANUAL") {
       const supplierTask = await createSupplierOrder(database, orderId);
       if (!supplierTask?.id) {
         await db.update(order).set({
@@ -433,7 +434,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     if (current?.paymentStatus !== "PAID") return { outcome: "NOT_PAYABLE" };
   }
 
-  if (record.fulfillmentSource === "SUPPLIER") {
+  if (record.fulfillmentSource === "SUPPLIER" && record.fulfillmentMode !== "MANUAL") {
     const supplierTask = await createSupplierOrder(database, orderId);
     if (supplierTask?.id) {
       const supplierResult = await processSupplierOrder(database, supplierTask.id);
@@ -514,10 +515,11 @@ async function claimAutomaticDelivery(database: D1Database, orderId: number, tok
 
 export async function deliverPaidOrder(database: D1Database, orderId: number): Promise<DeliveryResult> {
   const db = createDrizzleDb(database);
-  const [record] = await db.select({ id: order.id, productId: order.productId, productSkuId: order.productSkuId, quantity: order.quantity, paymentStatus: order.paymentStatus, deliveryStatus: order.deliveryStatus, fulfillmentSource: order.fulfillmentSourceSnapshot, deliveryType: order.deliveryTypeSnapshot, fixedDeliveryContent: order.fixedDeliveryContentSnapshot }).from(order).where(eq(order.id, orderId)).limit(1);
+  const [record] = await db.select({ id: order.id, productId: order.productId, productSkuId: order.productSkuId, quantity: order.quantity, paymentStatus: order.paymentStatus, deliveryStatus: order.deliveryStatus, fulfillmentSource: order.fulfillmentSourceSnapshot, fulfillmentMode: order.fulfillmentModeSnapshot, deliveryType: order.deliveryTypeSnapshot, fixedDeliveryContent: order.fixedDeliveryContentSnapshot }).from(order).where(eq(order.id, orderId)).limit(1);
   if (!record) fail("ORDER_NOT_FOUND");
   if (record.paymentStatus !== "PAID") fail("ORDER_NOT_PAID");
   if (record.deliveryStatus === "DELIVERED") return { status: "DELIVERED" };
+  if (record.fulfillmentMode === "MANUAL") return { status: "NOT_AUTOMATIC" };
   if (record.fulfillmentSource === "SUPPLIER") return { status: "PENDING" };
   if (record.deliveryType === "MANUAL" || record.deliveryType === "EXPRESS") return { status: "NOT_AUTOMATIC" };
   if (record.deliveryType !== "CARD_AUTO" && record.deliveryType !== "FIXED_CARD") fail("PRODUCT_DELIVERY_TYPE_INVALID");

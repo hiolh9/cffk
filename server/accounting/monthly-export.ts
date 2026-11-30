@@ -1,7 +1,7 @@
 import { and, desc, eq, gte, gt, lt, or, sql } from "drizzle-orm";
 import { order } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
-import { auditLog } from "@/database/drizzle/schema-accounting";
+import { acctInvoice, acctReceipt, auditLog } from "@/database/drizzle/schema-accounting";
 import {
   acctAccount,
   acctAdjustment,
@@ -32,6 +32,16 @@ function monthBounds(yearMonth: string): { from: Date; to: Date } {
   };
 }
 
+
+function malaysiaMonthBounds(yearMonth: string): { from: Date; to: Date } {
+  const [y, m] = yearMonth.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) throw new Error("YEAR_MONTH_INVALID");
+  const malaysiaOffsetMs = 8 * 60 * 60 * 1000;
+  return {
+    from: new Date(Date.UTC(y, m - 1, 1) - malaysiaOffsetMs),
+    to: new Date(Date.UTC(y, m, 1) - malaysiaOffsetMs),
+  };
+}
 function csvEscape(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s = v instanceof Date ? v.toISOString() : String(v);
@@ -82,6 +92,65 @@ export async function buildMonthlyExportPack(
         r.revenueMyr, r.cogsMyr, r.status, r.refundMyr, r.gatewayProvider, r.gatewayRef,
       ]),
     ),
+  });
+
+  const invoices = await db
+    .select()
+    .from(acctInvoice)
+    .where(and(gte(acctInvoice.issuedAt, documentBounds.from), lt(acctInvoice.issuedAt, documentBounds.to)))
+    .orderBy(acctInvoice.issuedAt);
+  files.push({
+    filename: `${prefix}-19_invoices.csv`,
+    rowCount: invoices.length,
+    content: toCsv(
+      ["Invoice_No", "Order_ID", "Issued_At", "Amount_Minor", "Currency", "Status", "Snapshot_JSON"],
+      invoices.map((r) => [r.invoiceNo, r.orderId, r.issuedAt, r.amountMinor, r.currency, r.status, r.snapshotJson]),
+    ),
+  });
+  files.push({
+    filename: `${prefix}-20_invoice_snapshots.json`,
+    rowCount: invoices.length,
+    content: JSON.stringify(invoices.map((r) => ({
+      invoiceId: r.invoiceId,
+      invoiceNo: r.invoiceNo,
+      orderId: r.orderId,
+      issuedAt: r.issuedAt,
+      amountMinor: r.amountMinor,
+      currency: r.currency,
+      status: r.status,
+      snapshot: JSON.parse(r.snapshotJson),
+    })), null, 2),
+  });
+
+  const receipts = await db
+    .select()
+    .from(acctReceipt)
+    .where(and(gte(acctReceipt.issuedAt, documentBounds.from), lt(acctReceipt.issuedAt, documentBounds.to)))
+    .orderBy(acctReceipt.issuedAt);
+  files.push({
+    filename: `${prefix}-17_receipts.csv`,
+    rowCount: receipts.length,
+    content: toCsv(
+      ["Receipt_No", "Order_ID", "Issued_At", "Amount_Minor", "Currency", "Payment_Method", "Payment_Reference", "Bank_Transfer_Reference", "Status", "Snapshot_JSON"],
+      receipts.map((r) => [r.receiptNo, r.orderId, r.issuedAt, r.amountMinor, r.currency, r.paymentMethod, r.paymentReference, r.bankTransferReference, r.status, r.snapshotJson]),
+    ),
+  });
+  files.push({
+    filename: `${prefix}-18_receipt_snapshots.json`,
+    rowCount: receipts.length,
+    content: JSON.stringify(receipts.map((r) => ({
+      receiptId: r.receiptId,
+      receiptNo: r.receiptNo,
+      orderId: r.orderId,
+      issuedAt: r.issuedAt,
+      amountMinor: r.amountMinor,
+      currency: r.currency,
+      paymentMethod: r.paymentMethod,
+      paymentReference: r.paymentReference,
+      bankTransferReference: r.bankTransferReference,
+      status: r.status,
+      snapshot: JSON.parse(r.snapshotJson),
+    })), null, 2),
   });
 
   const settlements = await db

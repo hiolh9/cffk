@@ -49,7 +49,7 @@ async function internalOnGetAdminOrders(input?: { query?: string; status?: Order
   }
   const where = conditions.length ? and(...conditions) : undefined;
   const [orders, totalRows] = await Promise.all([
-    db.select({ id: order.id, orderNo: order.orderNo, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, contactType: order.contactType, contactValue: order.contactValue, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, status: order.status, paymentStatus: order.paymentStatus, deliveryType: order.deliveryTypeSnapshot, deliveryStatus: order.deliveryStatus, createdAt: order.createdAt, paidAt: order.paidAt, deliveredAt: order.deliveredAt }).from(order).where(where).orderBy(desc(order.createdAt), desc(order.id)).limit(pageSize).offset((page - 1) * pageSize),
+    db.select({ id: order.id, orderNo: order.orderNo, productName: order.productNameSnapshot, quantity: order.quantity, amount: order.amount, contactType: order.contactType, contactValue: order.contactValue, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, status: order.status, paymentStatus: order.paymentStatus, deliveryType: order.deliveryTypeSnapshot, fulfillmentMode: order.fulfillmentModeSnapshot, deliveryStatus: order.deliveryStatus, createdAt: order.createdAt, paidAt: order.paidAt, deliveredAt: order.deliveredAt }).from(order).where(where).orderBy(desc(order.createdAt), desc(order.id)).limit(pageSize).offset((page - 1) * pageSize),
     db.select({ value: count() }).from(order).where(where),
   ]);
   return { orders: orders.map((record) => ({ ...record, amount: formatCentsAsYuan(record.amount) })), total: totalRows[0]?.value ?? 0, page, pageSize };
@@ -95,8 +95,9 @@ async function internalOnReplenishAdminOrder(input: { orderId: number }) {
 async function internalOnRetryAutomaticDelivery(input: { orderId: number }) {
   const { database, runtime, db, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
-  const [snapshot] = await db.select({ fulfillmentSource: order.fulfillmentSourceSnapshot }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  const [snapshot] = await db.select({ fulfillmentSource: order.fulfillmentSourceSnapshot, fulfillmentMode: order.fulfillmentModeSnapshot }).from(order).where(eq(order.id, input.orderId)).limit(1);
   if (!snapshot) appError("ORDER_NOT_FOUND");
+  if (snapshot.fulfillmentMode === "MANUAL") appError("ORDER_MANUAL_FULFILMENT_ONLY");
   if (snapshot.fulfillmentSource === "SUPPLIER") {
     const supplierTask = await createSupplierOrder(database, input.orderId);
     if (!supplierTask?.id) appError("SUPPLIER_ORDER_CREATE_FAILED");
@@ -109,7 +110,40 @@ async function internalOnRetryAutomaticDelivery(input: { orderId: number }) {
   return { ok: true };
 }
 
-async function internalOnRecordManualDelivery(input: { orderId: number; content: string; failed?: boolean }) {
+
+async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode: "AUTO" | "MANUAL" }) {
+  const { database, db, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
+  if (input.mode !== "AUTO" && input.mode !== "MANUAL") appError("ORDER_FULFILMENT_MODE_INVALID");
+  const [record] = await db.select({
+    paymentStatus: order.paymentStatus,
+    deliveryStatus: order.deliveryStatus,
+    fulfillmentMode: order.fulfillmentModeSnapshot,
+  }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  if (!record) appError("ORDER_NOT_FOUND");
+  if (record.deliveryStatus === "DELIVERED") appError("ORDER_ALREADY_DELIVERED");
+  if (input.mode === "MANUAL") {
+    const [existingTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(eq(supplierOrder.orderId, input.orderId)).limit(1);
+    if (existingTask) appError("SUPPLIER_ORDER_ALREADY_CREATED");
+  }
+  if (record.paymentStatus === "PAID" && input.mode === "MANUAL") {
+    const [activeTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(eq(supplierOrder.orderId, input.orderId), eq(supplierOrder.status, "PROCESSING"))).limit(1);
+    if (activeTask) appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
+  }
+  await db.update(order).set({ fulfillmentModeSnapshot: input.mode, updatedAt: new Date() }).where(eq(order.id, input.orderId));
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "ORDER_FULFILMENT_MODE_CHANGE",
+    entityType: "order",
+    entityId: String(input.orderId),
+    before: { fulfillmentMode: record.fulfillmentMode },
+    after: { fulfillmentMode: input.mode },
+  });
+  return { ok: true, mode: input.mode };
+}
+
+async function internalOnRecordManualDelivery(input: { orderId: number; content: string; failed?: boolean; supplierReference?: string; note?: string }) {
   const { database, runtime, db, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
@@ -127,6 +161,11 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
     status: input.failed ? "FAILED" : "SUCCESS",
     createdAt: new Date(),
   });
+  await db.update(order).set({
+    manualFulfillmentReference: input.supplierReference?.trim().slice(0, 200) || null,
+    manualFulfillmentNote: input.note?.trim().slice(0, 2000) || null,
+    updatedAt: new Date(),
+  }).where(eq(order.id, record.id));
   if (!input.failed) {
     await db.update(order).set({
       status: "DELIVERED",
@@ -255,3 +294,4 @@ export const onCloseAdminOrder = telefuncAction(internalOnCloseAdminOrder);
 export const onReplenishAdminOrder = telefuncAction(internalOnReplenishAdminOrder);
 export const onRetryAutomaticDelivery = telefuncAction(internalOnRetryAutomaticDelivery);
 export const onRecordManualDelivery = telefuncAction(internalOnRecordManualDelivery);
+export const onSetOrderFulfillmentMode = telefuncAction(internalOnSetOrderFulfillmentMode);
