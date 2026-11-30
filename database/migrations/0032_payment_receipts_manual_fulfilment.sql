@@ -2,6 +2,24 @@
 -- Additive only. Existing orders default to AUTO to preserve current behaviour.
 
 
+CREATE TABLE `acctInvoice` (
+  `invoiceId` text PRIMARY KEY NOT NULL,
+  `invoiceNo` text NOT NULL,
+  `orderId` integer NOT NULL,
+  `issuedAt` integer NOT NULL,
+  `amountMinor` integer NOT NULL,
+  `currency` text NOT NULL DEFAULT 'MYR',
+  `status` text NOT NULL DEFAULT 'ISSUED',
+  `voidReason` text,
+  `snapshotJson` text NOT NULL,
+  `createdAt` integer NOT NULL,
+  `createdBy` text,
+  FOREIGN KEY (`orderId`) REFERENCES `order`(`id`) ON DELETE RESTRICT
+);
+CREATE UNIQUE INDEX `acctInvoice_invoiceNo_unique` ON `acctInvoice` (`invoiceNo`);
+CREATE UNIQUE INDEX `acctInvoice_order_unique` ON `acctInvoice` (`orderId`);
+CREATE INDEX `acctInvoice_issuedAt_idx` ON `acctInvoice` (`issuedAt`);
+
 CREATE TABLE `acctReceiptProfile` (
   `id` integer PRIMARY KEY NOT NULL DEFAULT 1,
   `businessName` text NOT NULL,
@@ -15,7 +33,7 @@ CREATE TABLE `acctReceiptProfile` (
   `updatedBy` text
 );
 
-CREATE TABLE `acctReceiptSequence`CREATE TABLE `acctReceiptSequence` (
+CREATE TABLE `acctReceiptSequence` (
   `year` integer PRIMARY KEY NOT NULL,
   `nextValue` integer NOT NULL DEFAULT 1
 );
