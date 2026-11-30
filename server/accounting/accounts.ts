@@ -185,7 +185,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     return {
       ...account,
       balanceMyr: round2(
-        Number(account.openingBalanceMyr || 0) + signedMovement +
+        ((!asOfDate || !account.openingBalanceDate || account.openingBalanceDate <= asOfDate) ? Number(account.openingBalanceMyr || 0) : 0) + signedMovement +
         (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0),
       ),
     };
