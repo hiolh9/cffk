@@ -1,4 +1,101 @@
-import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { check, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+/**
+ * User-configured asset/liability accounts and system chart-of-account entries.
+ * Opening balances are MYR and are maintained separately from journal movements.
+ */
+export const acctAccount = sqliteTable(
+  "acctAccount",
+  {
+    accountId: text("accountId").primaryKey(),
+    accountType: text("accountType", {
+      enum: [
+        "BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CURRENT",
+        "SALES_REVENUE", "SALES_DISCOUNT", "COGS", "GATEWAY_FEE",
+        "OPERATING_EXPENSE", "OTHER_INCOME", "FX_GAIN", "FX_LOSS",
+      ],
+    }).notNull(),
+    accountName: text("accountName").notNull(),
+    providerKey: text("providerKey"),
+    currency: text("currency").notNull().default("MYR"),
+    openingBalanceMyr: real("openingBalanceMyr").notNull().default(0),
+    isSystem: integer("isSystem", { mode: "boolean" }).notNull().default(false),
+    isActive: integer("isActive", { mode: "boolean" }).notNull().default(true),
+    notes: text("notes"),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("acctAccount_type_active_idx").on(table.accountType, table.isActive),
+    index("acctAccount_providerKey_idx").on(table.providerKey),
+  ],
+);
+
+export const acctJournalEntry = sqliteTable(
+  "acctJournalEntry",
+  {
+    entryId: text("entryId").primaryKey(),
+    entryDate: integer("entryDate", { mode: "timestamp_ms" }).notNull(),
+    sourceType: text("sourceType").notNull(),
+    sourceId: text("sourceId").notNull(),
+    description: text("description").notNull(),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+  },
+  (table) => [
+    uniqueIndex("acctJournalEntry_source_unique").on(table.sourceType, table.sourceId),
+    index("acctJournalEntry_entryDate_idx").on(table.entryDate),
+  ],
+);
+
+export const acctJournalLine = sqliteTable(
+  "acctJournalLine",
+  {
+    lineId: integer("lineId").primaryKey({ autoIncrement: true }),
+    entryId: text("entryId").notNull().references(() => acctJournalEntry.entryId, { onDelete: "cascade" }),
+    accountId: text("accountId").notNull().references(() => acctAccount.accountId, { onDelete: "restrict" }),
+    debitMyr: real("debitMyr").notNull().default(0),
+    creditMyr: real("creditMyr").notNull().default(0),
+    memo: text("memo"),
+  },
+  (table) => [
+    index("acctJournalLine_entryId_idx").on(table.entryId),
+    index("acctJournalLine_accountId_idx").on(table.accountId),
+    check("acctJournalLine_one_side_check", sql`((${table.debitMyr} > 0 AND ${table.creditMyr} = 0) OR (${table.creditMyr} > 0 AND ${table.debitMyr} = 0))`),
+  ],
+);
+
+export const acctPersonalPurchase = sqliteTable(
+  "acctPersonalPurchase",
+  {
+    purchaseId: text("purchaseId").primaryKey(),
+    sourceOrderPk: integer("sourceOrderPk").notNull(),
+    orderNo: text("orderNo").notNull(),
+    supplierName: text("supplierName").notNull(),
+    supplierOrderRef: text("supplierOrderRef"),
+    purchaseDate: integer("purchaseDate", { mode: "timestamp_ms" }).notNull(),
+    currency: text("currency").notNull().default("CNY"),
+    originalAmount: real("originalAmount").notNull(),
+    exchangeRateToMyr: real("exchangeRateToMyr"),
+    amountMyr: real("amountMyr").notNull(),
+    paidBy: text("paidBy", { enum: ["OWNER", "BUSINESS"] }).notNull(),
+    paymentChannel: text("paymentChannel"),
+    bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
+    invoiceRef: text("invoiceRef"),
+    receiptUrl: text("receiptUrl"),
+    notes: text("notes"),
+    reimbursementMyr: real("reimbursementMyr").notNull().default(0),
+    reimbursedAt: integer("reimbursedAt", { mode: "timestamp_ms" }),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+    updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("acctPersonalPurchase_order_idx").on(table.sourceOrderPk),
+    index("acctPersonalPurchase_date_idx").on(table.purchaseDate),
+  ],
+);
 
 /** BNM (or manual) monthly average: 1 unit of currency → MYR */
 export const fxMonthlyRate = sqliteTable(
@@ -50,6 +147,9 @@ export const acctSettlement = sqliteTable(
   {
     settlementId: text("settlementId").primaryKey(),
     settlementDate: integer("settlementDate", { mode: "timestamp_ms" }).notNull(),
+    gatewayAccountId: text("gatewayAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
+    bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
+    payoutReference: text("payoutReference"),
     grossOrdersMyrTotal: real("grossOrdersMyrTotal").notNull().default(0),
     gatewayFeeMyr: real("gatewayFeeMyr").notNull().default(0),
     bankReceivedMyr: real("bankReceivedMyr").notNull(),
