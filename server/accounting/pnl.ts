@@ -162,10 +162,12 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     if (!Number.isFinite(amt)) continue;
     switch (row.type) {
       case "Expense":
-        if (row.isTaxDeductible) glExpenseSumSigned += amt;
+        // Book P&L records the real expense regardless of tax deductibility.
+        // Tax deductibility is a separate tax-adjustment attribute.
+        glExpenseSumSigned += amt;
         break;
       case "Expense_Personal_Advance":
-        if (row.isTaxDeductible) glExpenseSumSigned += amt;
+        glExpenseSumSigned += amt;
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Cogs_Personal_Advance":
@@ -318,6 +320,15 @@ export async function createGlEntry(
   const desc = input.description.trim();
   if (!desc) throw new Error("GL_DESCRIPTION_REQUIRED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr === 0) throw new Error("GL_AMOUNT_INVALID");
+  // The GL UI uses signed cash movements: expenses/payments are negative;
+  // income, capital injections and supplier wallet refunds are positive.
+  const positiveOnly: GlType[] = ["Other_Income", "Capital_Injection", "Prepayment_Refund"];
+  const negativeOnly: GlType[] = [
+    "Owner_Drawing", "Expense", "Prepayment", "Expense_Personal_Advance",
+    "Cogs_Personal_Advance", "Reimburse_Owner", "Prepayment_Personal_Advance",
+  ];
+  if (positiveOnly.includes(type) && input.amountMyr < 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
+  if (negativeOnly.includes(type) && input.amountMyr > 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
 
   let deductible = Boolean(input.isTaxDeductible);
   if (input.isTaxDeductible === undefined) {
