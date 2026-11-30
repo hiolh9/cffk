@@ -79,3 +79,5 @@ ALTER TABLE `acctSettlement` ADD COLUMN `payoutReference` text;
 CREATE UNIQUE INDEX `acctPersonalPurchase_supplier_ref_unique` ON `acctPersonalPurchase` (`supplierName`, `supplierOrderRef`) WHERE `supplierOrderRef` IS NOT NULL AND `supplierOrderRef` <> '';
 
 ALTER TABLE "order" ADD COLUMN "depositBankAccountId" text REFERENCES "acctAccount"("accountId") ON DELETE RESTRICT;
+
+ALTER TABLE "acctGeneralLedger" ADD COLUMN "bankAccountId" text REFERENCES "acctAccount"("accountId") ON DELETE RESTRICT;
