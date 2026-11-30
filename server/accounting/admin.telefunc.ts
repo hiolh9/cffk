@@ -11,8 +11,10 @@ import { generateOrderNo } from "@/server/order/order-number";
 import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { recordAcctSaleFromPaidOrder } from "./settlement";
-import { ensureOrderInvoiceNo } from "./invoice";
+
 import { ledgerToCsv, listLedgerRows } from "./ledger";
+import { buildMonthlyExportPack } from "./monthly-export";
+import { ensureOrderInvoiceSnapshot } from "./invoice";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
 import {
   recordPrepaymentTopup,
@@ -64,6 +66,16 @@ export const onExportAccountingCsv = telefuncAction(async (input?: {
     pageSize: 50_000,
   });
   return { csv: ledgerToCsv(rows), rowCount: rows.length };
+});
+
+export const onExportMonthlyAccountingPack = telefuncAction(async (input: { yearMonth: string }) => {
+  const { database } = requireAdmin();
+  const yearMonth = input?.yearMonth?.trim();
+  if (!yearMonth || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) appError("DATE_INVALID");
+  const pack = await buildMonthlyExportPack(database, yearMonth);
+  const totalBytes = pack.files.reduce((sum, file) => sum + new TextEncoder().encode(file.content).byteLength, 0);
+  if (totalBytes > 20 * 1024 * 1024) appError("EXPORT_TOO_LARGE");
+  return pack;
 });
 
 export const onListAuditLog = telefuncAction(async (input?: {
@@ -179,7 +191,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   bankAccountId?: string | null;
 }) => {
   const { database, db, user, runtime } = await requireAdminSecure();
-  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");\n  const fulfillmentMode = input.fulfillmentMode ?? "AUTO";\n  if (fulfillmentMode !== "AUTO" && fulfillmentMode !== "MANUAL") appError("ORDER_INPUT_INVALID");
   const bankAccountId = input.bankAccountId?.trim() || "";
   if (!bankAccountId) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_REQUIRED");
   if (bankAccountId) {
@@ -227,7 +239,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch {
     appError("BUYER_FORM_REQUIRED");
   }
-  if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER" && input.skipValidate !== true) {
+  if (fulfillmentMode === "AUTO" && (sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER" && input.skipValidate !== true) {
     await assertAdminSupplierValidate(database, sku.id, buyerFormValues);
   }
   const unitPrice = sku.price;
@@ -267,7 +279,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       depositBankAccountId: bankAccountId || null,
       paymentMethodKind: "DIRECT_TRANSFER",
       paymentFeeCents: 0,
-      fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
+      fulfillmentModeSnapshot: fulfillmentMode,\n      manualFulfillmentNote: fulfillmentMode === "MANUAL" ? "Awaiting manual fulfilment via reseller portal." : null,\n      fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
       deliveryTypeSnapshot: sku.deliveryType,
       fixedDeliveryContentSnapshot: sku.fixedDeliveryContent,
       status: "PAID",
@@ -284,7 +296,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   if (!created) appError("ORDER_CREATE_FAILED");
   let invoiceNo: string | null = null;
   try {
-    invoiceNo = await ensureOrderInvoiceNo(database, created.id);
+    invoiceNo = await ensureOrderInvoiceSnapshot(database, created.id);
   } catch (cause) {
     console.error("manual-order-invoice-number", {
       orderId: created.id,
@@ -296,7 +308,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     action: "MANUAL_BANK_ORDER_CREATED",
     entityType: "order",
     entityId: String(created.id),
-    after: { orderNo, invoiceNo, amount, email, productTaxCategory, ipCountry, depositBankAccountId: bankAccountId || null },
+    after: { orderNo, invoiceNo, amount, email, productTaxCategory, ipCountry, depositBankAccountId: bankAccountId || null, fulfillmentMode },
   });
   try {
     await recordAcctSaleFromPaidOrder(database, created.id);
@@ -315,7 +327,15 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   }
   let supplierFulfillmentException = false;
   try {
-    if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
+    if (fulfillmentMode === "MANUAL") {
+      await writeAuditLog(database, {
+        actorUserId: user.id,
+        action: "MANUAL_BANK_ORDER_AWAITING_MANUAL_FULFILMENT",
+        entityType: "order",
+        entityId: String(created.id),
+        note: "Automatic supplier fulfilment was skipped; operator will fulfil via reseller portal.",
+      });
+    } else if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
       const supplierTask = await createSupplierOrder(database, created.id);
       if (supplierTask?.id) {
         await processSupplierOrder(database, supplierTask.id, runtime);
