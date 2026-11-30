@@ -140,6 +140,80 @@
                   <p v-else class="text-sm text-muted-foreground">暂无支付日志</p>
                 </CardContent>
               </Card>
+
+              <Card class="gap-0 py-0">
+                <CardHeader class="border-b px-4 py-4 sm:px-5">
+                  <div class="flex items-center justify-between gap-3">
+                    <CardTitle class="text-sm">采购成本与个人垫付</CardTitle>
+                    <Badge variant="outline">{{ detail.personalPurchases.length }} 笔采购</Badge>
+                  </div>
+                  <p class="text-xs text-muted-foreground">记录淘宝等供应商实际采购金额。老板个人付款会形成 Owner Current Account；日后公司报销时在同一笔采购下冲销。</p>
+                </CardHeader>
+                <CardContent class="grid gap-4 p-4 sm:p-5">
+                  <div v-if="detail.personalPurchases.length" class="grid gap-2">
+                    <div v-for="purchase in detail.personalPurchases" :key="purchase.purchaseId" class="rounded-md border p-3 text-xs">
+                      <div class="flex flex-wrap items-start justify-between gap-2">
+                        <div class="min-w-0">
+                          <p class="font-semibold">{{ purchase.supplierName }} · {{ purchase.supplierOrderRef || purchase.invoiceRef || purchase.purchaseId }}</p>
+                          <p class="mt-1 text-muted-foreground">{{ formatDate(purchase.purchaseDate) }} · {{ purchase.paidBy === 'OWNER' ? '老板个人垫付' : '公司账户付款' }} · {{ purchase.paymentChannel || '未注明渠道' }}</p>
+                        </div>
+                        <p class="shrink-0 text-sm font-semibold tabular-nums">RM {{ Number(purchase.amountMyr).toFixed(2) }}</p>
+                      </div>
+                      <p class="mt-2 text-muted-foreground">{{ purchase.currency }} {{ Number(purchase.originalAmount).toFixed(2) }} × {{ Number(purchase.exchangeRateToMyr).toFixed(4) }} · 发票 {{ purchase.invoiceRef || '无' }}</p>
+                      <p v-if="purchase.receiptUrl" class="mt-1 break-all text-muted-foreground">凭证：{{ purchase.receiptUrl }}</p>
+                      <div v-if="purchase.paidBy === 'OWNER'" class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+                        <span>已报销 RM {{ Number(purchase.reimbursementMyr).toFixed(2) }} · 未报销 RM {{ Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr)).toFixed(2) }}</span>
+                        <Button v-if="Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009" size="sm" variant="outline" :disabled="reimbursingPurchaseId === purchase.purchaseId || !reimbursementBankAccountId" @click="reimbursePurchase(purchase)">
+                          {{ reimbursingPurchaseId === purchase.purchaseId ? '报销中...' : '全额报销' }}
+                        </Button>
+                      </div>
+                    </div>
+                    <div v-if="detail.personalPurchases.some((purchase) => purchase.paidBy === 'OWNER' && Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009)" class="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                      <Select :model-value="reimbursementBankAccountId || 'NONE'" @update:model-value="reimbursementBankAccountId = $event === 'NONE' ? '' : String($event)">
+                        <SelectTrigger><SelectValue placeholder="选择报销付款银行" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="NONE" disabled>请选择公司付款银行</SelectItem>
+                          <SelectItem v-for="bank in accountingBankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <span class="text-xs text-muted-foreground">报销会减少 Owner Current Account，不会再次计入成本。</span>
+                    </div>
+                  </div>
+                  <p v-else class="text-sm text-muted-foreground">该订单尚未录入人工采购成本。</p>
+
+                  <div class="grid gap-3 border-t pt-4">
+                    <p class="text-xs font-semibold">新增采购凭证</p>
+                    <div class="grid gap-2 sm:grid-cols-2">
+                      <Input v-model="purchaseForm.supplierName" placeholder="供应商，例如 淘宝" />
+                      <Input v-model="purchaseForm.supplierOrderRef" placeholder="淘宝订单号 / 供应商订单号" />
+                      <Input v-model="purchaseForm.purchaseDate" type="date" />
+                      <Select :model-value="purchaseForm.currency" @update:model-value="purchaseForm.currency = String($event)">
+                        <SelectTrigger><SelectValue placeholder="原币种" /></SelectTrigger>
+                        <SelectContent><SelectItem value="CNY">CNY 人民币</SelectItem><SelectItem value="MYR">MYR 马币</SelectItem><SelectItem value="USD">USD 美元</SelectItem></SelectContent>
+                      </Select>
+                      <Input v-model.number="purchaseForm.originalAmount" type="number" min="0" step="0.01" placeholder="供应商原币金额" />
+                      <Input v-model.number="purchaseForm.amountMyr" type="number" min="0" step="0.01" placeholder="实际支付 MYR（必填）" />
+                      <Input v-model.number="purchaseForm.exchangeRateToMyr" type="number" min="0" step="0.0001" placeholder="实际汇率（可留空自动按 MYR/原币计算）" class="sm:col-span-2" />
+                      <Select :model-value="purchaseForm.paidBy" @update:model-value="purchaseForm.paidBy = $event as 'OWNER' | 'BUSINESS'">
+                        <SelectTrigger><SelectValue placeholder="付款方" /></SelectTrigger>
+                        <SelectContent><SelectItem value="OWNER">我个人先垫付</SelectItem><SelectItem value="BUSINESS">公司银行付款</SelectItem></SelectContent>
+                      </Select>
+                      <Input v-model="purchaseForm.paymentChannel" placeholder="付款渠道，例如 TNG / 个人银行卡" />
+                      <Select v-if="purchaseForm.paidBy === 'BUSINESS'" :model-value="purchaseForm.bankAccountId || 'NONE'" @update:model-value="purchaseForm.bankAccountId = $event === 'NONE' ? '' : String($event)">
+                        <SelectTrigger><SelectValue placeholder="公司付款银行" /></SelectTrigger>
+                        <SelectContent><SelectItem value="NONE" disabled>请选择银行账户</SelectItem><SelectItem v-for="bank in accountingBankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</SelectItem></SelectContent>
+                      </Select>
+                      <Input v-model="purchaseForm.invoiceRef" placeholder="发票号 / 订单凭证编号" />
+                      <Input v-model="purchaseForm.receiptUrl" placeholder="凭证 URL（可选）" class="sm:col-span-2" />
+                      <Textarea v-model="purchaseForm.notes" rows="2" placeholder="备注，例如剪映会员开通账号或购买内容" class="sm:col-span-2" />
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <p class="text-xs text-muted-foreground">实际 MYR 扣款金额是成本主金额；CNY 与汇率用于留存采购换汇证据。</p>
+                      <Button size="sm" :disabled="savingPurchase" @click="savePersonalPurchase">{{ savingPurchase ? '保存中...' : '保存采购并记入成本' }}</Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
             </div>
           </div>
         </div>
@@ -186,7 +260,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { RefreshCwIcon } from "@lucide/vue";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { formatDateInTimezone, useSiteTimezone } from "@/lib/site-timezone";
-import { onCloseAdminOrder, onGetAdminOrderDetail, onGetAdminOrders, onRecordManualDelivery, onReplenishAdminOrder, onRetryAutomaticDelivery } from "@/server/order/admin.telefunc";
+import { onCloseAdminOrder, onCreatePersonalPurchase, onGetAdminOrderDetail, onGetAdminOrders, onRecordManualDelivery, onReimbursePersonalPurchase, onReplenishAdminOrder, onRetryAutomaticDelivery } from "@/server/order/admin.telefunc";
+import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 
 type Order = Awaited<ReturnType<typeof onGetAdminOrders>>["orders"][number];
 const timezone = useSiteTimezone();
@@ -203,10 +278,127 @@ const deliveryContents = computed(() => detail.value?.deliveries.flatMap((item) 
 const columns: AdminTableColumn<Order>[] = [
   { key: "orderNo", label: "订单" }, { key: "productName", label: "商品" }, { key: "quantity", label: "数量" }, { key: "deliveryType", label: "发货方式" }, { key: "contactValue", label: "联系方式" }, { key: "amount", label: "金额" }, { key: "payment", label: "支付" }, { key: "delivery", label: "发货" }, { key: "createdAt", label: "创建时间" },
 ];
+const accountingBankAccounts = ref<Array<{ accountId: string; accountName: string }>>([]);
+const savingPurchase = ref(false);
+const reimbursingPurchaseId = ref<string | null>(null);
+const reimbursementBankAccountId = ref("");
+const purchaseForm = reactive({
+  supplierName: "淘宝",
+  supplierOrderRef: "",
+  purchaseDate: new Date().toISOString().slice(0, 10),
+  currency: "CNY",
+  originalAmount: 0,
+  exchangeRateToMyr: 0,
+  amountMyr: 0,
+  paidBy: "OWNER" as "OWNER" | "BUSINESS",
+  paymentChannel: "TNG",
+  bankAccountId: "",
+  invoiceRef: "",
+  receiptUrl: "",
+  notes: "",
+});
 const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
 const filters = reactive<{ query: string; status: "" | Order["status"]; deliveryStatus: "" | Order["deliveryStatus"]; startDate: string; endDate: string }>({ query: "", status: "", deliveryStatus: "", startDate: "", endDate: "" });
 const dateRange = computed({ get: () => ({ start: filters.startDate, end: filters.endDate }), set: (value: { start: string; end: string }) => { filters.startDate = value.start; filters.endDate = value.end; } });
 async function loadOrders() { loading.value = true; try { const result = await runTelefunc(() => onGetAdminOrders({ page: page.value, pageSize: pageSize.value, ...(filters.query ? { query: filters.query } : {}), ...(filters.status ? { status: filters.status } : {}), ...(filters.deliveryStatus ? { deliveryStatus: filters.deliveryStatus } : {}), ...(filters.startDate ? { startDate: filters.startDate } : {}), ...(filters.endDate ? { endDate: filters.endDate } : {}) }), { errorMessage: "读取订单失败，请稍后重试。" }); orders.value = result.orders; total.value = result.total; page.value = result.page; } finally { loading.value = false; } }
+async function loadAccountingBankAccounts() {
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts());
+    accountingBankAccounts.value = result.items
+      .filter((account: { accountType: string; isActive: boolean }) => account.accountType === "BANK" && account.isActive)
+      .map((account: { accountId: string; accountName: string }) => ({ accountId: account.accountId, accountName: account.accountName }));
+    if (!reimbursementBankAccountId.value && accountingBankAccounts.value.length) {
+      reimbursementBankAccountId.value = accountingBankAccounts.value[0]!.accountId;
+    }
+  } catch {
+    accountingBankAccounts.value = [];
+  }
+}
+
+function resetPurchaseForm() {
+  Object.assign(purchaseForm, {
+    supplierName: "淘宝",
+    supplierOrderRef: "",
+    purchaseDate: new Date().toISOString().slice(0, 10),
+    currency: "CNY",
+    originalAmount: 0,
+    exchangeRateToMyr: 0,
+    amountMyr: 0,
+    paidBy: "OWNER",
+    paymentChannel: "TNG",
+    bankAccountId: "",
+    invoiceRef: "",
+    receiptUrl: "",
+    notes: "",
+  });
+}
+
+async function savePersonalPurchase() {
+  const current = detail.value;
+  if (!current) return;
+  if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0) {
+    toast.error("请填写供应商、原币金额和实际 MYR 支付金额");
+    return;
+  }
+  if (purchaseForm.paidBy === "BUSINESS" && !purchaseForm.bankAccountId) {
+    toast.error("公司付款时必须选择银行账户");
+    return;
+  }
+  savingPurchase.value = true;
+  try {
+    await runTelefunc(() => onCreatePersonalPurchase({
+      sourceOrderPk: current.order.id,
+      supplierName: purchaseForm.supplierName,
+      supplierOrderRef: purchaseForm.supplierOrderRef || undefined,
+      purchaseDate: purchaseForm.purchaseDate,
+      currency: purchaseForm.currency,
+      originalAmount: Number(purchaseForm.originalAmount),
+      exchangeRateToMyr: Number(purchaseForm.exchangeRateToMyr) > 0 ? Number(purchaseForm.exchangeRateToMyr) : undefined,
+      amountMyr: Number(purchaseForm.amountMyr),
+      paidBy: purchaseForm.paidBy,
+      paymentChannel: purchaseForm.paymentChannel || undefined,
+      bankAccountId: purchaseForm.paidBy === "BUSINESS" ? purchaseForm.bankAccountId : undefined,
+      invoiceRef: purchaseForm.invoiceRef || undefined,
+      receiptUrl: purchaseForm.receiptUrl || undefined,
+      notes: purchaseForm.notes || undefined,
+    }));
+    toast.success("采购成本已记录；个人垫付已计入 Owner Current Account");
+    resetPurchaseForm();
+    await showDetail(current.order.id);
+    await loadOrders();
+  } catch (error) {
+    toast.error(userErrorMessage(error, "保存采购成本失败"));
+  } finally {
+    savingPurchase.value = false;
+  }
+}
+
+async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases"]>[number]) {
+  if (!reimbursementBankAccountId.value) {
+    toast.error("请先选择公司付款银行");
+    return;
+  }
+  const outstanding = Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr));
+  if (outstanding <= 0) return;
+  reimbursingPurchaseId.value = purchase.purchaseId;
+  try {
+    await runTelefunc(() => onReimbursePersonalPurchase({
+      purchaseId: purchase.purchaseId,
+      bankAccountId: reimbursementBankAccountId.value,
+      amountMyr: outstanding,
+      reimbursementDate: new Date().toISOString(),
+    }));
+    toast.success("老板垫付款已从公司银行报销，未重复计入成本");
+    if (detail.value) await showDetail(detail.value.order.id);
+    await loadOrders();
+    await loadAccountingBankAccounts();
+  } catch (error) {
+    toast.error(userErrorMessage(error, "报销失败"));
+  } finally {
+    reimbursingPurchaseId.value = null;
+  }
+}
+
 async function showDetail(orderId: number) { detail.value = await runTelefunc(() => onGetAdminOrderDetail({ orderId }), { errorMessage: "读取订单详情失败，请稍后重试。" }); detailOpen.value = true; }
 async function closeOrder(orderId: number) { try { await runTelefunc(() => onCloseAdminOrder({ orderId }), { successMessage: "订单已关闭，已释放预占资源。" }); await loadOrders(); if (detail.value?.order.id === orderId) await showDetail(orderId); } catch { /* runTelefunc already displayed the error toast. */ } }
 function openReplenish(order: Order) { if (replenishingOrderId.value !== null) return; replenishTarget.value = order; replenishDialogOpen.value = true; }
@@ -230,5 +422,5 @@ function deliveryLabel(value: Order["deliveryStatus"]) { return { NOT_DELIVERED:
 function deliveryTypeLabel(value: unknown) {
   return { CARD_AUTO: "自动卡密", FIXED_CARD: "固定内容", MANUAL: "人工发货", EXPRESS: "快递发货", SUPPLIER: "供应商履约" }[value as Order["deliveryType"]] ?? "-";
 }
-onMounted(loadOrders);
+onMounted(() => { void loadOrders(); void loadAccountingBankAccounts(); });
 </script>
