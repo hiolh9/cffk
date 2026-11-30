@@ -91,7 +91,20 @@ test("paid invoices persist one immutable JSON snapshot for monthly PDF export",
   const context = createTestDatabase();
   databases.push(context);
   const orderId = createPaidOrder(context.sqlite, "INV-SNAPSHOT-1");
-  context.sqlite.exec(`ALTER TABLE "order" ADD COLUMN paymentReference text`);
+  const orderColumns = new Set(
+    (context.sqlite.query('PRAGMA table_info("order")').all() as Array<{ name: string }>).map((column) => column.name),
+  );
+  for (const [name, definition] of [
+    ["paymentReference", "text"],
+    ["paymentMethodKind", "text NOT NULL DEFAULT 'GATEWAY'"],
+    ["taxType", "text NOT NULL DEFAULT 'None'"],
+    ["sstApplicable", "integer NOT NULL DEFAULT 0"],
+    ["sstAmountMyrCents", "integer NOT NULL DEFAULT 0"],
+    ["localTaxCollectedMyrCents", "integer NOT NULL DEFAULT 0"],
+    ["taxExemptReason", "text"],
+  ] as const) {
+    if (!orderColumns.has(name)) context.sqlite.exec(`ALTER TABLE "order" ADD COLUMN "${name}" ${definition}`);
+  }
   context.sqlite.exec(`
     CREATE TABLE acctReceiptProfile (
       id integer PRIMARY KEY NOT NULL DEFAULT 1,
