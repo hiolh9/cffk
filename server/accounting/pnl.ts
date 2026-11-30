@@ -134,9 +134,9 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const salesReturnsMyr = round2(adjustments.reduce((sum, row) => sum + Number(row.returns ?? 0), 0));
   const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
-  const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk })
+  const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk, cogsMyr: acctSale.cogsMyr })
     .from(acctSale).where(sql`${acctSale.sourceOrderPk} IS NOT NULL`);
-  const salesOrderPks = new Set(allSaleOrderRows.map((row) => row.sourceOrderPk).filter((id): id is number => id != null));
+  const salesOrderCogsByPk = new Map(allSaleOrderRows.filter((row) => row.sourceOrderPk != null).map((row) => [row.sourceOrderPk!, Number(row.cogsMyr ?? 0)]));
 
   const settlements = await db
     .select({
@@ -186,9 +186,12 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         // Linked order costs are already mirrored to acctSale.cogsMyr. Count
         // them for owner-current-account balance, but not a second time as COGS.
         cogsPersonalAdvanceMyr += Math.abs(amt);
-        if (row.relatedOrderPk == null || !salesOrderPks.has(row.relatedOrderPk)) {
-          cogsPersonalAdvanceUnlinkedMyr += Math.abs(amt);
-        }
+        const linkedSaleCogs = row.relatedOrderPk == null
+          ? 0
+          : salesOrderCogsByPk.get(row.relatedOrderPk) ?? 0;
+        // The order COGS is normally mirrored to acctSale. If a prior partial
+        // failure left it lower or missing, include only the unreconciled gap.
+        cogsPersonalAdvanceUnlinkedMyr += Math.max(0, Math.abs(amt) - linkedSaleCogs);
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
