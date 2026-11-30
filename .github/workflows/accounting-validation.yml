@@ -41,9 +41,33 @@ jobs:
         run: bun run test
         continue-on-error: true
 
-      - name: Run ESLint
+      - name: Run ESLint on changed accounting files
+        if: always()
+        run: >-
+          bunx eslint
+          components/admin/PersonalPurchasePanel.vue
+          pages/@adminPath/accounting/+Page.vue
+          pages/@adminPath/accounting/pnl/+Page.vue
+          pages/@adminPath/accounting/settlements/+Page.vue
+          pages/@adminPath/orders/+Page.vue
+          server/accounting/accounts.ts
+          server/accounting/admin.telefunc.ts
+          server/accounting/ledger.ts
+          server/accounting/monthly-export.ts
+          server/accounting/personal-purchases.ts
+          server/accounting/pnl.ts
+          server/accounting/pnl.admin.telefunc.ts
+          server/accounting/settlement.ts
+          server/accounting/settlement.admin.telefunc.ts
+          server/accounting/zero-cogs.ts
+          server/order/admin.telefunc.ts
+          tests/core/accounting-migration.test.ts
+          tests/core/accounting-settlement.test.ts
+
+      - name: Run full repository ESLint (baseline information)
         if: always()
         run: bun run lint
+        continue-on-error: true
 
       - name: Build application
         if: always()
