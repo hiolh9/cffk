@@ -649,6 +649,7 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
       .select({
         orderNo: order.orderNo,
         invoiceNo: order.invoiceNo,
+        paymentReference: order.paymentReference,
         paymentStatus: order.paymentStatus,
         ownerUserId: order.ownerUserId,
         contactEmail: order.contactValue,
@@ -691,6 +692,8 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   ]);
   if (!record) return null;
 
+  const currency = (record.currency || "MYR").toUpperCase();
+  const amountFormatted = formatMoneyMinor(record.amount, currency);
   let invoiceNo = record.invoiceNo || "";
   let receiptNo = "";
   let invoiceDetails = "";
@@ -727,8 +730,6 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
     ].join("\\n");
   }
 
-  const currency = (record.currency || "MYR").toUpperCase();
-  const amountFormatted = formatMoneyMinor(record.amount, currency);
   const subtotalMinor = record.originalAmount ?? record.unitPrice * record.quantity;
   const discountMinor = record.discountAmount ?? 0;
   const snapshots = deliveries.flatMap((item) =>

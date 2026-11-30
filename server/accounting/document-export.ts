@@ -4,10 +4,9 @@ import { acctDocument } from "@/database/drizzle/schema-accounting";
 
 function monthBounds(yearMonth: string) {
   if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) throw new Error("YEAR_MONTH_INVALID");
-  const from = new Date(`${yearMonth}-01T00:00:00+08:00`);
   const [year, month] = yearMonth.split("-").map(Number);
-  const to = new Date(new Date(`${year}-${String(month).padStart(2, "0")}-01T00:00:00+08:00`).getTime());
-  to.setUTCMonth(to.getUTCMonth() + 1);
+  const from = new Date(Date.UTC(year, month - 1, 1) - 8 * 60 * 60 * 1000);
+  const to = new Date(Date.UTC(year, month, 1) - 8 * 60 * 60 * 1000);
   return { from, to };
 }
 
