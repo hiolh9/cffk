@@ -141,9 +141,10 @@ export async function buildMonthlyExportPack(
     filename: `${prefix}-05_general_ledger.csv`,
     rowCount: gl.length,
     content: toCsv(
-      ["Entry_ID", "Entry_Date", "Type", "Description", "Amount_MYR", "Is_Tax_Deductible", "Created_By"],
+      ["Entry_ID", "Entry_Date", "Type", "Description", "Bank_Account_ID", "Journal_Entry_ID", "Amount_MYR", "Is_Tax_Deductible", "Created_By"],
       gl.map((r) => [
-        r.entryId, r.entryDate, r.type, r.description, r.amountMyr, r.isTaxDeductible ? 1 : 0, r.createdBy,
+        r.entryId, r.entryDate, r.type, r.description, r.bankAccountId, r.journalEntryId,
+        r.amountMyr, r.isTaxDeductible ? 1 : 0, r.createdBy,
       ]),
     ),
   });
