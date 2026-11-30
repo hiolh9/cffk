@@ -11,6 +11,8 @@ export const acctFinancialAccount = sqliteTable(
     providerKey: text("providerKey"),
     currency: text("currency").notNull().default("MYR"),
     openingBalanceMyr: real("openingBalanceMyr").notNull().default(0),
+    /** Opening balance is the as-of balance on this date; only later movements are added. */
+    openingBalanceDate: integer("openingBalanceDate", { mode: "timestamp_ms" }).notNull().default(0),
     isActive: integer("isActive", { mode: "boolean" }).notNull().default(true),
     createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
