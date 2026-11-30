@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 import {
   acctAccount,
   acctAdjustment,
+  acctJournalEntry,
+  acctJournalLine,
   acctSale,
   acctSettlement,
   acctSettlementOrder,
@@ -352,14 +354,36 @@ export async function markAcctSaleRefundOrVoid(
   const fxLossAccountId = await ensureSystemAccount(database, "SYS-FX-LOSS");
   const gatewayAccountId = link?.gatewayAccountId
     || await ensureGatewayClearingAccount(database, sale.gatewayProvider || "UNKNOWN");
+  const [originalReceipt] = await db
+    .select({
+      accountId: acctJournalLine.accountId,
+      accountType: acctAccount.accountType,
+    })
+    .from(acctJournalLine)
+    .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId))
+    .innerJoin(acctAccount, eq(acctAccount.accountId, acctJournalLine.accountId))
+    .where(and(
+      eq(acctJournalEntry.sourceType, "PAID_SALE"),
+      eq(acctJournalEntry.sourceId, orderId),
+      sql`${acctJournalLine.debitMyr} > 0`,
+    ))
+    .limit(1);
 
   const journalLines: Array<{ accountId: string; debitMyr?: number; creditMyr?: number; memo: string }> = [
     { accountId: saleRevenueAccountId, debitMyr: reversal, memo: `${input.type} revenue reversal for ${orderId}` },
   ];
 
   if (!link?.settlementId) {
-    // Before payout, the gateway still holds the funds. Reduce the clearing receivable.
-    journalLines.push({ accountId: gatewayAccountId, creditMyr: reversal, memo: "Reduce gateway clearing for refund before payout" });
+    // A direct bank transfer is already in the bank; a gateway receipt is still
+    // in clearing until payout. Reverse the exact account used by the original sale.
+    const receivingAccountId = originalReceipt?.accountType === "BANK"
+      ? originalReceipt.accountId
+      : gatewayAccountId;
+    journalLines.push({
+      accountId: receivingAccountId,
+      creditMyr: reversal,
+      memo: originalReceipt?.accountType === "BANK" ? "Refund from original receiving bank" : "Reduce gateway clearing for refund before payout",
+    });
   } else if (bankImpact <= reversal) {
     if (bankImpact > 0 && link.bankAccountId) {
       journalLines.push({ accountId: link.bankAccountId, creditMyr: bankImpact, memo: "Customer refund / gateway clawback from bank" });
@@ -415,16 +439,20 @@ export async function listUnsettledAcctSales(database: D1Database, limit = 200) 
   const settled = await db.select({ orderId: acctSettlementOrder.orderId }).from(acctSettlementOrder);
   const settledIds = settled.map((s) => s.orderId);
   return db
-    .select()
+    .select({ sale: acctSale })
     .from(acctSale)
+    .leftJoin(order, eq(order.id, acctSale.sourceOrderPk))
     .where(
       and(
         eq(acctSale.status, "Success"),
+        // New direct-transfer sales are posted straight to the bank, not to a gateway clearing account.
+        or(ne(order.paymentMethodKind, "DIRECT_TRANSFER"), isNull(order.depositBankAccountId)),
         settledIds.length ? notInArray(acctSale.orderId, settledIds) : sql`1=1`,
       ),
     )
     .orderBy(desc(acctSale.transactionDate))
-    .limit(limit);
+    .limit(limit)
+    .then((rows) => rows.map((row) => row.sale));
 }
 
 export async function listAcctSettlements(database: D1Database, limit = 100) {
