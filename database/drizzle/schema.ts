@@ -1,4 +1,4 @@
-export { auditLog, invoiceSequence, accountingArchive, acctReceiptSequence, acctReceipt, acctReceiptProfile, acctReceiptSequence, acctReceipt } from "./schema-accounting";
+export { auditLog, invoiceSequence, accountingArchive, acctReceiptSequence, acctReceipt, acctReceiptProfile } from "./schema-accounting";
 export * from "./schema-tables-a";
 export * from "./schema-tables-b1";
 export * from "./schema-tables-b2";
@@ -60,7 +60,7 @@ export const schema = {
   paymentProvider, paymentLog, pushChannelConfig, orderRequestRateLimit, guestOrderRecoveryChallenge,
   emailTemplate, pushPolicy, pushLog, pushRetry, orderIdempotency, paymentWebhookEvent, scheduledTaskRun,
   supplierAccount, supplierBinding, supplierOrder, supplierSyncSettings, s3Config, media,
-  auditLog, invoiceSequence, accountingArchive,
+  auditLog, invoiceSequence, accountingArchive, acctReceiptSequence, acctReceipt, acctReceiptProfile,
   blogPost,
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
