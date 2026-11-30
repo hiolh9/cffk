@@ -213,7 +213,7 @@ export async function buildMonthlyExportPack(
     ),
   });
 
-  const accountRows = await listAccountingAccounts(database);
+  const accountRows = await listAccountingAccounts(database, to);
   files.push({
     filename: `${prefix}-16_account_register.csv`,
     rowCount: accountRows.length,
