@@ -460,7 +460,7 @@ async function createAccount() {
       providerKey: accountForm.accountType === "GATEWAY" ? accountForm.providerKey.trim() : undefined,
       currency: "MYR",
       openingBalanceMyr: Number(accountForm.openingBalanceMyr),
-      openingBalanceDate: new Date(accountForm.openingBalanceDate).toISOString(),
+      openingBalanceDate: accountForm.openingBalanceDate,
     }));
     toast.success("账户已添加");
     accountForm.name = "";
@@ -476,7 +476,7 @@ async function createTransfer() {
   transferring.value = true;
   try {
     await runTelefunc(() => onCreateAcctAccountTransfer({
-      transferDate: new Date(transferForm.transferDate).toISOString(),
+      transferDate: transferForm.transferDate,
       fromAccountId: transferForm.fromAccountId,
       toAccountId: transferForm.toAccountId,
       amountMyr: Number(transferForm.amountMyr),
