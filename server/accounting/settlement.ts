@@ -72,8 +72,10 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
   if (existing) return { orderId, already: true as const };
 
   const currency = (row.currency || "MYR").toUpperCase();
-  const amountMinor = row.originalAmount ?? row.amount;
-  const originalAmount = majorFromCents(amountMinor, currency);
+  // `order.amount` is the amount actually charged after discounts. `originalAmount`
+  // is the pre-discount list price and must never be treated as cash collected.
+  const paidAmountMinor = row.amount;
+  const originalAmount = majorFromCents(paidAmountMinor, currency);
   const txMs = (row.paidAt ?? row.createdAt).getTime();
 
   let rate = 1;
