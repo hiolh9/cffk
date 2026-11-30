@@ -27,6 +27,19 @@ export const invoiceSequence = sqliteTable("invoiceSequence", {
 });
 
 
+export const acctReceiptProfile = sqliteTable("acctReceiptProfile", {
+  id: integer("id").primaryKey().default(1),
+  businessName: text("businessName").notNull(),
+  registrationNo: text("registrationNo"),
+  tin: text("tin"),
+  businessAddress: text("businessAddress"),
+  businessEmail: text("businessEmail"),
+  businessPhone: text("businessPhone"),
+  sstRegistrationNo: text("sstRegistrationNo"),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  updatedBy: text("updatedBy"),
+});
+
 export const acctReceiptSequence = sqliteTable("acctReceiptSequence", {
   year: integer("year").primaryKey(),
   nextValue: integer("nextValue").notNull().default(1),
