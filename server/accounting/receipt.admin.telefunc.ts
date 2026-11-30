@@ -1,6 +1,5 @@
 import { eq } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
-import { createDrizzleDb } from "@/database/drizzle";
 import { acctReceipt, acctReceiptProfile } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { requireAdminSecure } from "@/server/telefunc-context";
