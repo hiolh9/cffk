@@ -78,9 +78,8 @@ export type MonthlyPnL = {
   gatewayFeesMyr: number;
   operatingExpensesMyr: number;
   /**
-   * Tax-deductible GL Expense impact magnitude for display (always >= 0).
-   * Underlying SUM(amountMyr) is signed (outflows negative).
-   * Includes Expense + Expense_Personal_Advance when isTaxDeductible.
+   * Total GL book expense impact magnitude for display (always >= 0).
+   * Tax-deductible and non-deductible amounts are split below.
    */
   glExpensesMyr: number;
   /** Book expenses that are deductible / non-deductible for tax review. */
@@ -111,13 +110,12 @@ export type MonthlyPnL = {
 };
 
 /**
- * Monthly P&L (LHDN-oriented):
- * Revenue / COGS from Success acctSale in month
- *   + Cogs_Personal_Advance (personal-paid inventory/materials)
- * GL Expense (tax-deductible): Expense + Expense_Personal_Advance when isTaxDeductible
- * Other_Income: SUM(amountMyr) signed
- * Gateway fees from settlements
- * Reimburse_Owner / Owner_Drawing / Prepayment* / Capital / Asset_Transfer never enter P&L
+ * Monthly book P&L:
+ * Gross sales from all paid acctSale rows by transaction date; refunds by adjustment date.
+ * COGS from sales rows plus personal-advance costs not already linked to a sale row.
+ * All operating expenses enter book P&L; tax deductibility is reported separately.
+ * Other income and gateway fees are reported in their respective periods.
+ * Reimburse_Owner / Owner_Drawing / Prepayment* / Capital / Asset_Transfer never enter P&L.
  */
 export async function computeMonthlyPnL(database: D1Database, yearMonth: string): Promise<MonthlyPnL> {
   const db = createDrizzleDb(database);
@@ -136,7 +134,9 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const salesReturnsMyr = round2(adjustments.reduce((sum, row) => sum + Number(row.returns ?? 0), 0));
   const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
-  const salesOrderPks = new Set(sales.map((row) => row.sourceOrderPk).filter((id): id is number => id != null));
+  const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk })
+    .from(acctSale).where(sql`\${acctSale.sourceOrderPk} IS NOT NULL`);
+  const salesOrderPks = new Set(allSaleOrderRows.map((row) => row.sourceOrderPk).filter((id): id is number => id != null));
 
   const settlements = await db
     .select({
@@ -251,6 +251,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   return {
     yearMonth,
+    grossSalesRevenueMyr,
+    salesReturnsMyr,
     salesRevenueMyr,
     cogsMyr,
     grossProfitMyr,
