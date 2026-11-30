@@ -16,6 +16,7 @@ CREATE TABLE `acctAccount` (
 );
 CREATE INDEX `acctAccount_type_active_idx` ON `acctAccount` (`accountType`, `isActive`);
 CREATE INDEX `acctAccount_providerKey_idx` ON `acctAccount` (`providerKey`);
+CREATE UNIQUE INDEX `acctAccount_gateway_provider_unique` ON `acctAccount` (`providerKey`) WHERE `accountType` = 'GATEWAY_CLEARING' AND `providerKey` IS NOT NULL AND `isActive` = 1;
 
 CREATE TABLE `acctJournalEntry` (
   `entryId` text PRIMARY KEY NOT NULL,
