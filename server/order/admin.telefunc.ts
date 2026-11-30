@@ -15,7 +15,7 @@ import { paymentRepository } from "@/server/payment/repository";
 import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
 import { setOrderCogs } from "@/server/order/cogs";
-import { createPersonalPurchase, listPersonalPurchases, reimbursePersonalPurchase } from "@/server/accounting/personal-purchases";
+import { createPersonalPurchase, reimbursePersonalPurchase } from "@/server/accounting/personal-purchases";
 import { writeAuditLog } from "@/server/accounting/audit";
 
 type OrderStatus = "PENDING" | "PAID" | "DELIVERED" | "CLOSED" | "FAILED";
