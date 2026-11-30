@@ -228,17 +228,24 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   // Owner current-account balance is cumulative up to this month-end,
   // not merely the movement posted during the selected month.
   const ownerRowsToDate = await db
-    .select({ type: acctGeneralLedger.type, amountMyr: acctGeneralLedger.amountMyr })
+    .select({
+      type: acctGeneralLedger.type,
+      amountMyr: acctGeneralLedger.amountMyr,
+      journalEntryId: acctGeneralLedger.journalEntryId,
+    })
     .from(acctGeneralLedger)
     .where(lt(acctGeneralLedger.entryDate, to));
   ownerAdvanceMyr = ownerRowsToDate.reduce((balance, row) => {
+    // Journal-linked GL entries are already reflected through journal lines below.
+    if (row.journalEntryId) return balance;
     const amount = Math.abs(Number(row.amountMyr) || 0);
     if (
       row.type === "Expense_Personal_Advance" ||
       row.type === "Cogs_Personal_Advance" ||
-      row.type === "Prepayment_Personal_Advance"
+      row.type === "Prepayment_Personal_Advance" ||
+      row.type === "Capital_Injection"
     ) return balance + amount;
-    if (row.type === "Reimburse_Owner") return balance - amount;
+    if (row.type === "Reimburse_Owner" || row.type === "Owner_Drawing") return balance - amount;
     return balance;
   }, 0);
 
