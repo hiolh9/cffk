@@ -11,6 +11,7 @@ import { generateOrderNo } from "@/server/order/order-number";
 import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
 import { recordAcctSaleFromPaidOrder } from "./settlement";
+import { parseMalaysiaBusinessDate } from "./date";
 import { ensureOrderInvoiceNo } from "./invoice";
 import { ledgerToCsv, listLedgerRows } from "./ledger";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
@@ -372,7 +373,7 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   if (fee < 0) appError("VALIDATION_FAILED");
   const fundedBy = input.fundedBy ?? "company";
   if (fundedBy === "company" && !input.bankAccountId?.trim()) appError("VALIDATION_FAILED");
-  const entryDate = input.entryDate ? new Date(input.entryDate) : new Date();
+  const entryDate = input.entryDate ? parseMalaysiaBusinessDate(input.entryDate) : new Date();
   if (Number.isNaN(entryDate.getTime())) appError("DATE_INVALID");
   const result = await recordPrepaymentTopup(database, {
     entryDate,
