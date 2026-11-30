@@ -302,7 +302,7 @@ async function savePersonalCogs() {
   try {
     await runTelefunc(() => onRecordPersonalOrderCogs({
       orderId: personalCogsOrderId.value!,
-      purchaseDate: new Date(personalCogsForm.purchaseDate).toISOString(),
+      purchaseDate: personalCogsForm.purchaseDate,
       cogsAmountMyr: Number(personalCogsForm.cogsAmountMyr),
       externalRef: personalCogsForm.externalRef.trim(),
       originalCurrency: personalCogsForm.originalCurrency,
