@@ -87,6 +87,7 @@ export const acctPersonalPurchase = sqliteTable(
     invoiceRef: text("invoiceRef"),
     receiptUrl: text("receiptUrl"),
     notes: text("notes"),
+    isTaxDeductible: integer("isTaxDeductible", { mode: "boolean" }).notNull().default(true),
     reimbursementMyr: real("reimbursementMyr").notNull().default(0),
     reimbursedAt: integer("reimbursedAt", { mode: "timestamp_ms" }),
     createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
