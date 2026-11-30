@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, lte } from "drizzle-orm";
+import { and, asc, eq, lt } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
