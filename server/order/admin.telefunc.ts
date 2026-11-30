@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
-import { and, count, desc, eq, gte, like, lt } from "drizzle-orm";
-import { acctPersonalPurchase, order, orderDelivery, paymentLog } from "@/database/drizzle/schema";
+import { and, count, desc, eq, gte, isNull, like, lt } from "drizzle-orm";
+import { acctPersonalPurchase, order, orderDelivery, paymentLog, supplierOrder } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import { dateBoundaryInTimezone } from "@/lib/site-timezone";
@@ -17,6 +17,7 @@ import { processSupplierOrder } from "@/server/supplier/process";
 import { setOrderCogs } from "@/server/order/cogs";
 import { createPersonalPurchase, reimbursePersonalPurchase } from "@/server/accounting/personal-purchases";
 import { writeAuditLog } from "@/server/accounting/audit";
+import { canSafelyStopSupplierOrderForManualFulfilment } from "./fulfillment-mode";
 
 type OrderStatus = "PENDING" | "PAID" | "DELIVERED" | "CLOSED" | "FAILED";
 type DeliveryStatus = "NOT_DELIVERED" | "DELIVERING" | "DELIVERED" | "FAILED";
@@ -118,27 +119,70 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
   if (input.mode !== "AUTO" && input.mode !== "MANUAL") appError("ORDER_FULFILMENT_MODE_INVALID");
   const [record] = await db.select({
     paymentStatus: order.paymentStatus,
+    status: order.status,
     deliveryStatus: order.deliveryStatus,
     fulfillmentMode: order.fulfillmentModeSnapshot,
   }).from(order).where(eq(order.id, input.orderId)).limit(1);
   if (!record) appError("ORDER_NOT_FOUND");
   if (record.deliveryStatus === "DELIVERED") appError("ORDER_ALREADY_DELIVERED");
+  let stoppedSupplierTask = false;
   if (input.mode === "MANUAL") {
-    const [existingTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(eq(supplierOrder.orderId, input.orderId)).limit(1);
-    if (existingTask) appError("SUPPLIER_ORDER_ALREADY_CREATED");
+    if (record.paymentStatus !== "PAID") appError("ORDER_NOT_PAID");
+
+    const [task] = await db.select({
+      id: supplierOrder.id,
+      state: supplierOrder.state,
+      upstreamOrderId: supplierOrder.upstreamOrderId,
+      submittedAt: supplierOrder.submittedAt,
+    }).from(supplierOrder).where(eq(supplierOrder.orderId, input.orderId)).limit(1);
+
+    if (task && !canSafelyStopSupplierOrderForManualFulfilment(task)) {
+      // A submitting / processing / uncertain task may already have reached the
+      // supplier. Do not pretend it was cancelled: that could cause a duplicate top-up.
+      appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
+    }
+
+    if (task?.state === "pending") {
+      // Compare-and-set prevents a worker that has already claimed the task from
+      // being overwritten. Only an untouched pending task can be stopped safely.
+      const stopped = await db.update(supplierOrder).set({
+        state: "failed",
+        lastErrorCode: "manual_fulfilment_override",
+        lastErrorMessage: "Stopped before upstream submission because the order was switched to manual fulfilment.",
+        nextRetryAt: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+        isNull(supplierOrder.submittedAt),
+      )).returning({ id: supplierOrder.id });
+      if (!stopped.length) appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
+      stoppedSupplierTask = true;
+    }
   }
-  if (record.paymentStatus === "PAID" && input.mode === "MANUAL") {
-    const [activeTask] = await db.select({ id: supplierOrder.id }).from(supplierOrder).where(and(eq(supplierOrder.orderId, input.orderId), eq(supplierOrder.status, "PROCESSING"))).limit(1);
-    if (activeTask) appError("SUPPLIER_FULFILMENT_ALREADY_PROCESSING");
-  }
-  await db.update(order).set({ fulfillmentModeSnapshot: input.mode, updatedAt: new Date() }).where(eq(order.id, input.orderId));
+
+  const now = new Date();
+  await db.update(order).set({
+    fulfillmentModeSnapshot: input.mode,
+    ...(input.mode === "MANUAL" ? {
+      deliveryStatus: "NOT_DELIVERED",
+      deliveryToken: null,
+      deliveryLeaseUntil: null,
+      ...(record.status === "FAILED" ? { status: "PAID" as const } : {}),
+    } : {}),
+    updatedAt: now,
+  }).where(eq(order.id, input.orderId));
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "ORDER_FULFILMENT_MODE_CHANGE",
     entityType: "order",
     entityId: String(input.orderId),
     before: { fulfillmentMode: record.fulfillmentMode },
-    after: { fulfillmentMode: input.mode },
+    after: {
+      fulfillmentMode: input.mode,
+      stoppedUnsubmittedSupplierTask: stoppedSupplierTask,
+    },
   });
   return { ok: true, mode: input.mode };
 }

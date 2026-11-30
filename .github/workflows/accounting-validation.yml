@@ -38,7 +38,7 @@ jobs:
         run: bun run db:check
 
       - name: Run accounting regression tests
-        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts
 
       - name: Run ESLint on changed accounting files
         if: always()
@@ -49,6 +49,7 @@ jobs:
           pages/@adminPath/accounting/pnl/+Page.vue
           pages/@adminPath/accounting/settlements/+Page.vue
           pages/@adminPath/orders/+Page.vue
+          pages/@adminPath/suppliers/orders/+Page.vue
           server/accounting/accounts.ts
           server/accounting/admin.telefunc.ts
           server/accounting/ledger.ts
@@ -63,9 +64,12 @@ jobs:
           server/accounting/settlement.admin.telefunc.ts
           server/accounting/zero-cogs.ts
           server/order/admin.telefunc.ts
+          server/order/fulfillment-mode.ts
+          server/supplier/process-core.ts
           tests/core/accounting-migration.test.ts
           tests/core/accounting-settlement.test.ts
           tests/core/invoice-number.test.ts
+          tests/core/supplier-manual-override.test.ts
 
       - name: Run full repository ESLint (baseline information)
         if: always()

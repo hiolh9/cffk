@@ -303,6 +303,27 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     return { status: task.state as "failed" | "refunded" };
   }
 
+  if (task.orderId != null) {
+    const [parentOrder] = await db.select({
+      fulfillmentMode: order.fulfillmentModeSnapshot,
+    }).from(order).where(eq(order.id, task.orderId)).limit(1);
+    if (parentOrder?.fulfillmentMode === "MANUAL") {
+      // Also guard manual overrides that are retried from the supplier-order admin page.
+      await db.update(supplierOrder).set({
+        state: "failed",
+        lastErrorCode: "manual_fulfilment_override",
+        lastErrorMessage: "Automatic processing is disabled because the order is assigned to manual fulfilment.",
+        nextRetryAt: null,
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        ne(supplierOrder.state, "supplied"),
+        ne(supplierOrder.state, "refunded"),
+      ));
+      return { status: "failed" as const, errorCode: "manual_fulfilment_override" };
+    }
+  }
+
   try {
     const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
     const switches = await getOpsKillSwitches(database);
@@ -315,6 +336,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       return { status: "pending" as const, errorCode: "auto_fulfill_paused" };
     }
   } catch {
+    // Preserve the existing fail-open behavior if the ops kill-switch cannot be read.
   }
 
   if (task.orderId != null) {
