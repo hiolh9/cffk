@@ -451,7 +451,7 @@ export async function createGlEntry(
   const amount = round2(input.amountMyr);
   const absoluteAmount = Math.abs(amount);
   const now = new Date();
-  const description = bankFundedTypes.includes(type) ? `${desc} [journaled]` : desc;
+  const description = desc;
 
   let journalLines: Array<{ accountId: string; debitMyr: number; creditMyr: number; memo: string }> = [];
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
@@ -521,15 +521,16 @@ export async function createGlEntry(
   }
 
   const journalEntryId = journalLines.length ? `JRN-${entryId}` : null;
-  const statements = [
-    database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    ).bind(entryId, d.getTime(), type, description, bankAccountId, amount, deductible ? 1 : 0, now.getTime(), input.actorUserId ?? null, now.getTime()),
-  ];
+  const statements: D1PreparedStatement[] = [];
   if (journalEntryId) {
     statements.push(database.prepare(
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(journalEntryId, d.getTime(), "GENERAL_LEDGER", entryId, desc, now.getTime(), input.actorUserId ?? null));
+  }
+  statements.push(database.prepare(
+    "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).bind(entryId, d.getTime(), type, description, bankAccountId, journalEntryId, amount, deductible ? 1 : 0, now.getTime(), input.actorUserId ?? null, now.getTime()));
+  if (journalEntryId) {
     for (const line of journalLines) {
       statements.push(database.prepare(
         "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
