@@ -6,6 +6,7 @@ CREATE TABLE `acctFinancialAccount` (
   `providerKey` text,
   `currency` text NOT NULL DEFAULT 'MYR',
   `openingBalanceMyr` real NOT NULL DEFAULT 0,
+  `openingBalanceDate` integer NOT NULL DEFAULT 0,
   `isActive` integer NOT NULL DEFAULT 1,
   `createdAt` integer NOT NULL,
   `updatedAt` integer NOT NULL
