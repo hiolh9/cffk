@@ -135,7 +135,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const salesRevenueMyr = round2(grossSalesRevenueMyr - salesReturnsMyr);
   const cogsFromSalesMyr = round2(sales.reduce((sum, row) => sum + Number(row.cogs ?? 0), 0));
   const allSaleOrderRows = await db.select({ sourceOrderPk: acctSale.sourceOrderPk })
-    .from(acctSale).where(sql`\${acctSale.sourceOrderPk} IS NOT NULL`);
+    .from(acctSale).where(sql`${acctSale.sourceOrderPk} IS NOT NULL`);
   const salesOrderPks = new Set(allSaleOrderRows.map((row) => row.sourceOrderPk).filter((id): id is number => id != null));
 
   const settlements = await db
