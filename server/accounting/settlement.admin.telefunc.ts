@@ -30,6 +30,7 @@ export const onCreateAcctAccount = telefuncAction(async (input: {
   accountName: string;
   providerKey?: string;
   openingBalanceMyr?: number;
+  openingBalanceDate?: string;
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
