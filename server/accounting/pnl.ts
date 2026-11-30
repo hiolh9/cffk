@@ -81,6 +81,9 @@ export type MonthlyPnL = {
    * Includes Expense + Expense_Personal_Advance when isTaxDeductible.
    */
   glExpensesMyr: number;
+  /** Operating expenses classified by tax deductibility; non-deductible amounts are tax add-backs. */
+  taxDeductibleExpensesMyr: number;
+  taxAddBackExpensesMyr: number;
   /** Signed SUM of Type=Other_Income amountMyr (inflows positive). */
   otherIncomeMyr: number;
   realisedFxGainLossMyr: number;
@@ -151,6 +154,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to)));
 
   let glExpenseSumSigned = 0;
+  let taxDeductibleExpenseSumSigned = 0;
+  let taxAddBackExpenseSumSigned = 0;
   let otherIncomeSumSigned = 0;
   let ownerDrawingsMyr = 0;
   let prepaymentsMyr = 0;
@@ -168,9 +173,13 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         // Book P&L records the real expense regardless of tax deductibility.
         // Tax deductibility is a separate tax-adjustment attribute.
         glExpenseSumSigned += amt;
+        if (row.isTaxDeductible) taxDeductibleExpenseSumSigned += amt;
+        else taxAddBackExpenseSumSigned += amt;
         break;
       case "Expense_Personal_Advance":
         glExpenseSumSigned += amt;
+        if (row.isTaxDeductible) taxDeductibleExpenseSumSigned += amt;
+        else taxAddBackExpenseSumSigned += amt;
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Cogs_Personal_Advance":
@@ -250,8 +259,12 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
 
   glExpenseSumSigned = round2(glExpenseSumSigned);
+  taxDeductibleExpenseSumSigned = round2(taxDeductibleExpenseSumSigned);
+  taxAddBackExpenseSumSigned = round2(taxAddBackExpenseSumSigned);
   otherIncomeSumSigned = round2(otherIncomeSumSigned);
   const glExpensesMyr = round2(Math.abs(glExpenseSumSigned));
+  const taxDeductibleExpensesMyr = round2(Math.abs(taxDeductibleExpenseSumSigned));
+  const taxAddBackExpensesMyr = round2(Math.abs(taxAddBackExpenseSumSigned));
   const otherIncomeMyr = otherIncomeSumSigned;
   const operatingExpensesMyr = round2(glExpensesMyr + gatewayFeesMyr);
 
@@ -267,6 +280,8 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     gatewayFeesMyr,
     operatingExpensesMyr,
     glExpensesMyr,
+    taxDeductibleExpensesMyr,
+    taxAddBackExpensesMyr,
     otherIncomeMyr,
     realisedFxGainLossMyr,
     netProfitMyr,
@@ -324,7 +339,9 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `  of which Personal-Advance COGS,${-pnl.cogsPersonalAdvanceMyr},acctGeneralLedger Cogs_Personal_Advance`,
     `Gross Profit,${pnl.grossProfitMyr},Revenue - COGS`,
     `Less: Gateway Fees,${-pnl.gatewayFeesMyr},acctSettlement Gateway_Fee_MYR`,
-    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},Expense + Expense_Personal_Advance (tax-deductible)`,
+    `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},All recorded operating expenses`,
+    `  Tax-deductible Expenses,${-pnl.taxDeductibleExpensesMyr},LHDN tax computation support`,
+    `  Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr},Add back for tax computation; not removed from book P&L`,
     `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income`,
     `Add/Less: Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr},acctSettlement Realised_FX`,
     `Net Profit,${pnl.netProfitMyr},Gross - Expenses + Other Income + FX`,
@@ -418,6 +435,8 @@ export type AnnualPnL = {
   gatewayFeesMyr: number;
   operatingExpensesMyr: number;
   glExpensesMyr: number;
+  taxDeductibleExpensesMyr: number;
+  taxAddBackExpensesMyr: number;
   otherIncomeMyr: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
@@ -449,6 +468,8 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
     gatewayFeesMyr: sum((p) => p.gatewayFeesMyr),
     operatingExpensesMyr: sum((p) => p.operatingExpensesMyr),
     glExpensesMyr: sum((p) => p.glExpensesMyr),
+    taxDeductibleExpensesMyr: sum((p) => p.taxDeductibleExpensesMyr),
+    taxAddBackExpensesMyr: sum((p) => p.taxAddBackExpensesMyr),
     otherIncomeMyr: sum((p) => p.otherIncomeMyr),
     realisedFxGainLossMyr: sum((p) => p.realisedFxGainLossMyr),
     netProfitMyr: sum((p) => p.netProfitMyr),
@@ -471,6 +492,8 @@ export function annualPnlToCsv(pnl: AnnualPnL): string {
     `Gross Profit,${pnl.grossProfitMyr}`,
     `Gateway Fees,${pnl.gatewayFeesMyr}`,
     `Operating Expenses (GL),${pnl.glExpensesMyr}`,
+    `Tax-deductible Expenses,${pnl.taxDeductibleExpensesMyr}`,
+    `Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr}`,
     `Other Income,${pnl.otherIncomeMyr}`,
     `Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr}`,
     `Net Profit,${pnl.netProfitMyr}`,
