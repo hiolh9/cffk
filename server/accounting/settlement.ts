@@ -308,12 +308,21 @@ export async function markAcctSaleRefundOrVoid(
   const orderId = input.orderId.trim();
   const [sale] = await db.select().from(acctSale).where(eq(acctSale.orderId, orderId)).limit(1);
   if (!sale) throw new Error("ACCT_SALE_NOT_FOUND");
-  if (sale.status !== "Success") throw new Error("ACCT_SALE_ALREADY_CLOSED");
+  const existingRefundMyr = round2(Number(sale.refundMyr ?? 0));
+  if (
+    sale.status !== "Success" &&
+    !(input.type === "REFUND" && sale.status === "Refunded")
+  ) throw new Error("ACCT_SALE_ALREADY_CLOSED");
+  if (input.type === "VOID" && existingRefundMyr > 0) {
+    throw new Error("ACCT_SALE_ALREADY_CLOSED");
+  }
 
+  const remainingRevenueMyr = round2(Number(sale.revenueMyr) - existingRefundMyr);
   const reversal = round2(
-    input.revenueReversalMyr != null ? Number(input.revenueReversalMyr) : Number(sale.revenueMyr),
+    input.revenueReversalMyr != null ? Number(input.revenueReversalMyr) : remainingRevenueMyr,
   );
-  if (reversal < 0 || reversal > Number(sale.revenueMyr) + 0.001) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  if (reversal <= 0 || reversal > remainingRevenueMyr + 0.001) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  const cumulativeRefundMyr = round2(existingRefundMyr + reversal);
 
   const bankImpact = round2(
     input.bankImpactMyr != null ? Number(input.bankImpactMyr) : reversal,
@@ -367,8 +376,8 @@ export async function markAcctSaleRefundOrVoid(
   const journalEntryId = `JRN-REFUND-${orderId}-${now.getTime()}`;
   const statements = [
     database.prepare(
-      "UPDATE acctSale SET status = ?, refundedAt = ?, refundMyr = ?, refundNote = ?, updatedAt = ? WHERE orderId = ? AND status = 'Success'",
-    ).bind(status, now.getTime(), reversal, input.note?.trim() || null, now.getTime(), orderId),
+      "UPDATE acctSale SET status = ?, refundedAt = ?, refundMyr = ?, refundNote = ?, updatedAt = ? WHERE orderId = ? AND status = ? AND COALESCE(refundMyr, 0) = ? AND COALESCE(refundMyr, 0) + ? <= revenueMyr",
+    ).bind(status, now.getTime(), cumulativeRefundMyr, input.note?.trim() || null, now.getTime(), orderId, sale.status, existingRefundMyr, reversal),
     database.prepare(
       "INSERT INTO acctAdjustment (orderId, settlementId, type, revenueReversalMyr, bankImpactMyr, note, createdAt, createdBy) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1",
     ).bind(orderId, link?.settlementId ?? null, input.type, reversal, bankImpact, input.note?.trim() || null, now.getTime(), input.actorUserId ?? null),
@@ -389,6 +398,8 @@ export async function markAcctSaleRefundOrVoid(
     orderId,
     status,
     revenueReversalMyr: reversal,
+    totalRefundMyr: cumulativeRefundMyr,
+    remainingRevenueMyr: round2(Number(sale.revenueMyr) - cumulativeRefundMyr),
     bankImpactMyr: bankImpact,
     wasSettled: Boolean(link?.settlementId),
     settlementId: link?.settlementId ?? null,
