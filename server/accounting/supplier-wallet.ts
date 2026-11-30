@@ -15,7 +15,7 @@
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
-import { acctGeneralLedger } from "@/database/drizzle/schema-settlement";
+import { acctFinancialAccount, acctGeneralLedger } from "@/database/drizzle/schema-settlement";
 import { round2 } from "@/server/accounting/fx";
 
 export type WalletMonth = `${number}-${number}`;
@@ -66,6 +66,7 @@ export async function recordPrepaymentTopup(
     paymentChannel?: string;
     /** Who paid the supplier. Default company. */
     fundedBy?: PrepayFundedBy;
+    bankAccountId?: string | null;
     createdBy?: string | null;
   },
 ) {
@@ -76,6 +77,14 @@ export async function recordPrepaymentTopup(
   const feeSigned = feeRaw === 0 ? 0 : feeRaw > 0 ? -feeRaw : feeRaw;
   const fundedBy: PrepayFundedBy = input.fundedBy === "owner" ? "owner" : "company";
   const glType = fundedBy === "owner" ? "Prepayment_Personal_Advance" : "Prepayment";
+  let cashAccountId: string | null = null;
+  if (fundedBy === "company") {
+    if (!input.bankAccountId?.trim()) throw new Error("TOPUP_BANK_ACCOUNT_REQUIRED");
+    const [bank] = await db.select().from(acctFinancialAccount)
+      .where(eq(acctFinancialAccount.accountId, input.bankAccountId.trim())).limit(1);
+    if (!bank || bank.accountType !== "BANK" || !bank.isActive) throw new Error("TOPUP_BANK_ACCOUNT_INVALID");
+    cashAccountId = bank.accountId;
+  }
   const entryId = `GL-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const now = new Date();
   const channelTag = input.paymentChannel?.trim()
@@ -95,6 +104,7 @@ export async function recordPrepaymentTopup(
     entryDate: input.entryDate,
     type: glType,
     description: desc.slice(0, 500),
+    cashAccountId,
     amountMyr: signed,
     isTaxDeductible: false,
     createdAt: now,
@@ -117,6 +127,7 @@ export async function recordPrepaymentTopup(
         fundTag +
         channelTag
       ).slice(0, 500),
+      cashAccountId,
       amountMyr: feeSigned,
       isTaxDeductible: true,
       createdAt: now,
