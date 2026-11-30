@@ -7,8 +7,9 @@
         <h2 class="text-sm font-semibold">录入通用日记账 (General Ledger)</h2>
         <p class="mt-1 text-xs text-muted-foreground">
           广告费、域名、公司邮箱、SST、WHT、服务器费等都可以记。选对<strong>类型</strong>：营业费用用
-          Expense（可抵扣才进 P&L）；个人垫付用 Expense_Personal_Advance / Cogs_Personal_Advance（进
-          P&L 并记 Owner Advance 负债）；公司还款用 Reimburse_Owner（只清负债，不进 P&L）。金额：正=流入，负=流出。
+          Expense（所有经营支出都会进入账面 P&L，是否可税前扣除另行分类）；个人垫付用 Expense_Personal_Advance /
+          Cogs_Personal_Advance（记录 Owner Current Account）；公司还款用 Reimburse_Owner（只减少老板往来余额，不进 P&L）。
+          金额按类型填写：支出/垫付/还款为负数，收入/注资/钱包退款为正数。
         </p>
 
         <div class="mt-3 flex flex-wrap gap-1.5">
@@ -50,8 +51,25 @@
             <label class="text-xs font-medium">描述</label>
             <Input
               v-model="gl.description"
-              placeholder="Taobao packaging paid by personal TNG #order123 / Repay owner advance"
+              placeholder="Repay owner advance - Taobao order #..."
             />
+          </div>
+          <div v-if="gl.type === 'Reimburse_Owner' || gl.type === 'Expense_Personal_Advance'" class="grid gap-2 sm:grid-cols-2">
+            <div class="space-y-1">
+              <label class="text-xs font-medium">关联订单 ID（可选）</label>
+              <Input v-model="gl.relatedOrderPk" inputmode="numeric" placeholder="系统订单 ID" />
+            </div>
+            <div class="space-y-1">
+              <label class="text-xs font-medium">淘宝单号 / 付款参考（可选）</label>
+              <Input v-model="gl.externalRef" placeholder="淘宝订单号或银行参考" />
+            </div>
+            <div v-if="gl.type === 'Reimburse_Owner'" class="space-y-1 sm:col-span-2">
+              <label class="text-xs font-medium">还款从哪个银行账户支付</label>
+              <select v-model="gl.cashAccountId" class="h-9 w-full rounded-md border bg-background px-3 text-sm">
+                <option value="">暂不指定银行账户</option>
+                <option v-for="account in bankAccounts" :key="account.accountId" :value="account.accountId">{{ account.name }}</option>
+              </select>
+            </div>
           </div>
           <label class="flex items-center gap-2 text-xs">
             <input
@@ -61,11 +79,14 @@
             />
             可税前扣除
             <span class="text-muted-foreground">
-              （Expense / 个人垫付费用默认是；Reimburse_Owner / 提款 / 预存强制否）
+              （仅用于税务分类，不会决定该支出是否进入账面 P&L）
             </span>
           </label>
-          <p v-if="gl.type === 'Expense_Personal_Advance' || gl.type === 'Cogs_Personal_Advance'" class="text-[11px] text-amber-700 dark:text-amber-400">
-            审计：请在 Description 写清淘宝/供应商订单号；月文件夹保留订单截图 + 个人 TNG 扣款截图 + 公司还款记录。
+          <p v-if="gl.type === 'Cogs_Personal_Advance'" class="text-[11px] text-amber-700 dark:text-amber-400">
+            直接对应某笔顾客订单的淘宝成本，请优先在「订单管理」使用「录入个人垫付成本」；这里仅用于没有单一订单对应的汇总采购。
+          </p>
+          <p v-else-if="gl.type === 'Expense_Personal_Advance'" class="text-[11px] text-amber-700 dark:text-amber-400">
+            请保留供应商订单、个人 TNG/银行卡扣款截图及业务用途证明；之后用 Reimburse_Owner 记录公司还款。
           </p>
           <p v-else-if="gl.type === 'Reimburse_Owner'" class="text-[11px] text-muted-foreground">
             此笔只清偿 Owner Advance 负债，不会再次计入利润表费用。建议描述：Reimburse Owner Advance - Taobao order #…
@@ -77,8 +98,8 @@
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">月度 P&L 与一键归档</h2>
         <p class="mt-1 text-xs text-muted-foreground">
-          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费。一键导出为
-          <strong>单个 ZIP</strong>（内含编号清晰的 CSV，如 Sparkpay-2026-11-01_acct_sales.csv）。
+          收入/COGS 来自已支付订单；经营费用全部进入账面利润。可抵扣与不可抵扣费用分开显示，方便报税时调整。
+          一键导出为 <strong>单个 ZIP</strong>。
         </p>
         <div class="mt-4 flex flex-wrap items-end gap-2">
           <div class="space-y-1">
@@ -102,7 +123,9 @@
             </tr>
             <tr class="border-t"><td class="py-2 font-medium">Gross Profit</td><td class="text-right font-medium">{{ fmt(pnl.grossProfitMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Gateway Fees</td><td class="text-right">({{ fmt(pnl.gatewayFeesMyr) }})</td></tr>
-            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Expenses</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: 所有账面经营费用</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：标记为可税前扣除</td><td class="text-right text-xs">({{ fmt(pnl.taxDeductibleExpensesMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：标记为不可税前扣除</td><td class="text-right text-xs">({{ fmt(pnl.nonDeductibleExpensesMyr) }})</td></tr>
             <tr v-if="pnl.otherIncomeMyr" class="border-t">
               <td class="py-2 text-muted-foreground">Add: Other Income</td>
               <td class="text-right">{{ fmt(pnl.otherIncomeMyr) }}</td>
@@ -118,9 +141,11 @@
             {{ fmt(pnl.excluded.prepaymentsMyr) }} · 注资 {{ fmt(pnl.excluded.capitalInjectionMyr) }}
           </p>
           <p>
-            Owner Advance 本月净变动：
+            Owner Current Account 本月净变动：
             <span class="font-medium text-foreground">{{ fmt(pnl.excluded.ownerAdvanceMyr) }}</span>
-            （正数 = 公司仍欠老板垫款增加）
+            · 截至月末累计余额：
+            <span class="font-medium text-foreground">{{ fmt(pnl.ownerAdvanceBalanceMyr) }}</span>
+            （正数 = 企业尚未归还的老板垫付款）
           </p>
         </div>
         <p v-if="lastExportNote" class="mt-2 text-xs text-muted-foreground">{{ lastExportNote }}</p>
@@ -174,6 +199,7 @@ import {
   onGenerateMonthlyPnL,
   onListGlEntries,
 } from "@/server/accounting/pnl.admin.telefunc";
+import { onListAcctFinancialAccounts } from "@/server/accounting/settlement.admin.telefunc";
 
 type GlType =
   | "Expense"
@@ -191,6 +217,7 @@ const savingGl = ref(false);
 const running = ref(false);
 const exporting = ref(false);
 const lastExportNote = ref("");
+const bankAccounts = ref<Array<{ accountId: string; name: string }>>([]);
 const entries = ref<
   Array<{
     entryId: string;
@@ -209,6 +236,9 @@ const pnl = ref<null | {
   grossProfitMyr: number;
   gatewayFeesMyr: number;
   glExpensesMyr: number;
+  taxDeductibleExpensesMyr: number;
+  nonDeductibleExpensesMyr: number;
+  ownerAdvanceBalanceMyr: number;
   otherIncomeMyr?: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
@@ -229,6 +259,9 @@ const gl = reactive({
   description: "",
   amountMyr: 0,
   isTaxDeductible: true,
+  relatedOrderPk: "",
+  externalRef: "",
+  cashAccountId: "",
 });
 
 const taxDeductibleEditable = computed(
@@ -415,8 +448,13 @@ function downloadCsv() {
 async function load() {
   loading.value = true;
   try {
-    const res = await runTelefunc(() => onListGlEntries(), { notifyError: false });
+    const [res, accounts] = await Promise.all([
+      runTelefunc(() => onListGlEntries(), { notifyError: false }),
+      runTelefunc(() => onListAcctFinancialAccounts(), { notifyError: false }),
+    ]);
     entries.value = res?.items ?? [];
+    bankAccounts.value = accounts.items.filter((account) => account.accountType === "BANK" && account.isActive)
+      .map((account) => ({ accountId: account.accountId, name: account.name }));
   } catch (e) {
     toast.error(userErrorMessage(e));
   } finally {
@@ -443,12 +481,18 @@ async function createGl() {
           description: gl.description,
           amountMyr: gl.amountMyr,
           isTaxDeductible: gl.isTaxDeductible,
+          relatedOrderPk: gl.relatedOrderPk.trim() ? Number(gl.relatedOrderPk) : undefined,
+          externalRef: gl.externalRef.trim() || undefined,
+          cashAccountId: gl.cashAccountId || undefined,
         }),
       { notifyError: false },
     );
     toast.success("已记账");
     gl.description = "";
     gl.amountMyr = 0;
+    gl.relatedOrderPk = "";
+    gl.externalRef = "";
+    gl.cashAccountId = "";
     await load();
   } catch (e) {
     toast.error(userErrorMessage(e));
