@@ -6,10 +6,12 @@ export { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk"
 export { blogPost } from "./schema-blog";
 export {
   fxMonthlyRate,
+  acctFinancialAccount,
   acctSale,
   acctSettlement,
   acctSettlementOrder,
   acctAdjustment,
+  acctAccountTransfer,
   acctGeneralLedger,
   acctPnLSnapshot,
 } from "./schema-settlement";
@@ -39,8 +41,8 @@ import { auditLog, invoiceSequence, accountingArchive } from "./schema-accountin
 import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk";
 import { blogPost } from "./schema-blog";
 import {
-  fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
-  acctGeneralLedger, acctPnLSnapshot,
+  fxMonthlyRate, acctFinancialAccount, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
+  acctAccountTransfer, acctGeneralLedger, acctPnLSnapshot,
 } from "./schema-settlement";
 import {
   taxType,
@@ -58,8 +60,8 @@ export const schema = {
   supplierAccount, supplierBinding, supplierOrder, supplierSyncSettings, s3Config, media,
   auditLog, invoiceSequence, accountingArchive,
   blogPost,
-  fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
-  acctGeneralLedger, acctPnLSnapshot,
+  fxMonthlyRate, acctFinancialAccount, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
+  acctAccountTransfer, acctGeneralLedger, acctPnLSnapshot,
     taxType,
   productTax,
   taxReturnBatch,
