@@ -47,7 +47,7 @@ jobs:
 
       - name: Build application
         if: always()
-        run: bun run build
+        run: bunx vike build
 
   baseline:
     runs-on: ubuntu-latest
@@ -68,4 +68,12 @@ jobs:
 
       - name: Run complete core suite on main (baseline comparison)
         run: bun run test
+        continue-on-error: true
+
+      - name: Run repository ESLint on main baseline
+        run: bun run lint
+        continue-on-error: true
+
+      - name: Build main baseline
+        run: bunx vike build
         continue-on-error: true
