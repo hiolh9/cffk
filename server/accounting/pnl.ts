@@ -9,6 +9,7 @@ import {
   acctSettlement,
 } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
+import { malaysiaMonthBounds } from "./date";
 
 /**
  * General Ledger entry types.
@@ -63,9 +64,7 @@ export const GL_TYPES: readonly GlType[] = [
 function monthBoundsKL(yearMonth: string): { from: Date; to: Date } {
   const [y, m] = yearMonth.split("-").map(Number);
   if (!y || !m || m < 1 || m > 12) throw new Error("YEAR_MONTH_INVALID");
-  const from = new Date(Date.UTC(y, m - 1, 1, 0, 0, 0));
-  const to = new Date(Date.UTC(y, m, 1, 0, 0, 0));
-  return { from, to };
+  return malaysiaMonthBounds(y, m);
 }
 
 export type MonthlyPnL = {
