@@ -180,8 +180,8 @@ export async function recordPersonalOrderCogs(
   if (!externalRef || externalRef.length > 160) throw new Error("COGS_EXTERNAL_REF_INVALID");
   if (!paymentChannel || paymentChannel.length > 80) throw new Error("COGS_PAYMENT_CHANNEL_INVALID");
   if (input.originalCurrency !== "MYR" && input.originalCurrency !== "CNY") throw new Error("COGS_ORIGINAL_CURRENCY_INVALID");
-  const exchangeRate = input.exchangeRateUsed == null ? null : Number(input.exchangeRateUsed);
-  if (exchangeRate != null && (!Number.isFinite(exchangeRate) || exchangeRate <= 0)) {
+  const requestedExchangeRate = input.exchangeRateUsed == null ? null : Number(input.exchangeRateUsed);
+  if (requestedExchangeRate != null && (!Number.isFinite(requestedExchangeRate) || requestedExchangeRate <= 0)) {
     throw new Error("COGS_EXCHANGE_RATE_INVALID");
   }
   const orderKey = (paidOrder.invoiceNo || paidOrder.orderNo).trim();
@@ -192,11 +192,14 @@ export async function recordPersonalOrderCogs(
     cogsAmountMyr: myr,
     cogsSource: input.originalCurrency === "CNY" ? "CROSS_BORDER" : "LOCAL_STOCK",
     cogsOriginalCny: input.originalCurrency === "CNY" ? originalAmount : null,
-    exchangeRateUsed: exchangeRate,
+    exchangeRateUsed: requestedExchangeRate,
     note: `personal-taobao:${externalRef}`,
     actorUserId: input.actorUserId,
     fxDateMs: input.purchaseDateMs,
   });
+  const exchangeRate = orderCogs.exchangeRateUsed != null
+    ? Number(orderCogs.exchangeRateUsed)
+    : null;
   // Adopt one matching legacy manual COGS row rather than creating a second
   // expense when the same Taobao purchase was previously recorded by hand.
   const legacyMatches = await db.select({
