@@ -181,6 +181,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   const { database, db, user, runtime } = await requireAdminSecure();
   if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
   const bankAccountId = input.bankAccountId?.trim() || "";
+  if (!bankAccountId) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_REQUIRED");
   if (bankAccountId) {
     const [bank] = await db.select({
       accountId: acctAccount.accountId,
