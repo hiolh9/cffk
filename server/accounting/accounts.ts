@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, lt, lte } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
@@ -73,7 +73,15 @@ export async function ensureGatewayClearingAccount(database: D1Database, provide
     createdAt: now,
     updatedAt: now,
   }).onConflictDoNothing();
-  return accountId;
+  const [mapped] = await db.select({ accountId: acctAccount.accountId })
+    .from(acctAccount)
+    .where(and(
+      eq(acctAccount.accountType, "GATEWAY_CLEARING"),
+      eq(acctAccount.providerKey, key),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+  if (!mapped) throw new Error("ACCOUNT_GATEWAY_PROVIDER_MAPPING_FAILED");
+  return mapped.accountId;
 }
 
 export async function createAccountingAccount(
@@ -123,10 +131,22 @@ export async function createAccountingAccount(
   return { accountId, accountType: input.accountType, accountName: name, providerKey, openingBalanceMyr: opening };
 }
 
-export async function listAccountingAccounts(database: D1Database) {
+export async function listAccountingAccounts(database: D1Database, asOfDate?: Date) {
   const db = createDrizzleDb(database);
-  const accounts = await db.select().from(acctAccount).orderBy(asc(acctAccount.accountType), asc(acctAccount.accountName));
-  const lines = await db.select().from(acctJournalLine);
+  const accounts = await db.select().from(acctAccount)
+    .where(asOfDate ? lt(acctAccount.createdAt, asOfDate) : undefined)
+    .orderBy(asc(acctAccount.accountType), asc(acctAccount.accountName));
+  const journalQuery = db
+    .select({
+      accountId: acctJournalLine.accountId,
+      debitMyr: acctJournalLine.debitMyr,
+      creditMyr: acctJournalLine.creditMyr,
+    })
+    .from(acctJournalLine)
+    .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId));
+  const lines = await (asOfDate
+    ? journalQuery.where(lt(acctJournalEntry.entryDate, asOfDate))
+    : journalQuery);
   const netByAccount = new Map<string, number>();
   for (const line of lines) {
     netByAccount.set(line.accountId, round2(
