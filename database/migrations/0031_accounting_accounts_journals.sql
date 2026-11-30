@@ -61,6 +61,7 @@ CREATE TABLE `acctPersonalPurchase` (
   `invoiceRef` text,
   `receiptUrl` text,
   `notes` text,
+  `isTaxDeductible` integer NOT NULL DEFAULT 1,
   `reimbursementMyr` real NOT NULL DEFAULT 0,
   `reimbursedAt` integer,
   `createdAt` integer NOT NULL,
