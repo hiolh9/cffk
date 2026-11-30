@@ -280,9 +280,11 @@ export async function createAcctSettlement(
   for (const s of sales) {
     if (s.status !== "Success") throw new Error(`SETTLEMENT_ORDER_NOT_SUCCESS:${s.orderId}`);
   }
-  const paymentKinds = new Set(sales.map((s) => s.paymentMethodKind ?? "GATEWAY"));
+  const classifyPaymentKind = (sale: typeof sales[number]) =>
+    sale.paymentMethodKind === "DIRECT_TRANSFER" || !sale.gatewayProvider ? "DIRECT_TRANSFER" : "GATEWAY";
+  const paymentKinds = new Set(sales.map(classifyPaymentKind));
   if (paymentKinds.size !== 1) throw new Error("SETTLEMENT_MIXED_PAYMENT_METHOD");
-  const paymentKind = sales[0]?.paymentMethodKind ?? "GATEWAY";
+  const paymentKind = classifyPaymentKind(sales[0]!);
   const providers = new Set(sales.map((s) => (s.gatewayProvider ?? "").trim()));
   if (providers.size !== 1) throw new Error("SETTLEMENT_MIXED_GATEWAY");
   const [bankAccount] = await db.select().from(acctFinancialAccount)
@@ -314,8 +316,25 @@ export async function createAcctSettlement(
     .where(inArray(acctSettlementOrder.orderId, orderIds));
   if (linked.length) throw new Error(`SETTLEMENT_ORDER_ALREADY_LINKED:${linked.map((l) => l.orderId).join(",")}`);
 
+  const preSettlementAdjustments = await db.select({
+    orderId: acctAdjustment.orderId,
+    revenueReversalMyr: acctAdjustment.revenueReversalMyr,
+  }).from(acctAdjustment).where(and(
+    inArray(acctAdjustment.orderId, orderIds),
+    sql`${acctAdjustment.settlementId} IS NULL`,
+  ));
+  const preSettlementRefunds = new Map<string, number>();
+  for (const adjustment of preSettlementAdjustments) {
+    preSettlementRefunds.set(
+      adjustment.orderId,
+      (preSettlementRefunds.get(adjustment.orderId) ?? 0) + Number(adjustment.revenueReversalMyr),
+    );
+  }
+  const netRevenueAmounts = sales.map((sale) =>
+    round2(Math.max(0, Number(sale.revenueMyr) - (preSettlementRefunds.get(sale.orderId) ?? 0))),
+  );
   const totals = computeSettlementTotals({
-    revenuesMyr: sales.map((s) => s.revenueMyr),
+    revenuesMyr: netRevenueAmounts,
     bankReceivedMyr: input.bankReceivedMyr,
     gatewayFeeMyr: input.gatewayFeeMyr,
   });
@@ -372,10 +391,17 @@ export async function markAcctSaleRefundOrVoid(
   if (!sale) throw new Error("ACCT_SALE_NOT_FOUND");
   if (sale.status !== "Success") throw new Error("ACCT_SALE_ALREADY_CLOSED");
 
+  const previousRefund = Number(sale.refundMyr ?? 0);
+  const remainingRevenue = round2(Math.max(0, Number(sale.revenueMyr) - previousRefund));
   const reversal = round2(
-    input.revenueReversalMyr != null ? Number(input.revenueReversalMyr) : Number(sale.revenueMyr),
+    input.revenueReversalMyr != null ? Number(input.revenueReversalMyr) : remainingRevenue,
   );
-  if (reversal < 0 || reversal > Number(sale.revenueMyr) + 0.001) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  if (!Number.isFinite(reversal) || reversal <= 0 || reversal > remainingRevenue + 0.001) {
+    throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  }
+  if (input.type === "VOID" && Math.abs(reversal - remainingRevenue) > 0.001) {
+    throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  }
 
   const bankImpact = round2(
     input.bankImpactMyr != null ? Number(input.bankImpactMyr) : reversal,
@@ -389,14 +415,19 @@ export async function markAcctSaleRefundOrVoid(
     .limit(1);
 
   const now = new Date();
-  const status = input.type === "VOID" ? "Voided" : "Refunded";
+  const cumulativeRefund = round2(previousRefund + reversal);
+  const status = input.type === "VOID"
+    ? "Voided"
+    : cumulativeRefund >= Number(sale.revenueMyr) - 0.001
+      ? "Refunded"
+      : "Success";
 
   await db
     .update(acctSale)
     .set({
       status,
       refundedAt: now,
-      refundMyr: reversal,
+      refundMyr: cumulativeRefund,
       refundNote: input.note?.trim() || null,
       updatedAt: now,
     })
@@ -428,7 +459,7 @@ export async function listUnsettledAcctSales(database: D1Database, limit = 200) 
   const db = createDrizzleDb(database);
   const settled = await db.select({ orderId: acctSettlementOrder.orderId }).from(acctSettlementOrder);
   const settledIds = settled.map((s) => s.orderId);
-  return db
+  const rows = await db
     .select()
     .from(acctSale)
     .where(
@@ -439,6 +470,23 @@ export async function listUnsettledAcctSales(database: D1Database, limit = 200) 
     )
     .orderBy(desc(acctSale.transactionDate))
     .limit(limit);
+  if (!rows.length) return rows;
+  const orderIds = rows.map((row) => row.orderId);
+  const adjustments = await db.select({
+    orderId: acctAdjustment.orderId,
+    revenueReversalMyr: acctAdjustment.revenueReversalMyr,
+  }).from(acctAdjustment).where(and(
+    inArray(acctAdjustment.orderId, orderIds),
+    sql`${acctAdjustment.settlementId} IS NULL`,
+  ));
+  const refunded = new Map<string, number>();
+  for (const adjustment of adjustments) {
+    refunded.set(adjustment.orderId, (refunded.get(adjustment.orderId) ?? 0) + Number(adjustment.revenueReversalMyr));
+  }
+  return rows.map((row) => ({
+    ...row,
+    revenueMyr: round2(Math.max(0, Number(row.revenueMyr) - (refunded.get(row.orderId) ?? 0))),
+  }));
 }
 
 export async function listAcctSettlements(database: D1Database, limit = 100) {
