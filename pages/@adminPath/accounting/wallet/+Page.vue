@@ -30,6 +30,12 @@
             <option value="other">其他</option>
           </select>
         </label>
+        <label v-if="topup.fundedBy === 'company'" class="grid gap-1 text-sm">从哪个银行账户付款
+          <select v-model="topup.bankAccountId" class="h-9 rounded-md border bg-background px-2">
+            <option value="">选择公司付款账户</option>
+            <option v-for="account in bankAccounts" :key="account.accountId" :value="account.accountId">{{ account.name }}</option>
+          </select>
+        </label>
         <label class="grid gap-1 text-sm sm:col-span-2">Invoice #<input v-model="topup.invoice" class="h-9 rounded-md border px-2" placeholder="Invoice #12345" /></label>
         <label class="grid gap-1 text-sm">
           供应商
@@ -94,6 +100,7 @@ import {
   onGetSupplierWalletStatement,
   onExportSupplierCogsCsv,
 } from "@/server/accounting/admin.telefunc";
+import { onListAcctFinancialAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
 
 const busy = ref(false);
@@ -101,8 +108,9 @@ const stmtText = ref("");
 
 type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
+const bankAccounts = ref<Array<{ accountId: string; name: string }>>([]);
 
-const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" });
+const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner", bankAccountId: "" });
 const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
@@ -143,11 +151,23 @@ async function loadSuppliers() {
   }
 }
 
-onMounted(() => {
-  loadSuppliers();
+onMounted(async () => {
+  await loadSuppliers();
+  try {
+    const result = await runTelefunc(() => onListAcctFinancialAccounts());
+    bankAccounts.value = result.items
+      .filter((account) => account.accountType === "BANK" && account.isActive)
+      .map((account) => ({ accountId: account.accountId, name: account.name }));
+  } catch {
+    bankAccounts.value = [];
+  }
 });
 
 async function saveTopup() {
+  if (topup.fundedBy === "company" && !topup.bankAccountId) {
+    toast.error("请先选择公司付款银行账户；如尚未建立，请先到网关结算页添加银行账户。");
+    return;
+  }
   busy.value = true;
   try {
     await runTelefunc(
@@ -160,6 +180,7 @@ async function saveTopup() {
           processingFeeMyr: Number(topup.fee) || 0,
           paymentChannel: topup.channel || undefined,
           fundedBy: topup.fundedBy,
+          bankAccountId: topup.fundedBy === "company" ? topup.bankAccountId : undefined,
         }),
       { successMessage: topup.fundedBy === "owner" ? "个人垫付充值已记账（预付款 + Owner Advance）" : "公司充值已记入供应商预付款" },
     );
