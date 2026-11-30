@@ -24,7 +24,7 @@
       <template #cell-payment="{ row }"><Badge :variant="row.paymentStatus === 'PAID' ? 'default' : 'secondary'">{{ paymentLabel(row.paymentStatus) }}</Badge></template>
       <template #cell-delivery="{ row }"><Badge :variant="row.deliveryStatus === 'FAILED' ? 'destructive' : row.deliveryStatus === 'DELIVERED' ? 'default' : 'secondary'">{{ deliveryLabel(row.deliveryStatus) }}</Badge></template>
       <template #cell-createdAt="{ row }"><span class="whitespace-nowrap text-xs">{{ formatDate(row.createdAt) }}</span></template>
-      <template #actions="{ row }"><div class="flex min-w-[22rem] justify-end gap-1"><Button variant="ghost" size="sm" @click="showDetail(row.id)">查看</Button><Button v-if="row.status === 'PENDING'" variant="ghost" size="sm" @click="closeOrder(row.id)">关闭</Button><Button v-if="row.paymentStatus === 'UNPAID'" variant="ghost" size="sm" :disabled="replenishingOrderId === row.id" @click="openReplenish(row)">{{ replenishingOrderId === row.id ? '补单中...' : '补单' }}</Button><Button v-if="row.paymentStatus === 'PAID' && row.deliveryStatus !== 'DELIVERED'" variant="ghost" size="sm" @click="row.deliveryType === 'SUPPLIER' ? retrySupplierOrder(row.id) : openDelivery(row.id)">{{ row.deliveryType === 'SUPPLIER' ? '重试供应商发货' : '处理发货' }}</Button></div></template>
+      <template #actions="{ row }"><div class="flex min-w-[22rem] justify-end gap-1"><Button variant="ghost" size="sm" @click="showDetail(row.id)">查看</Button><Button v-if="row.status === 'PENDING'" variant="ghost" size="sm" @click="closeOrder(row.id)">关闭</Button><Button v-if="row.paymentStatus === 'UNPAID' && row.orderOrigin === 'MANUAL_ADMIN'" variant="ghost" size="sm" @click="openPaymentRecord(row)">登记收款</Button><Button v-else-if="row.paymentStatus === 'UNPAID'" variant="ghost" size="sm" :disabled="replenishingOrderId === row.id" @click="openReplenish(row)">{{ replenishingOrderId === row.id ? '补单中...' : '补单' }}</Button><Button v-if="row.paymentStatus === 'PAID' && row.deliveryStatus !== 'DELIVERED'" variant="ghost" size="sm" @click="row.deliveryType === 'SUPPLIER' ? retrySupplierOrder(row.id) : openDelivery(row.id)">{{ row.deliveryType === 'SUPPLIER' ? '重试供应商发货' : '处理发货' }}</Button></div></template>
       <template #pagination><Pagination :total="total" :page="page" :page-size="pageSize" :page-size-options="[10, 20, 50, 100]" @update:page="changePage" @update:page-size="changePageSize" /></template>
     </AdminDataTable>
 
@@ -229,6 +229,36 @@
       </DialogContent>
     </Dialog>
 
+    <Dialog v-model:open="paymentRecordOpen">
+      <DialogContent class="max-w-md">
+        <DialogHeader>
+          <DialogTitle>登记银行收款</DialogTitle>
+          <DialogDescription>订单 {{ paymentRecordTarget?.orderNo }}。登记实际到账后，系统才会入账、生成 Invoice／Receipt 并通知顾客。</DialogDescription>
+        </DialogHeader>
+        <div class="grid gap-3">
+          <div class="grid gap-1">
+            <label class="text-sm font-medium">实际到账银行</label>
+            <select v-model="manualPaymentForm.bankAccountId" class="h-9 rounded-md border bg-background px-2 text-sm">
+              <option value="" disabled>选择银行账户</option>
+              <option v-for="bank in accountingBankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+            </select>
+          </div>
+          <div class="grid gap-1">
+            <label class="text-sm font-medium">银行／TNG 交易 Reference</label>
+            <Input v-model="manualPaymentForm.paymentReference" maxlength="160" placeholder="输入银行结单上的交易编号" />
+          </div>
+          <div class="grid gap-1">
+            <label class="text-sm font-medium">实际收款日期</label>
+            <Input v-model="manualPaymentForm.paidAt" type="date" />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" :disabled="savingManualPayment" @click="paymentRecordOpen = false">取消</Button>
+          <Button :disabled="savingManualPayment || !manualPaymentForm.bankAccountId || !manualPaymentForm.paymentReference.trim()" @click="recordManualPayment">{{ savingManualPayment ? "保存中..." : "确认收款并发送凭证" }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
     <Dialog v-model:open="replenishDialogOpen">
       <DialogContent class="max-w-md">
         <DialogHeader>
@@ -263,6 +293,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { toast } from "vue-sonner";
 import { formatDateInTimezone, useSiteTimezone } from "@/lib/site-timezone";
 import { onCloseAdminOrder, onCreatePersonalPurchase, onGetAdminOrderDetail, onGetAdminOrders, onRecordManualDelivery, onReimbursePersonalPurchase, onReplenishAdminOrder, onRetryAutomaticDelivery } from "@/server/order/admin.telefunc";
+import { onRecordManualBankOrderPayment } from "@/server/accounting/admin.telefunc";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 
 type Order = Awaited<ReturnType<typeof onGetAdminOrders>>["orders"][number];
@@ -300,7 +331,7 @@ const purchaseForm = reactive({
   notes: "",
   isTaxDeductible: true,
 });
-const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
+const orders = ref<Order[]>([]); const detail = ref<Detail | null>(null); const paymentRecordOpen = ref(false); const paymentRecordTarget = ref<Order | null>(null); const savingManualPayment = ref(false); const manualPaymentForm = reactive({ bankAccountId: "", paymentReference: "", paidAt: new Date().toISOString().slice(0, 10) }); const detailOpen = ref(false); const loading = ref(false); const delivering = ref(false); const replenishingOrderId = ref<number | null>(null); const replenishDialogOpen = ref(false); const replenishTarget = ref<Order | null>(null); const page = ref(1); const pageSize = ref(10); const total = ref(0); const deliveryOpen = ref(false); const deliveryOrderId = ref<number | null>(null); const deliveryContent = ref("");
 const filters = reactive<{ query: string; status: "" | Order["status"]; deliveryStatus: "" | Order["deliveryStatus"]; startDate: string; endDate: string }>({ query: "", status: "", deliveryStatus: "", startDate: "", endDate: "" });
 const dateRange = computed({ get: () => ({ start: filters.startDate, end: filters.endDate }), set: (value: { start: string; end: string }) => { filters.startDate = value.start; filters.endDate = value.end; } });
 async function loadOrders() { loading.value = true; try { const result = await runTelefunc(() => onGetAdminOrders({ page: page.value, pageSize: pageSize.value, ...(filters.query ? { query: filters.query } : {}), ...(filters.status ? { status: filters.status } : {}), ...(filters.deliveryStatus ? { deliveryStatus: filters.deliveryStatus } : {}), ...(filters.startDate ? { startDate: filters.startDate } : {}), ...(filters.endDate ? { endDate: filters.endDate } : {}) }), { errorMessage: "读取订单失败，请稍后重试。" }); orders.value = result.orders; total.value = result.total; page.value = result.page; } finally { loading.value = false; } }
@@ -406,6 +437,34 @@ async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases
 
 async function showDetail(orderId: number) { detail.value = await runTelefunc(() => onGetAdminOrderDetail({ orderId }), { errorMessage: "读取订单详情失败，请稍后重试。" }); detailOpen.value = true; }
 async function closeOrder(orderId: number) { try { await runTelefunc(() => onCloseAdminOrder({ orderId }), { successMessage: "订单已关闭，已释放预占资源。" }); await loadOrders(); if (detail.value?.order.id === orderId) await showDetail(orderId); } catch { /* runTelefunc already displayed the error toast. */ } }
+function openPaymentRecord(order: Order) {
+  paymentRecordTarget.value = order;
+  manualPaymentForm.bankAccountId = accountingBankAccounts.value[0]?.accountId ?? "";
+  manualPaymentForm.paymentReference = "";
+  manualPaymentForm.paidAt = new Date().toISOString().slice(0, 10);
+  paymentRecordOpen.value = true;
+}
+async function recordManualPayment() {
+  const target = paymentRecordTarget.value;
+  if (!target || !manualPaymentForm.bankAccountId || !manualPaymentForm.paymentReference.trim()) return;
+  savingManualPayment.value = true;
+  try {
+    await runTelefunc(() => onRecordManualBankOrderPayment({
+      orderId: target.id,
+      bankAccountId: manualPaymentForm.bankAccountId,
+      paymentReference: manualPaymentForm.paymentReference.trim(),
+      paidAt: new Date(manualPaymentForm.paidAt + "T12:00:00+08:00").toISOString(),
+    }), { successMessage: "收款已记账，Invoice 和 Receipt 已发送。" });
+    paymentRecordOpen.value = false;
+    await loadOrders();
+    if (detail.value?.order.id === target.id) await showDetail(target.id);
+  } catch {
+    /* runTelefunc already displayed the error toast. */
+  } finally {
+    savingManualPayment.value = false;
+    paymentRecordTarget.value = null;
+  }
+}
 function openReplenish(order: Order) { if (replenishingOrderId.value !== null) return; replenishTarget.value = order; replenishDialogOpen.value = true; }
 async function confirmReplenish() { const target = replenishTarget.value; if (!target || replenishingOrderId.value !== null) return; replenishingOrderId.value = target.id; try { await runTelefunc(() => onReplenishAdminOrder({ orderId: target.id }), { successMessage: "补单成功，订单已按支付成功处理。" }); replenishDialogOpen.value = false; await loadOrders(); if (detail.value?.order.id === target.id) await showDetail(target.id); } catch { /* runTelefunc already displayed the error toast. */ } finally { replenishingOrderId.value = null; replenishTarget.value = null; } }
 function openDelivery(orderId: number) { deliveryOrderId.value = orderId; deliveryContent.value = ""; deliveryOpen.value = true; }
