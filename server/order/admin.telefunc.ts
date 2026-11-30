@@ -178,14 +178,18 @@ async function internalOnRecordPersonalOrderCogs(input: {
   originalAmount: number;
   exchangeRateUsed?: number | null;
   paymentChannel: string;
+  purchaseDate: string;
   description?: string | null;
 }) {
   const { database, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   if (!input || !Number.isInteger(input.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
   try {
+    const purchaseDate = new Date(input.purchaseDate);
+    if (Number.isNaN(purchaseDate.getTime())) appError("DATE_INVALID");
     return await recordPersonalOrderCogs(database, {
       ...input,
+      purchaseDateMs: purchaseDate.getTime(),
       actorUserId: adminUserId,
     });
   } catch (cause) {
