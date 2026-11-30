@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { afterEach, test } from "bun:test";
-import { ensureOrderInvoiceNo } from "../../server/accounting/invoice.ts";
+import { ensureOrderInvoiceNo, ensureOrderInvoiceSnapshot } from "../../server/accounting/invoice.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 const databases: Array<ReturnType<typeof createTestDatabase>> = [];
@@ -84,4 +84,55 @@ test("unpaid orders do not consume invoice numbers", async () => {
 
   assert.equal(await ensureOrderInvoiceNo(context.database, orderId), null);
   assert.equal((context.sqlite.query('SELECT COUNT(*) AS count FROM "invoiceSequence"').get() as { count: number }).count, 0);
+});
+
+
+test("paid invoices persist one immutable JSON snapshot for monthly PDF export", async () => {
+  const context = createTestDatabase();
+  databases.push(context);
+  const orderId = createPaidOrder(context.sqlite, "INV-SNAPSHOT-1");
+  context.sqlite.exec(`
+    CREATE TABLE acctReceiptProfile (
+      id integer PRIMARY KEY NOT NULL DEFAULT 1,
+      businessName text NOT NULL,
+      registrationNo text,
+      tin text,
+      businessAddress text,
+      businessEmail text,
+      businessPhone text,
+      sstRegistrationNo text,
+      updatedAt integer NOT NULL,
+      updatedBy text
+    );
+    CREATE TABLE acctInvoice (
+      invoiceId text PRIMARY KEY NOT NULL,
+      invoiceNo text NOT NULL UNIQUE,
+      orderId integer NOT NULL UNIQUE,
+      issuedAt integer NOT NULL,
+      amountMinor integer NOT NULL,
+      currency text NOT NULL DEFAULT 'MYR',
+      status text NOT NULL DEFAULT 'ISSUED',
+      voidReason text,
+      snapshotJson text NOT NULL,
+      createdAt integer NOT NULL,
+      createdBy text
+    );
+  `);
+  context.sqlite.query("INSERT INTO acctReceiptProfile (id, businessName, updatedAt) VALUES (1, 'Sparkpay Digital Services', ?)").run(Date.now());
+
+  const issuedAt = new Date("2026-11-28T04:00:00.000Z");
+  const invoiceNo = await ensureOrderInvoiceSnapshot(context.database, orderId, issuedAt);
+  assert.equal(invoiceNo, "INV-2026-000001");
+  const first = context.sqlite.query("SELECT invoiceNo, snapshotJson FROM acctInvoice WHERE orderId = ?").get(orderId) as { invoiceNo: string; snapshotJson: string };
+  const snapshot = JSON.parse(first.snapshotJson) as { invoiceNo: string; documentType: string; items: Array<{ description: string }>; totalMinor: number };
+  assert.equal(snapshot.invoiceNo, invoiceNo);
+  assert.equal(snapshot.documentType, "INVOICE");
+  assert.equal(snapshot.items[0]?.description, "Invoice test");
+  assert.equal(snapshot.totalMinor, 100);
+
+  context.sqlite.query('UPDATE "order" SET productNameSnapshot = ? WHERE id = ?').run("Changed product name", orderId);
+  assert.equal(await ensureOrderInvoiceSnapshot(context.database, orderId, issuedAt), invoiceNo);
+  const rows = context.sqlite.query("SELECT snapshotJson FROM acctInvoice WHERE orderId = ?").all(orderId) as Array<{ snapshotJson: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal((JSON.parse(rows[0]!.snapshotJson) as typeof snapshot).items[0]?.description, "Invoice test");
 });
