@@ -25,9 +25,9 @@
         <Input v-model="exportYearMonth" type="month" class="h-9 w-44" />
       </div>
       <Button variant="outline" :disabled="monthlyDownloading" @click="downloadMonthlyArchive">
-        {{ monthlyDownloading ? "正在打包..." : "下载本月会计归档 ZIP" }}
+        {{ monthlyDownloading ? "正在打包..." : "下载所选月份会计归档 ZIP" }}
       </Button>
-      <p class="text-xs text-muted-foreground">包含当月 Invoice / Receipt JSON、CSV 和其他会计报表；可在本地用 Python 批量生成 PDF。</p>
+      <p class="text-xs text-muted-foreground">包含所选月份的 Invoice / Receipt JSON、CSV 及其他会计报表；解压后可运行 scripts/generate_invoice_receipt_pdfs.py 在本地批量生成 PDF。</p>
     </div>
 
     <div class="rounded-lg border bg-card p-4">
@@ -172,10 +172,8 @@ import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { createStoredZip } from "@/lib/zip-store";
-import { createStoredZip } from "@/lib/zip-store";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateManualBankOrder, onExportAccountingCsv, onExportMonthlyAccountingPack, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
-import { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
 import { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
