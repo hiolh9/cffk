@@ -65,3 +65,27 @@ ALTER TABLE `order` ADD COLUMN `manualFulfillmentNote` text;
 ALTER TABLE `order` ADD COLUMN `paymentReference` text;
 
 ALTER TABLE `acctAccount` ADD COLUMN `openingBalanceDate` integer;
+
+-- Include the receipt number in the paid-order email without overwriting custom templates.
+UPDATE `emailTemplate`
+SET `templateJson` = json_set(
+  `templateJson`,
+  '$.body',
+  replace(
+    replace(
+      json_extract(`templateJson`, '$.body'),
+      '发票号码：{{invoiceNo}}',
+      '发票号码：{{invoiceNo}}' || char(10) || '收据号码：{{receiptNo}}'
+    ),
+    'Invoice No: {{invoiceNo}}',
+    'Invoice No: {{invoiceNo}}' || char(10) || 'Receipt No: {{receiptNo}}'
+  ),
+  '$.variables',
+  json_insert(json_extract(`templateJson`, '$.variables'), '$[#]', 'receiptNo')
+)
+WHERE `scene` = 'ORDER_PAID'
+  AND json_valid(`templateJson`)
+  AND json_type(`templateJson`, '$.variables') = 'array'
+  AND instr(COALESCE(json_extract(`templateJson`, '$.body'), ''), '{{invoiceNo}}') > 0
+  AND instr(COALESCE(json_extract(`templateJson`, '$.body'), ''), '{{receiptNo}}') = 0
+  AND instr(COALESCE(json_extract(`templateJson`, '$.variables'), ''), 'receiptNo') = 0;
