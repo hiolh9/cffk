@@ -41,7 +41,7 @@
               <option value="GATEWAY">支付网关（T+2）</option><option value="BANK">银行账户</option>
             </select>
             <Input v-model="accountForm.name" placeholder="名称，例如 Fiuu / Maybank" />
-            <Input v-if="accountForm.accountType === 'GATEWAY'" v-model="accountForm.providerKey" placeholder="系统网关标识（需与订单一致）" />
+            <div v-if="accountForm.accountType === 'GATEWAY'" class="space-y-1"><Input v-model="accountForm.providerKey" list="gateway-provider-options" placeholder="选择/输入系统网关标识" /><datalist id="gateway-provider-options"><option v-for="provider in providerKeys" :key="provider" :value="provider" /></datalist></div>
             <div class="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm text-muted-foreground">账户记账币种：MYR</div>
             <Input v-model.number="accountForm.openingBalanceMyr" type="number" step="0.01" placeholder="期初余额 MYR" />
             <Input v-model="accountForm.openingBalanceDate" type="date" />
@@ -324,6 +324,7 @@ const adjustments = ref<
   Array<{ id: number; orderId: string; type: string; revenueReversalMyr: number; bankImpactMyr: number }>
 >([]);
 const fxRates = ref<Array<{ yearMonth: string; currency: string; rateToMyr: number; source: string }>>([]);
+const providerKeys = ref<string[]>([]);
 const financialAccounts = ref<Array<{ accountId: string; accountType: "GATEWAY" | "BANK"; name: string; providerKey: string | null; currency: string; openingBalanceMyr: number; openingBalanceDate: string; isActive: boolean; balanceMyr: number }>>([]);
 const bankAccounts = computed(() => financialAccounts.value.filter((account) => account.accountType === "BANK" && account.isActive));
 const selectedSales = computed(() => unsettled.value.filter((row) => selectedIds.value.includes(row.orderId)));
@@ -393,6 +394,7 @@ async function load() {
     fxRates.value = c.items;
     adjustments.value = d.items;
     financialAccounts.value = e.items;
+    providerKeys.value = e.providerKeys ?? [];
     if (!form.bankAccountId && bankAccounts.value.length === 1) form.bankAccountId = bankAccounts.value[0]!.accountId;
   } catch (error) {
     toast.error(userErrorMessage(error, "加载失败"));
