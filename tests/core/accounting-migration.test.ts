@@ -30,8 +30,7 @@ describe("accounting accounts migration", () => {
     `);
 
     const path = fileURLToPath(new URL("../../database/migrations/0031_accounting_accounts_journals.sql", import.meta.url));
-    const statements = readFileSync(path, "utf8").split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean);
-    for (const statement of statements) sqlite.run(statement);
+    sqlite.exec(readFileSync(path, "utf8"));
 
     const now = Date.now();
     sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, currency, createdAt, updatedAt) VALUES ('GW-FIUU', 'GATEWAY_CLEARING', 'Fiuu Clearing', 'MYR', ?, ?)").run(now, now);
