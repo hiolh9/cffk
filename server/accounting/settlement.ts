@@ -10,7 +10,6 @@ import {
 } from "@/database/drizzle/schema-settlement";
 import { resolveTransactionFxRate, round2 } from "./fx";
 import { ensureGatewayClearingAccount, ensureSystemAccount, recordPaidSaleJournal } from "./accounts";
-import { ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
 
 export type AcctSaleStatus = "Success" | "Refunded" | "Voided";
 
