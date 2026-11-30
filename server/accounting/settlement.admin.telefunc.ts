@@ -34,7 +34,7 @@ export const onListUnsettledAcctSales = telefuncAction(async () => {
       cogsMyr: r.cogsMyr,
       productDesc: r.productDesc,
       gatewayProvider: r.gatewayProvider,
-      paymentMethodKind: r.paymentMethodKind ?? "GATEWAY",
+      paymentMethodKind: r.paymentMethodKind === "DIRECT_TRANSFER" || !r.gatewayProvider ? "DIRECT_TRANSFER" : "GATEWAY",
       status: r.status,
     })),
   };
