@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, gte, inArray, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, supplierAccount, supplierOrder } from "@/database/drizzle/schema";
 
