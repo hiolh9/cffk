@@ -72,8 +72,6 @@ export type MonthlyPnL = {
   yearMonth: string;
   grossSalesRevenueMyr: number;
   salesReturnsMyr: number;
-  grossSalesRevenueMyr: number;
-  salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
   grossProfitMyr: number;
@@ -424,6 +422,8 @@ export async function createGlEntry(
 export type AnnualPnL = {
   year: number;
   months: MonthlyPnL[];
+  grossSalesRevenueMyr: number;
+  salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
   grossProfitMyr: number;
