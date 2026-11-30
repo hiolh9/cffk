@@ -6,4 +6,4 @@ It intentionally starts at migration `0031`. Production already contains schema 
 
 Do not copy legacy migrations `0005`–`0030` into this directory.
 
-The Drizzle source of truth remains `database/migrations`. Running `bun run db:generate` also runs `scripts/sync-d1-migrations.ts`, which copies newly generated migrations numbered `0031` or later into this directory. Applied D1 migration files are immutable.
+The canonical Drizzle migration source remains `database/migrations`. For each future schema change, create the Drizzle migration as usual, then review and copy that *new* SQL file into this directory before running Wrangler D1 migrations. Keep applied D1 migration files immutable. Do not use this directory as a copy of the entire legacy Drizzle migration history.
