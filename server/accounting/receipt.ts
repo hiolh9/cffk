@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
+import { acctReceipt } from "@/database/drizzle/schema-accounting";
 
 const RECEIPT_TIME_ZONE = "Asia/Kuala_Lumpur";
 
@@ -44,9 +45,9 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
 
   if (!record || record.paymentStatus !== "PAID") return null;
 
-  const [existing] = await db.select({ receiptNo: (await import("@/database/drizzle/schema-accounting")).acctReceipt.receiptNo })
-    .from((await import("@/database/drizzle/schema-accounting")).acctReceipt)
-    .where(eq((await import("@/database/drizzle/schema-accounting")).acctReceipt.orderId, orderId))
+  const [existing] = await db.select({ receiptNo: acctReceipt.receiptNo })
+    .from(acctReceipt)
+    .where(eq(acctReceipt.orderId, orderId))
     .limit(1);
   if (existing) return existing.receiptNo;
 
