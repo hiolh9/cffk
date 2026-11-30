@@ -218,6 +218,9 @@ const pnl = ref<null | {
   grossProfitMyr: number;
   gatewayFeesMyr: number;
   glExpensesMyr: number;
+  taxDeductibleExpensesMyr: number;
+  taxAddBackExpensesMyr: number;
+  taxAddBackCogsMyr: number;
   otherIncomeMyr?: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
@@ -246,14 +249,18 @@ const requiresBankAccount = computed(() =>
   ["Expense", "Other_Income", "Owner_Drawing", "Prepayment", "Capital_Injection", "Reimburse_Owner"].includes(gl.type),
 );
 async function loadBankAccounts() {
-  const result = await runTelefunc(() => onListAcctAccounts());
-  bankAccounts.value = result.items
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts());
+    bankAccounts.value = result.items
     .filter((account: { accountType: string; isActive: boolean }) => account.accountType === "BANK" && account.isActive)
     .map((account: { accountId: string; accountName: string }) => ({
       accountId: account.accountId,
       accountName: account.accountName,
     }));
-  if (!gl.bankAccountId && bankAccounts.value.length) gl.bankAccountId = bankAccounts.value[0]!.accountId;
+    if (!gl.bankAccountId && bankAccounts.value.length) gl.bankAccountId = bankAccounts.value[0]!.accountId;
+  } catch (error) {
+    toast.error(userErrorMessage(error, "读取银行账户失败"));
+  }
 }
 
 const taxDeductibleEditable = computed(
