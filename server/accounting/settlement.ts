@@ -33,6 +33,12 @@ function majorFromCents(cents: number, currency: string): number {
   return decimals === 0 ? cents : cents / 100;
 }
 
+export function computePaidRevenueMyr(amountMinor: number, currency: string, rateToMyr: number): number {
+  if (!Number.isFinite(amountMinor) || amountMinor < 0) throw new Error("ACCOUNTING_AMOUNT_INVALID");
+  if (!Number.isFinite(rateToMyr) || rateToMyr <= 0) throw new Error("ACCOUNTING_FX_RATE_INVALID");
+  return round2(majorFromCents(amountMinor, currency) * rateToMyr);
+}
+
 function csv(value: string) {
   if (/[",\n]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
   return value;
@@ -78,7 +84,7 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     // The source order's amount is the actual amount captured after discount.
     const paidAmount = majorFromCents(row.amount, currency);
     const lockedRate = Number(existing.transactionFxRate);
-    const correctedRevenueMyr = round2(paidAmount * lockedRate);
+    const correctedRevenueMyr = computePaidRevenueMyr(row.amount, currency, lockedRate);
     if (
       Math.abs(Number(existing.originalAmount) - paidAmount) > 0.001 ||
       Math.abs(Number(existing.revenueMyr) - correctedRevenueMyr) > 0.001
@@ -115,7 +121,7 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     if (currency !== "MYR") throw new Error(`ACCOUNTING_FX_RATE_MISSING:${currency}`);
   }
 
-  const revenueMyr = round2(originalAmount * rate);
+  const revenueMyr = computePaidRevenueMyr(paidAmountMinor, currency, rate);
   const cogsMyr = round2((row.cogsAmountMyrCents ?? 0) / 100);
   const productDesc =
     [row.productNameSnapshot, row.productSkuNameSnapshot].filter(Boolean).join(" / ") || "Digital product";
