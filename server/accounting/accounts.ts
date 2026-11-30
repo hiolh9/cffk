@@ -41,6 +41,7 @@ export async function listFinancialAccounts(database: D1Database) {
         .where(and(
           eq(acctSale.gatewayProvider, provider),
           gte(acctAdjustment.createdAt, cutoff),
+          sql`${acctAdjustment.settlementId} IS NULL`,
         ));
       balance += Number(sales?.total ?? 0) - Number(settlements?.total ?? 0) - Number(adjustments?.total ?? 0);
     } else {
@@ -122,6 +123,7 @@ export async function createFinancialAccount(
   }
   const currency = (input.currency || "MYR").trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error("FINANCIAL_ACCOUNT_CURRENCY_INVALID");
+  if (currency !== "MYR") throw new Error("FINANCIAL_ACCOUNT_CURRENCY_UNSUPPORTED");
   const openingBalanceMyr = Number(input.openingBalanceMyr ?? 0);
   if (!Number.isFinite(openingBalanceMyr)) throw new Error("FINANCIAL_ACCOUNT_BALANCE_INVALID");
   const openingBalanceDateMs = Number(input.openingBalanceDateMs ?? Date.now());
