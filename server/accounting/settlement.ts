@@ -199,7 +199,7 @@ export async function repairHistoricalAcctSales(database: D1Database) {
   let settlementsRecalculated = 0;
   for (const [settlementId, linkedOrderIds] of linksBySettlement) {
     if (!linkedOrderIds.length) continue;
-    const linkedSales = await db.select({ revenueMyr: acctSale.revenueMyr })
+    const linkedSales = await db.select({ orderId: acctSale.orderId, revenueMyr: acctSale.revenueMyr })
       .from(acctSale).where(inArray(acctSale.orderId, linkedOrderIds));
     if (linkedSales.length !== linkedOrderIds.length) continue;
     const [settlement] = await db.select().from(acctSettlement)
@@ -219,10 +219,9 @@ export async function repairHistoricalAcctSales(database: D1Database) {
         (reversedByOrder.get(adjustment.orderId) ?? 0) + Number(adjustment.revenueReversalMyr),
       );
     }
-    const netRevenues = linkedSales.map((sale, index) => {
-      const orderId = linkedOrderIds[index]!;
-      return round2(Math.max(0, Number(sale.revenueMyr) - (reversedByOrder.get(orderId) ?? 0)));
-    });
+    const netRevenues = linkedSales.map((sale) =>
+      round2(Math.max(0, Number(sale.revenueMyr) - (reversedByOrder.get(sale.orderId) ?? 0))),
+    );
     const totals = computeSettlementTotals({
       revenuesMyr: netRevenues,
       bankReceivedMyr: settlement.bankReceivedMyr,
