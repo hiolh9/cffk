@@ -11,6 +11,7 @@ import {
   type GlType,
 } from "./pnl";
 import { writeAuditLog } from "./audit";
+import { parseMalaysiaBusinessDate } from "./date";
 import { buildMonthlyExportPack } from "./monthly-export";
 import { computeAnnualPnL, annualPnlToCsv } from "./pnl";
 export const onListGlEntries = telefuncAction(async () => {
@@ -43,7 +44,7 @@ export const onCreateGlEntry = telefuncAction(async (input: {
   cashAccountId?: string | null;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
-  const d = new Date(input.entryDate);
+  const d = parseMalaysiaBusinessDate(input.entryDate);
   if (Number.isNaN(d.getTime())) appError("DATE_INVALID");
   try {
     const result = await createGlEntry(database, {
