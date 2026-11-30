@@ -17,6 +17,38 @@ import {
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
+import { createAccountingAccount, listAccountingAccounts } from "./accounts";
+
+export const onListAcctAccounts = telefuncAction(async () => {
+  const { database } = requireAdmin();
+  const items = await listAccountingAccounts(database);
+  return { items };
+});
+
+export const onCreateAcctAccount = telefuncAction(async (input: {
+  accountType: "BANK" | "GATEWAY_CLEARING";
+  accountName: string;
+  providerKey?: string;
+  openingBalanceMyr?: number;
+  notes?: string;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  try {
+    const result = await createAccountingAccount(database, input);
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_ACCOUNT_CREATE",
+      entityType: "acctAccount",
+      entityId: result.accountId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (message.startsWith("ACCOUNT_")) appError(message as never);
+    throw cause;
+  }
+});
 
 export const onListUnsettledAcctSales = telefuncAction(async () => {
   const { database } = requireAdmin();
@@ -44,6 +76,9 @@ export const onListAcctSettlements = telefuncAction(async () => {
     items: items.map((r) => ({
       settlementId: r.settlementId,
       settlementDate: r.settlementDate.toISOString(),
+      gatewayAccountId: r.gatewayAccountId,
+      bankAccountId: r.bankAccountId,
+      payoutReference: r.payoutReference,
       grossOrdersMyrTotal: r.grossOrdersMyrTotal,
       gatewayFeeMyr: r.gatewayFeeMyr,
       bankReceivedMyr: r.bankReceivedMyr,
@@ -75,6 +110,9 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
   bankReceivedMyr: number;
   gatewayFeeMyr: number;
   orderIds: string[];
+  gatewayAccountId: string;
+  bankAccountId: string;
+  payoutReference?: string;
   notes?: string;
   settlementId?: string;
 }) => {
@@ -89,6 +127,10 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
       bankReceivedMyr: Number(input.bankReceivedMyr),
       gatewayFeeMyr: Number(input.gatewayFeeMyr) || 0,
       orderIds: input.orderIds,
+      gatewayAccountId: input.gatewayAccountId,
+      bankAccountId: input.bankAccountId,
+      payoutReference: input.payoutReference,
+      createdBy: adminUserId,
       notes: input.notes,
     });
     await writeAuditLog(database, {
@@ -102,6 +144,7 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : "";
     if (msg.startsWith("SETTLEMENT_")) appError(msg.split(":")[0] as never);
+    if (msg.startsWith("JOURNAL_")) appError(msg as never);
     throw cause;
   }
 });
