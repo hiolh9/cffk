@@ -233,6 +233,7 @@ export const acctGeneralLedger = sqliteTable(
         "Reimburse_Owner",
         "Prepayment_Personal_Advance",
         "Prepayment_Refund",
+        "Prepayment_Consumption",
       ],
     }).notNull(),
     description: text("description").notNull(),
