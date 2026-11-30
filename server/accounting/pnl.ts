@@ -4,6 +4,7 @@ import {
   acctGeneralLedger,
   acctJournalEntry,
   acctJournalLine,
+  acctPersonalPurchase,
   acctPnLSnapshot,
   acctSale,
   acctSettlement,
@@ -84,6 +85,7 @@ export type MonthlyPnL = {
   /** Operating expenses classified by tax deductibility; non-deductible amounts are tax add-backs. */
   taxDeductibleExpensesMyr: number;
   taxAddBackExpensesMyr: number;
+  taxAddBackCogsMyr: number;
   /** Signed SUM of Type=Other_Income amountMyr (inflows positive). */
   otherIncomeMyr: number;
   realisedFxGainLossMyr: number;
@@ -156,6 +158,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   let glExpenseSumSigned = 0;
   let taxDeductibleExpenseSumSigned = 0;
   let taxAddBackExpenseSumSigned = 0;
+  let taxAddBackCogsMyr = 0;
   let otherIncomeSumSigned = 0;
   let ownerDrawingsMyr = 0;
   let prepaymentsMyr = 0;
@@ -184,6 +187,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         break;
       case "Cogs_Personal_Advance":
         cogsPersonalAdvanceMyr += Math.abs(amt);
+        if (!row.isTaxDeductible) taxAddBackCogsMyr += Math.abs(amt);
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
@@ -254,6 +258,17 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     0,
   );
 
+  const nonDeductibleStructuredCogs = await db
+    .select({ amount: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)` })
+    .from(acctPersonalPurchase)
+    .where(and(
+      eq(acctPersonalPurchase.isTaxDeductible, false),
+      gte(acctPersonalPurchase.purchaseDate, from),
+      lt(acctPersonalPurchase.purchaseDate, to),
+    ));
+  taxAddBackCogsMyr += Number(nonDeductibleStructuredCogs[0]?.amount ?? 0);
+  taxAddBackCogsMyr = round2(taxAddBackCogsMyr);
+
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
   const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
   const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
@@ -282,6 +297,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     glExpensesMyr,
     taxDeductibleExpensesMyr,
     taxAddBackExpensesMyr,
+    taxAddBackCogsMyr,
     otherIncomeMyr,
     realisedFxGainLossMyr,
     netProfitMyr,
@@ -342,6 +358,7 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `Less: Operating Expenses (GL),${-pnl.glExpensesMyr},All recorded operating expenses`,
     `  Tax-deductible Expenses,${-pnl.taxDeductibleExpensesMyr},LHDN tax computation support`,
     `  Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr},Add back for tax computation; not removed from book P&L`,
+    `  Non-deductible COGS Add-backs,${pnl.taxAddBackCogsMyr},Add back for tax computation; still remains in book COGS`,
     `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income`,
     `Add/Less: Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr},acctSettlement Realised_FX`,
     `Net Profit,${pnl.netProfitMyr},Gross - Expenses + Other Income + FX`,
@@ -437,6 +454,7 @@ export type AnnualPnL = {
   glExpensesMyr: number;
   taxDeductibleExpensesMyr: number;
   taxAddBackExpensesMyr: number;
+  taxAddBackCogsMyr: number;
   otherIncomeMyr: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
@@ -470,6 +488,7 @@ export async function computeAnnualPnL(database: D1Database, year: number): Prom
     glExpensesMyr: sum((p) => p.glExpensesMyr),
     taxDeductibleExpensesMyr: sum((p) => p.taxDeductibleExpensesMyr),
     taxAddBackExpensesMyr: sum((p) => p.taxAddBackExpensesMyr),
+    taxAddBackCogsMyr: sum((p) => p.taxAddBackCogsMyr),
     otherIncomeMyr: sum((p) => p.otherIncomeMyr),
     realisedFxGainLossMyr: sum((p) => p.realisedFxGainLossMyr),
     netProfitMyr: sum((p) => p.netProfitMyr),
@@ -494,6 +513,7 @@ export function annualPnlToCsv(pnl: AnnualPnL): string {
     `Operating Expenses (GL),${pnl.glExpensesMyr}`,
     `Tax-deductible Expenses,${pnl.taxDeductibleExpensesMyr}`,
     `Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr}`,
+    `Non-deductible COGS Add-backs,${pnl.taxAddBackCogsMyr}`,
     `Other Income,${pnl.otherIncomeMyr}`,
     `Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr}`,
     `Net Profit,${pnl.netProfitMyr}`,
