@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
 import { acctAccount, order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
-import { auditLog } from "@/database/drizzle/schema-accounting";
+import { acctBusinessProfile, acctDocumentArchive, auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
@@ -363,6 +363,96 @@ export const onRecordManualBankOrderPayment = telefuncAction(async (input: {
   await notifyOrderEmailEvents(database, runtime);
   return { ok: true as const, invoiceNo: documents.invoiceNo, receiptNo: documents.receiptNo, outcome: result.outcome };
 });
+
+export const onGetAcctBusinessProfile = telefuncAction(async () => {
+  const { db } = requireAdmin();
+  const [profile] = await db.select().from(acctBusinessProfile).where(eq(acctBusinessProfile.id, 1)).limit(1);
+  return { profile: profile ?? null };
+});
+
+export const onUpdateAcctBusinessProfile = telefuncAction(async (input: {
+  businessName: string;
+  registrationNumber?: string;
+  tin?: string;
+  sstRegistrationNumber?: string;
+  businessAddress?: string;
+  businessEmail?: string;
+  businessPhone?: string;
+  website?: string;
+}) => {
+  const { db, database, adminUserId } = await requireAdminSecure();
+  const values = {
+    businessName: String(input.businessName ?? "").trim().slice(0, 160),
+    registrationNumber: String(input.registrationNumber ?? "").trim().slice(0, 80) || null,
+    tin: String(input.tin ?? "").trim().slice(0, 80) || null,
+    sstRegistrationNumber: String(input.sstRegistrationNumber ?? "").trim().slice(0, 80) || null,
+    businessAddress: String(input.businessAddress ?? "").trim().slice(0, 1000) || null,
+    businessEmail: String(input.businessEmail ?? "").trim().slice(0, 160) || null,
+    businessPhone: String(input.businessPhone ?? "").trim().slice(0, 80) || null,
+    website: String(input.website ?? "").trim().slice(0, 240) || null,
+  };
+  if (!values.businessName) appError("BUSINESS_PROFILE_NAME_REQUIRED");
+  if (values.businessEmail && !/^\\S+@\\S+\\.\\S+$/.test(values.businessEmail)) appError("BUSINESS_PROFILE_EMAIL_INVALID");
+  const now = new Date();
+  await db.insert(acctBusinessProfile).values({
+    id: 1,
+    ...values,
+    updatedAt: now,
+    updatedBy: adminUserId,
+  }).onConflictDoUpdate({
+    target: acctBusinessProfile.id,
+    set: { ...values, updatedAt: now, updatedBy: adminUserId },
+  });
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "ACCT_BUSINESS_PROFILE_UPDATE",
+    entityType: "acctBusinessProfile",
+    entityId: "1",
+    after: values,
+  });
+  return { ok: true as const };
+});
+
+export const onExportAccountingDocumentPack = telefuncAction(async (input: { yearMonth: string }) => {
+  const { database, runtime, adminUserId, db } = await requireAdminSecure();
+  if (!input?.yearMonth || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(input.yearMonth.trim())) appError("DATE_INVALID");
+  const yearMonth = input.yearMonth.trim();
+  const pack = await buildMonthlyDocumentPack(database, yearMonth);
+  const bucket = runtime.R2 as R2Bucket | undefined;
+  let jsonObjectKey: string | null = null;
+  let csvObjectKey: string | null = null;
+  let htmlObjectKey: string | null = null;
+  if (bucket) {
+    jsonObjectKey = `accounting/documents/${yearMonth}/documents.json`;
+    csvObjectKey = `accounting/documents/${yearMonth}/documents.csv`;
+    htmlObjectKey = `accounting/documents/${yearMonth}/print-pack.html`;
+    await Promise.all([
+      bucket.put(jsonObjectKey, pack.json, { httpMetadata: { contentType: "application/json; charset=utf-8" } }),
+      bucket.put(csvObjectKey, pack.csv, { httpMetadata: { contentType: "text/csv; charset=utf-8" } }),
+      bucket.put(htmlObjectKey, pack.printHtml, { httpMetadata: { contentType: "text/html; charset=utf-8" } }),
+    ]);
+  }
+  await db.insert(acctDocumentArchive).values({
+    period: yearMonth,
+    rowCount: pack.rowCount,
+    jsonObjectKey,
+    csvObjectKey,
+    htmlObjectKey,
+    createdAt: new Date(),
+  }).onConflictDoUpdate({
+    target: acctDocumentArchive.period,
+    set: { rowCount: pack.rowCount, jsonObjectKey, csvObjectKey, htmlObjectKey, createdAt: new Date() },
+  });
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "ACCT_DOCUMENT_MONTHLY_EXPORT",
+    entityType: "acctDocumentArchive",
+    entityId: yearMonth,
+    after: { rowCount: pack.rowCount, archivedToR2: Boolean(bucket), jsonObjectKey, csvObjectKey, htmlObjectKey },
+  });
+  return { ...pack, archivedToR2: Boolean(bucket) };
+});
+
 export const onRecordSupplierTopup = telefuncAction(async (input: {
   entryDate?: string;
   amountMyr: number;
