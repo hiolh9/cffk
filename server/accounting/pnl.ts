@@ -163,6 +163,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   let assetTransferMyr = 0;
   let ownerAdvanceMyr = 0;
   let cogsPersonalAdvanceMyr = 0;
+  let cogsPersonalAdvanceUnlinkedMyr = 0;
   let prepaymentRefundsMyr = 0;
 
   for (const row of glRows) {
@@ -173,15 +174,17 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       case "Expense_Personal_Advance":
         // Book P&L always includes business expenses. Tax deductibility is a
         // separate tax adjustment and must not hide non-deductible book costs.
-        glExpenseSumSigned += amt;
-        if (row.isTaxDeductible) deductibleExpenseSumSigned += amt;
-        else nonDeductibleExpenseSumSigned += amt;
+        const expenseImpact = -Math.abs(amt);
+        glExpenseSumSigned += expenseImpact;
+        if (row.isTaxDeductible) deductibleExpenseSumSigned += expenseImpact;
+        else nonDeductibleExpenseSumSigned += expenseImpact;
         if (row.type === "Expense_Personal_Advance") ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Cogs_Personal_Advance":
         // Linked order costs are already mirrored to acctSale.cogsMyr. Count
         // them for owner-current-account balance, but not a second time as COGS.
-        if (row.relatedOrderPk == null) cogsPersonalAdvanceMyr += Math.abs(amt);
+        cogsPersonalAdvanceMyr += Math.abs(amt);
+        if (row.relatedOrderPk == null) cogsPersonalAdvanceUnlinkedMyr += Math.abs(amt);
         ownerAdvanceMyr += Math.abs(amt);
         break;
       case "Reimburse_Owner":
@@ -218,7 +221,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   }
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
-  const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
+  const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceUnlinkedMyr);
   const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
 
   glExpenseSumSigned = round2(glExpenseSumSigned);
