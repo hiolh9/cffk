@@ -1,0 +1,103 @@
+name: Accounting PR Validation
+
+on:
+  push:
+    branches:
+      - fix/accounting-ledger-completeness
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accounting-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout PR merge commit
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Check Drizzle migrations
+        run: bun run db:check
+
+      - name: Run accounting regression tests
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts
+
+      - name: Run complete core suite (informational)
+        run: bun run test
+        continue-on-error: true
+
+      - name: Run ESLint on changed accounting files
+        if: always()
+        run: >-
+          bunx eslint
+          components/admin/PersonalPurchasePanel.vue
+          pages/@adminPath/accounting/+Page.vue
+          pages/@adminPath/accounting/pnl/+Page.vue
+          pages/@adminPath/accounting/settlements/+Page.vue
+          pages/@adminPath/orders/+Page.vue
+          server/accounting/accounts.ts
+          server/accounting/admin.telefunc.ts
+          server/accounting/ledger.ts
+          server/accounting/monthly-export.ts
+          server/accounting/personal-purchases.ts
+          server/accounting/pnl.ts
+          server/accounting/pnl.admin.telefunc.ts
+          server/accounting/settlement.ts
+          server/accounting/settlement.admin.telefunc.ts
+          server/accounting/zero-cogs.ts
+          server/order/admin.telefunc.ts
+          tests/core/accounting-migration.test.ts
+          tests/core/accounting-settlement.test.ts
+
+      - name: Run full repository ESLint (baseline information)
+        if: always()
+        run: bun run lint
+        continue-on-error: true
+
+      - name: Build application
+        if: always()
+        run: bunx vike build
+
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout main baseline
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Run complete core suite on main (baseline comparison)
+        run: bun run test
+        continue-on-error: true
+
+      - name: Run repository ESLint on main baseline
+        run: bun run lint
+        continue-on-error: true
+
+      - name: Build main baseline
+        run: bunx vike build
+        continue-on-error: true

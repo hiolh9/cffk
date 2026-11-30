@@ -1,6 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctSale } from "@/database/drizzle/schema-settlement";
+import { acctGeneralLedger, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 
 /** Month-end: Success sales with zero COGS (possible missing cost entry). */
 export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: string) {
@@ -14,6 +14,7 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
   const rows = await db
     .select({
       orderId: acctSale.orderId,
+      sourceOrderPk: acctSale.sourceOrderPk,
       transactionDate: acctSale.transactionDate,
       productDesc: acctSale.productDesc,
       revenueMyr: acctSale.revenueMyr,
@@ -31,5 +32,36 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
       ),
     )
     .orderBy(acctSale.transactionDate);
-  return rows;
+  // A Taobao purchase may be recorded through Cogs_Personal_Advance rather
+  // than the order's cogsMyr field. Do not flag it as missing if the GL memo
+  // explicitly references this sale's order ID.
+  const personalCogs = await db
+    .select({ description: acctGeneralLedger.description })
+    .from(acctGeneralLedger)
+    .where(
+      and(
+        eq(acctGeneralLedger.type, "Cogs_Personal_Advance"),
+        sql`${acctGeneralLedger.entryDate} >= ${from}`,
+        sql`${acctGeneralLedger.entryDate} < ${to}`,
+      ),
+    );
+  const sourceOrderPks = rows
+    .map((row) => row.sourceOrderPk)
+    .filter((value): value is number => value != null);
+  const structuredPurchases = sourceOrderPks.length
+    ? await db.select({ sourceOrderPk: acctPersonalPurchase.sourceOrderPk })
+        .from(acctPersonalPurchase)
+        .where(inArray(acctPersonalPurchase.sourceOrderPk, sourceOrderPks))
+    : [];
+  const coveredOrderIds = new Set<string>();
+  const structuredOrderPks = new Set(structuredPurchases.map((item) => item.sourceOrderPk));
+  for (const row of rows) {
+    if (
+      personalCogs.some((entry) => entry.description.includes(row.orderId)) ||
+      (row.sourceOrderPk != null && structuredOrderPks.has(row.sourceOrderPk))
+    ) {
+      coveredOrderIds.add(row.orderId);
+    }
+  }
+  return rows.filter((row) => !coveredOrderIds.has(row.orderId));
 }

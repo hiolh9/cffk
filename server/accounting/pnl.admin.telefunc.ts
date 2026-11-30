@@ -24,6 +24,8 @@ export const onListGlEntries = telefuncAction(async () => {
       description: r.description,
       amountMyr: r.amountMyr,
       isTaxDeductible: r.isTaxDeductible,
+      bankAccountId: r.bankAccountId,
+      journalEntryId: r.journalEntryId,
     })),
   };
 });
@@ -33,6 +35,7 @@ export const onCreateGlEntry = telefuncAction(async (input: {
   type: GlType;
   description: string;
   amountMyr: number;
+  bankAccountId?: string | null;
   isTaxDeductible?: boolean;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
@@ -44,6 +47,7 @@ export const onCreateGlEntry = telefuncAction(async (input: {
       type: input.type,
       description: input.description,
       amountMyr: Number(input.amountMyr),
+      bankAccountId: input.bankAccountId,
       isTaxDeductible: input.isTaxDeductible,
       actorUserId: adminUserId,
     });

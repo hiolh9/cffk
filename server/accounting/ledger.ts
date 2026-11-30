@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, gte, inArray, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, supplierAccount, supplierOrder } from "@/database/drizzle/schema";
 
@@ -138,7 +138,8 @@ export async function listLedgerRows(
   }
 
   const rows: LedgerRow[] = records.map((r) => {
-    const gross = r.originalAmount ?? r.amount;
+    // Customer paid amount is stored in `amount`; `originalAmount` is before discount.
+    const gross = r.amount;
     const fee = r.paymentFeeCents ?? 0;
     const method = (r.paymentMethodKind === "DIRECT_TRANSFER" ? "DIRECT_TRANSFER" : "GATEWAY") as LedgerRow["paymentMethod"];
     const fallback = supplierFallback.get(r.id);
@@ -147,8 +148,8 @@ export async function listLedgerRows(
     let cogsOriginalCurrency = (r.cogsOriginalCurrency as "MYR" | "CNY" | null) ?? null;
     let cogsOriginalAmountMinor = r.cogsOriginalAmountMinor ?? null;
     let cogsCostCents = r.cogsAmountMyrCents ?? 0;
-    let fxDifferenceCents = r.fxDifferenceCents ?? 0;
-    let exchangeRateUsed = r.exchangeRateUsed ?? null;
+    const fxDifferenceCents = r.fxDifferenceCents ?? 0;
+    const exchangeRateUsed = r.exchangeRateUsed ?? null;
 
     if (!cogsSource && fallback) {
       cogsSource = classifyCogsSource(fallback.currency, r.fulfillmentSourceSnapshot);

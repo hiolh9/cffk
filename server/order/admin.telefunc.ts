@@ -1,6 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
 import { and, count, desc, eq, gte, like, lt } from "drizzle-orm";
-import { order, orderDelivery, paymentLog } from "@/database/drizzle/schema";
+import { acctPersonalPurchase, order, orderDelivery, paymentLog } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import { dateBoundaryInTimezone } from "@/lib/site-timezone";
@@ -14,6 +14,9 @@ import { PaymentFlowService } from "@/server/payment/flow-service";
 import { paymentRepository } from "@/server/payment/repository";
 import { createSupplierOrder } from "@/server/supplier/purchase";
 import { processSupplierOrder } from "@/server/supplier/process";
+import { setOrderCogs } from "@/server/order/cogs";
+import { createPersonalPurchase, reimbursePersonalPurchase } from "@/server/accounting/personal-purchases";
+import { writeAuditLog } from "@/server/accounting/audit";
 
 type OrderStatus = "PENDING" | "PAID" | "DELIVERED" | "CLOSED" | "FAILED";
 type DeliveryStatus = "NOT_DELIVERED" | "DELIVERING" | "DELIVERED" | "FAILED";
@@ -56,12 +59,13 @@ async function internalOnGetAdminOrderDetail(input: { orderId: number }) {
   const { db } = await requireAdminSecure();
   const [record] = await db.select().from(order).where(eq(order.id, input.orderId)).limit(1);
   if (!record) appError("ORDER_NOT_FOUND");
-  const [deliveries, payments] = await Promise.all([
+  const [deliveries, payments, personalPurchases] = await Promise.all([
     db.select().from(orderDelivery).where(eq(orderDelivery.orderId, record.id)).orderBy(desc(orderDelivery.createdAt)),
     db.select({ id: paymentLog.id, eventType: paymentLog.eventType, verifyStatus: paymentLog.verifyStatus, message: paymentLog.message, createdAt: paymentLog.createdAt }).from(paymentLog).where(eq(paymentLog.orderId, record.id)).orderBy(desc(paymentLog.createdAt)),
+    db.select().from(acctPersonalPurchase).where(eq(acctPersonalPurchase.sourceOrderPk, record.id)).orderBy(desc(acctPersonalPurchase.purchaseDate), desc(acctPersonalPurchase.createdAt)),
   ]);
   const { addressSnapshotJson, ...orderRecord } = record;
-  return { order: { ...orderRecord, amount: formatCentsAsYuan(record.amount), addressSnapshot: parseAddressSnapshot(addressSnapshotJson) }, deliveries, payments };
+  return { order: { ...orderRecord, amount: formatCentsAsYuan(record.amount), addressSnapshot: parseAddressSnapshot(addressSnapshotJson) }, deliveries, payments, personalPurchases };
 }
 
 async function internalOnCloseAdminOrder(input: { orderId: number }) {
@@ -135,10 +139,6 @@ async function internalOnRecordManualDelivery(input: { orderId: number; content:
   return { ok: true };
 }
 
-// Append to server/order/admin.telefunc.ts
-
-import { setOrderCogs } from "@/server/order/cogs";
-
 /** Manual COGS for Taobao / variable cost â€” actual MYR required; CNY optional. */
 async function internalOnSetOrderCogs(input: {
   orderId: number;
@@ -169,6 +169,86 @@ async function internalOnSetOrderCogs(input: {
 }
 
 export const onSetOrderCogs = telefuncAction(internalOnSetOrderCogs);
+async function internalOnCreatePersonalPurchase(input: {
+  sourceOrderPk: number;
+  supplierName: string;
+  supplierOrderRef?: string;
+  purchaseDate: string;
+  currency: string;
+  originalAmount: number;
+  exchangeRateToMyr?: number | null;
+  amountMyr: number;
+  paidBy: "OWNER" | "BUSINESS";
+  paymentChannel?: string;
+  bankAccountId?: string;
+  invoiceRef?: string;
+  receiptUrl?: string;
+  notes?: string;
+  isTaxDeductible?: boolean;
+}) {
+  const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  if (!Number.isInteger(input?.sourceOrderPk) || input.sourceOrderPk <= 0) appError("ORDER_ID_INVALID");
+  const purchaseDate = new Date(input.purchaseDate);
+  if (Number.isNaN(purchaseDate.getTime())) appError("DATE_INVALID");
+  if (input.paidBy !== "OWNER" && input.paidBy !== "BUSINESS") appError("VALIDATION_FAILED");
+  try {
+    const result = await createPersonalPurchase(database, {
+      ...input,
+      purchaseDate,
+      createdBy: adminUserId,
+    });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_PERSONAL_PURCHASE_CREATE",
+      entityType: "acctPersonalPurchase",
+      entityId: result.purchaseId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (message.startsWith("PERSONAL_PURCHASE_") || message === "ORDER_NOT_FOUND" || message === "ORDER_NOT_PAID" || message.startsWith("ACCOUNTING_FX_RATE_MISSING:")) {
+      appError(message as never);
+    }
+    throw cause;
+  }
+}
+
+async function internalOnReimbursePersonalPurchase(input: {
+  purchaseId: string;
+  bankAccountId: string;
+  amountMyr: number;
+  reimbursementDate: string;
+}) {
+  const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const reimbursementDate = new Date(input.reimbursementDate);
+  if (Number.isNaN(reimbursementDate.getTime())) appError("DATE_INVALID");
+  try {
+    const result = await reimbursePersonalPurchase(database, {
+      ...input,
+      reimbursementDate,
+      createdBy: adminUserId,
+    });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_PERSONAL_PURCHASE_REIMBURSE",
+      entityType: "acctPersonalPurchase",
+      entityId: result.purchaseId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "";
+    if (message.startsWith("PERSONAL_PURCHASE_")) appError(message as never);
+    throw cause;
+  }
+}
+
+export const onCreatePersonalPurchase = telefuncAction(internalOnCreatePersonalPurchase);
+export const onReimbursePersonalPurchase = telefuncAction(internalOnReimbursePersonalPurchase);
+
 export const onGetAdminOrders = telefuncAction(internalOnGetAdminOrders);
 export const onGetAdminOrderDetail = telefuncAction(internalOnGetAdminOrderDetail);
 export const onCloseAdminOrder = telefuncAction(internalOnCloseAdminOrder);

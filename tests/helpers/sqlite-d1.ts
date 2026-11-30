@@ -71,6 +71,7 @@ export function createTestDatabase() {
     }
   }
 
+
   const database = {
     prepare(sql: string) {
       return new SqliteD1Statement(sqlite, sql);

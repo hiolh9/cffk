@@ -7,8 +7,7 @@
         <h2 class="text-sm font-semibold">录入通用日记账 (General Ledger)</h2>
         <p class="mt-1 text-xs text-muted-foreground">
           广告费、域名、公司邮箱、SST、WHT、服务器费等都可以记。选对<strong>类型</strong>：营业费用用
-          Expense（可抵扣才进 P&L）；个人垫付用 Expense_Personal_Advance / Cogs_Personal_Advance（进
-          P&L 并记 Owner Advance 负债）；公司还款用 Reimburse_Owner（只清负债，不进 P&L）。金额：正=流入，负=流出。
+          Expense（所有真实经营费用进入账面 P&L）；个人垫付用订单详情中的结构化采购流程，或 Expense_Personal_Advance / Cogs_Personal_Advance；公司还款用 Reimburse_Owner。公司账户收支必须选择实际银行账户，个人垫付不用选公司银行。金额：正=流入，负=流出。
         </p>
 
         <div class="mt-3 flex flex-wrap gap-1.5">
@@ -46,6 +45,14 @@
             <label class="text-xs font-medium">金额 MYR（支出填负数，如 -150）</label>
             <Input v-model.number="gl.amountMyr" type="number" step="0.01" />
           </div>
+          <div v-if="requiresBankAccount" class="space-y-1">
+            <label class="text-xs font-medium">资金实际进出账户</label>
+            <select v-model="gl.bankAccountId" required class="flex h-9 w-full rounded-md border bg-background px-3 text-sm">
+              <option value="" disabled>选择实际发生收/付款的银行账户</option>
+              <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+            </select>
+            <p class="text-[11px] text-muted-foreground">此选择会同步更新该银行账户余额；不要选择网关，网关 payout 请在「网关结算」页面记录。</p>
+          </div>
           <div class="space-y-1">
             <label class="text-xs font-medium">描述</label>
             <Input
@@ -77,7 +84,7 @@
       <div class="rounded-xl border bg-card p-4">
         <h2 class="text-sm font-semibold">月度 P&L 与一键归档</h2>
         <p class="mt-1 text-xs text-muted-foreground">
-          收入/COGS 来自会计销售（+ 个人垫付 COGS）；费用 = 可抵扣 GL Expense（含个人垫付费用）+ 网关费。一键导出为
+          收入按折扣后实际收款并扣除退款；COGS 来自销售成本及结构化采购；经营费用全部进入账面 P&L。不可抵扣费用另列税务加回，不会从账面利润中消失。一键导出为
           <strong>单个 ZIP</strong>（内含编号清晰的 CSV，如 Sparkpay-2026-11-01_acct_sales.csv）。
         </p>
         <div class="mt-4 flex flex-wrap items-end gap-2">
@@ -100,15 +107,16 @@
               <td class="py-1 pl-4 text-xs text-muted-foreground">of which personal-advance COGS</td>
               <td class="text-right text-xs">({{ fmt(pnl.cogsPersonalAdvanceMyr) }})</td>
             </tr>
+            <tr v-if="pnl.taxAddBackCogsMyr" class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：不可扣税 COGS 加回（仅税务调整）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackCogsMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 font-medium">Gross Profit</td><td class="text-right font-medium">{{ fmt(pnl.grossProfitMyr) }}</td></tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">Less: Gateway Fees</td><td class="text-right">({{ fmt(pnl.gatewayFeesMyr) }})</td></tr>
-            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Expenses</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>
+            <tr class="border-t"><td class="py-2 text-muted-foreground">Less: GL Operating Expenses（全部账面费用）</td><td class="text-right">({{ fmt(pnl.glExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">其中：税前可扣除费用</td><td class="text-right text-xs">({{ fmt(pnl.taxDeductibleExpensesMyr) }})</td></tr>\n            <tr class="border-t"><td class="py-1 pl-4 text-xs text-muted-foreground">税务加回（不可扣除经营费用）</td><td class="text-right text-xs">{{ fmt(pnl.taxAddBackExpensesMyr) }}</td></tr>
             <tr v-if="pnl.otherIncomeMyr" class="border-t">
               <td class="py-2 text-muted-foreground">Add: Other Income</td>
               <td class="text-right">{{ fmt(pnl.otherIncomeMyr) }}</td>
             </tr>
             <tr class="border-t"><td class="py-2 text-muted-foreground">FX Gain/Loss</td><td class="text-right" :class="pnl.realisedFxGainLossMyr >= 0 ? 'text-emerald-600' : 'text-destructive'">{{ fmt(pnl.realisedFxGainLossMyr) }}</td></tr>
-            <tr class="border-t border-t-2"><td class="py-2 font-semibold">Net Profit (Form B)</td><td class="text-right font-semibold">{{ fmt(pnl.netProfitMyr) }}</td></tr>
+            <tr class="border-t border-t-2"><td class="py-2 font-semibold">Net Book Profit（账面净利润）</td><td class="text-right font-semibold">{{ fmt(pnl.netProfitMyr) }}</td></tr>
           </tbody>
         </table>
 
@@ -118,7 +126,7 @@
             {{ fmt(pnl.excluded.prepaymentsMyr) }} · 注资 {{ fmt(pnl.excluded.capitalInjectionMyr) }}
           </p>
           <p>
-            Owner Advance 本月净变动：
+            Owner Current Account 累计余额：
             <span class="font-medium text-foreground">{{ fmt(pnl.excluded.ownerAdvanceMyr) }}</span>
             （正数 = 公司仍欠老板垫款增加）
           </p>
@@ -168,6 +176,7 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
+import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import {
   onCreateGlEntry,
   onExportMonthlyPack,
@@ -209,6 +218,9 @@ const pnl = ref<null | {
   grossProfitMyr: number;
   gatewayFeesMyr: number;
   glExpensesMyr: number;
+  taxDeductibleExpensesMyr: number;
+  taxAddBackExpensesMyr: number;
+  taxAddBackCogsMyr: number;
   otherIncomeMyr?: number;
   realisedFxGainLossMyr: number;
   netProfitMyr: number;
@@ -228,8 +240,28 @@ const gl = reactive({
   type: "Expense" as GlType,
   description: "",
   amountMyr: 0,
+  bankAccountId: "",
   isTaxDeductible: true,
 });
+
+const bankAccounts = ref<Array<{ accountId: string; accountName: string }>>([]);
+const requiresBankAccount = computed(() =>
+  ["Expense", "Other_Income", "Owner_Drawing", "Prepayment", "Capital_Injection", "Reimburse_Owner"].includes(gl.type),
+);
+async function loadBankAccounts() {
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts());
+    bankAccounts.value = result.items
+    .filter((account: { accountType: string; isActive: boolean }) => account.accountType === "BANK" && account.isActive)
+    .map((account: { accountId: string; accountName: string }) => ({
+      accountId: account.accountId,
+      accountName: account.accountName,
+    }));
+    if (!gl.bankAccountId && bankAccounts.value.length) gl.bankAccountId = bankAccounts.value[0]!.accountId;
+  } catch (error) {
+    toast.error(userErrorMessage(error, "读取银行账户失败"));
+  }
+}
 
 const taxDeductibleEditable = computed(
   () =>
@@ -433,6 +465,10 @@ async function createGl() {
     toast.error("金额不能为 0");
     return;
   }
+  if (requiresBankAccount.value && !gl.bankAccountId) {
+    toast.error("请先添加并选择实际收付款银行账户");
+    return;
+  }
   savingGl.value = true;
   try {
     await runTelefunc(
@@ -442,6 +478,7 @@ async function createGl() {
           type: gl.type,
           description: gl.description,
           amountMyr: gl.amountMyr,
+          bankAccountId: requiresBankAccount.value ? gl.bankAccountId : undefined,
           isTaxDeductible: gl.isTaxDeductible,
         }),
       { notifyError: false },
@@ -507,5 +544,6 @@ async function exportPack() {
 
 onMounted(() => {
   void load();
+  void loadBankAccounts();
 });
 </script>

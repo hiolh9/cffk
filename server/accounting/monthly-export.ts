@@ -3,8 +3,12 @@ import { order } from "@/database/drizzle/schema";
 import { createDrizzleDb } from "@/database/drizzle";
 import { auditLog } from "@/database/drizzle/schema-accounting";
 import {
+  acctAccount,
   acctAdjustment,
   acctGeneralLedger,
+  acctJournalEntry,
+  acctJournalLine,
+  acctPersonalPurchase,
   acctPnLSnapshot,
   acctSale,
   acctSettlement,
@@ -12,6 +16,7 @@ import {
   fxMonthlyRate,
 } from "@/database/drizzle/schema-settlement";
 import { computeMonthlyPnL, pnlToCsv } from "./pnl";
+import { listAccountingAccounts } from "./accounts";
 import {
   exportSSTLocalServiceSales,
   exportDigitalGoodsLocalSales,
@@ -89,11 +94,11 @@ export async function buildMonthlyExportPack(
     rowCount: settlements.length,
     content: toCsv(
       [
-        "Settlement_ID", "Settlement_Date", "Gross_Orders_MYR_Total",
+        "Settlement_ID", "Settlement_Date", "Gateway_Account_ID", "Bank_Account_ID", "Payout_Reference", "Gross_Orders_MYR_Total",
         "Gateway_Fee_MYR", "Bank_Received_MYR", "Realised_FX_Gain_Loss", "Notes",
       ],
       settlements.map((r) => [
-        r.settlementId, r.settlementDate, r.grossOrdersMyrTotal,
+        r.settlementId, r.settlementDate, r.gatewayAccountId, r.bankAccountId, r.payoutReference, r.grossOrdersMyrTotal,
         r.gatewayFeeMyr, r.bankReceivedMyr, r.realisedFxGainLoss, r.notes,
       ]),
     ),
@@ -136,9 +141,10 @@ export async function buildMonthlyExportPack(
     filename: `${prefix}-05_general_ledger.csv`,
     rowCount: gl.length,
     content: toCsv(
-      ["Entry_ID", "Entry_Date", "Type", "Description", "Amount_MYR", "Is_Tax_Deductible", "Created_By"],
+      ["Entry_ID", "Entry_Date", "Type", "Description", "Bank_Account_ID", "Journal_Entry_ID", "Amount_MYR", "Is_Tax_Deductible", "Created_By"],
       gl.map((r) => [
-        r.entryId, r.entryDate, r.type, r.description, r.amountMyr, r.isTaxDeductible ? 1 : 0, r.createdBy,
+        r.entryId, r.entryDate, r.type, r.description, r.bankAccountId, r.journalEntryId,
+        r.amountMyr, r.isTaxDeductible ? 1 : 0, r.createdBy,
       ]),
     ),
   });
@@ -150,6 +156,74 @@ export async function buildMonthlyExportPack(
     content: toCsv(
       ["Month", "Currency", "Rate_To_MYR", "Source", "Fetched_At"],
       fx.map((r) => [r.yearMonth, r.currency, r.rateToMyr, r.source, r.fetchedAt]),
+    ),
+  });
+
+  const personalPurchases = await db
+    .select()
+    .from(acctPersonalPurchase)
+    .where(and(gte(acctPersonalPurchase.purchaseDate, from), lt(acctPersonalPurchase.purchaseDate, to)))
+    .orderBy(acctPersonalPurchase.purchaseDate);
+  files.push({
+    filename: `${prefix}-14_personal_purchases.csv`,
+    rowCount: personalPurchases.length,
+    content: toCsv(
+      [
+        "Purchase_ID", "Order_ID", "Order_No", "Supplier", "Supplier_Order_Ref", "Purchase_Date",
+        "Currency", "Original_Amount", "Exchange_Rate_To_MYR", "Actual_Amount_MYR", "Paid_By",
+        "Payment_Channel", "Bank_Account_ID", "Invoice_Ref", "Receipt_URL", "Notes", "Is_Tax_Deductible",
+        "Reimbursed_MYR", "Reimbursed_At",
+      ],
+      personalPurchases.map((r) => [
+        r.purchaseId, r.sourceOrderPk, r.orderNo, r.supplierName, r.supplierOrderRef, r.purchaseDate,
+        r.currency, r.originalAmount, r.exchangeRateToMyr, r.amountMyr, r.paidBy,
+        r.paymentChannel, r.bankAccountId, r.invoiceRef, r.receiptUrl, r.notes, r.isTaxDeductible ? 1 : 0,
+        r.reimbursementMyr, r.reimbursedAt,
+      ]),
+    ),
+  });
+
+  const journalRows = await db
+    .select({
+      entryId: acctJournalEntry.entryId,
+      entryDate: acctJournalEntry.entryDate,
+      sourceType: acctJournalEntry.sourceType,
+      sourceId: acctJournalEntry.sourceId,
+      description: acctJournalEntry.description,
+      createdBy: acctJournalEntry.createdBy,
+      accountId: acctJournalLine.accountId,
+      accountName: acctAccount.accountName,
+      debitMyr: acctJournalLine.debitMyr,
+      creditMyr: acctJournalLine.creditMyr,
+      memo: acctJournalLine.memo,
+    })
+    .from(acctJournalEntry)
+    .innerJoin(acctJournalLine, eq(acctJournalLine.entryId, acctJournalEntry.entryId))
+    .innerJoin(acctAccount, eq(acctAccount.accountId, acctJournalLine.accountId))
+    .where(and(gte(acctJournalEntry.entryDate, from), lt(acctJournalEntry.entryDate, to)))
+    .orderBy(acctJournalEntry.entryDate, acctJournalEntry.entryId);
+  files.push({
+    filename: `${prefix}-15_double_entry_journal.csv`,
+    rowCount: journalRows.length,
+    content: toCsv(
+      ["Entry_ID", "Entry_Date", "Source_Type", "Source_ID", "Description", "Account_ID", "Account_Name", "Debit_MYR", "Credit_MYR", "Memo", "Created_By"],
+      journalRows.map((r) => [
+        r.entryId, r.entryDate, r.sourceType, r.sourceId, r.description,
+        r.accountId, r.accountName, r.debitMyr, r.creditMyr, r.memo, r.createdBy,
+      ]),
+    ),
+  });
+
+  const accountRows = await listAccountingAccounts(database, to);
+  files.push({
+    filename: `${prefix}-16_account_register.csv`,
+    rowCount: accountRows.length,
+    content: toCsv(
+      ["Account_ID", "Account_Type", "Account_Name", "Provider_Key", "Currency", "Opening_Balance_MYR", "Closing_Balance_MYR", "Is_System", "Is_Active", "Notes"],
+      accountRows.map((r) => [
+        r.accountId, r.accountType, r.accountName, r.providerKey, r.currency,
+        r.openingBalanceMyr, r.balanceMyr, r.isSystem ? 1 : 0, r.isActive ? 1 : 0, r.notes,
+      ]),
     ),
   });
 

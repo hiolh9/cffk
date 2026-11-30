@@ -12,6 +12,10 @@ export {
   acctAdjustment,
   acctGeneralLedger,
   acctPnLSnapshot,
+  acctAccount,
+  acctJournalEntry,
+  acctJournalLine,
+  acctPersonalPurchase,
 } from "./schema-settlement";
 export {
   taxType,
@@ -40,7 +44,7 @@ import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk"
 import { blogPost } from "./schema-blog";
 import {
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
-  acctGeneralLedger, acctPnLSnapshot,
+  acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
 } from "./schema-settlement";
 import {
   taxType,
@@ -59,8 +63,8 @@ export const schema = {
   auditLog, invoiceSequence, accountingArchive,
   blogPost,
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
-  acctGeneralLedger, acctPnLSnapshot,
-    taxType,
+  acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
+  taxType,
   productTax,
   taxReturnBatch,
   taxReturnBatchOrder,
