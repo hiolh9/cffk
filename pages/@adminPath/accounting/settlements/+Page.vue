@@ -20,7 +20,7 @@
         <Button size="sm" variant="outline" :disabled="loadingAccounts" @click="loadAccounts">刷新账户</Button>
       </div>
       <div class="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        <div v-for="account in accounts" :key="account.accountId" class="rounded-lg border p-3">
+        <div v-for="account in displayAccounts" :key="account.accountId" class="rounded-lg border p-3">
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs text-muted-foreground">{{ account.accountType === 'BANK' ? '银行账户' : account.accountType === 'GATEWAY_CLEARING' ? '网关待结算' : '系统账户' }}</span>
             <Badge variant="outline">{{ account.currency }}</Badge>
@@ -56,7 +56,7 @@
           <div class="grid gap-3 sm:grid-cols-2">
             <div class="space-y-1">
               <label class="text-xs font-medium">收款网关账户</label>
-              <Select :model-value="form.gatewayAccountId || 'NONE'" @update:model-value="form.gatewayAccountId = $event === 'NONE' ? '' : $event">
+              <Select :model-value="form.gatewayAccountId || 'NONE'" @update:model-value="form.gatewayAccountId = $event === 'NONE' ? '' : String($event)">
                 <SelectTrigger><SelectValue placeholder="选择网关账户" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="NONE" disabled>请选择网关账户</SelectItem>
@@ -66,7 +66,7 @@
             </div>
             <div class="space-y-1">
               <label class="text-xs font-medium">到账银行账户</label>
-              <Select :model-value="form.bankAccountId || 'NONE'" @update:model-value="form.bankAccountId = $event === 'NONE' ? '' : $event">
+              <Select :model-value="form.bankAccountId || 'NONE'" @update:model-value="form.bankAccountId = $event === 'NONE' ? '' : String($event)">
                 <SelectTrigger><SelectValue placeholder="选择银行账户" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="NONE" disabled>请选择银行账户</SelectItem>
@@ -256,6 +256,8 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { toast } from "vue-sonner";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
@@ -288,6 +290,7 @@ type SaleRow = {
 const unsettled = ref<SaleRow[]>([]);
 type AccountRow = { accountId: string; accountType: string; accountName: string; providerKey: string | null; currency: string; openingBalanceMyr: number; balanceMyr: number; isSystem: boolean; isActive: boolean };
 const accounts = ref<AccountRow[]>([]);
+const displayAccounts = computed(() => accounts.value.filter((account) => account.accountType === "BANK" || account.accountType === "GATEWAY_CLEARING"));
 const loadingAccounts = ref(false);
 const creatingAccount = ref(false);
 const gatewayAccounts = computed(() => accounts.value.filter((account) => account.accountType === "GATEWAY_CLEARING" && account.isActive));
@@ -298,6 +301,9 @@ const settlements = ref<
     settlementId: string;
     settlementDate: string;
     grossOrdersMyrTotal: number;
+    gatewayAccountId: string | null;
+    bankAccountId: string | null;
+    payoutReference: string | null;
     gatewayFeeMyr: number;
     bankReceivedMyr: number;
     realisedFxGainLoss: number;
@@ -321,6 +327,9 @@ const form = reactive({
   settlementDate: new Date().toISOString().slice(0, 10),
   bankReceivedMyr: 0,
   gatewayFeeMyr: 0,
+  gatewayAccountId: "",
+  bankAccountId: "",
+  payoutReference: "",
   notes: "",
 });
 
