@@ -17,6 +17,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { acctFinancialAccount, acctGeneralLedger } from "@/database/drizzle/schema-settlement";
 import { round2 } from "@/server/accounting/fx";
+import { malaysiaMonthBounds } from "./date";
 
 export type WalletMonth = `${number}-${number}`;
 
@@ -26,9 +27,7 @@ function monthBounds(yearMonth: string): { from: Date; to: Date } {
   const y = Number(m[1]);
   const mo = Number(m[2]);
   if (mo < 1 || mo > 12) throw new Error("YEAR_MONTH_INVALID");
-  const from = new Date(Date.UTC(y, mo - 1, 1, 0, 0, 0, 0));
-  const to = new Date(Date.UTC(y, mo, 1, 0, 0, 0, 0));
-  return { from, to };
+  return malaysiaMonthBounds(y, mo);
 }
 
 function supplierMatchSql(supplierKey: string) {
