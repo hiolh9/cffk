@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, inArray, like, or } from "drizzle-orm";
-import { order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
+import { acctAccount, order, productSku, productV2, supplierBinding } from "@/database/drizzle/schema";
 import { auditLog } from "@/database/drizzle/schema-accounting";
 import { appError } from "@/lib/app-error";
 import { telefuncAction } from "@/server/telefunc-action";
@@ -176,9 +176,19 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   skipValidate?: boolean;
   customerIpCountry?: string | null;
   cardIssuingCountry?: string | null;
+  bankAccountId?: string | null;
 }) => {
   const { database, db, user, runtime } = await requireAdminSecure();
   if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+  const bankAccountId = input.bankAccountId?.trim() || "";
+  if (bankAccountId) {
+    const [bank] = await db.select({
+      accountId: acctAccount.accountId,
+      accountType: acctAccount.accountType,
+      isActive: acctAccount.isActive,
+    }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+    if (!bank || bank.accountType !== "BANK" || !bank.isActive) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_INVALID");
+  }
   const email = normalizeAdminContactEmail(input.contactEmail);
   const [sku] = await db
     .select({
@@ -253,6 +263,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
       buyerFormValuesJson: Object.keys(buyerFormValues).length ? JSON.stringify(buyerFormValues) : null,
       paymentProvider: "MANUAL_BANK",
       paymentChannel: "DIRECT_TRANSFER",
+      depositBankAccountId: bankAccountId || null,
       paymentMethodKind: "DIRECT_TRANSFER",
       paymentFeeCents: 0,
       fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
@@ -284,7 +295,7 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     action: "MANUAL_BANK_ORDER_CREATED",
     entityType: "order",
     entityId: String(created.id),
-    after: { orderNo, invoiceNo, amount, email, productTaxCategory, ipCountry },
+    after: { orderNo, invoiceNo, amount, email, productTaxCategory, ipCountry, depositBankAccountId: bankAccountId || null },
   });
   try {
     await recordAcctSaleFromPaidOrder(database, created.id);
