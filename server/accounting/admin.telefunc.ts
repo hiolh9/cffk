@@ -18,6 +18,7 @@ import { ensureOrderInvoiceSnapshot } from "./invoice";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
 import {
   recordPrepaymentTopup,
+  recordPrepaymentTopupFromOwnerClearing,
   recordSupplierWalletRefund,
   recordPlatformFeeFromWallet,
   buildStatementWithOpening,
@@ -399,21 +400,21 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   description?: string;
   processingFeeMyr?: number;
   paymentChannel?: string;
-  fundedBy?: "company" | "owner";
+  fundedBy?: "company" | "owner" | "owner-clearing";
 }) => {
   const { database, user } = await requireAdminSecure();
   if (!input?.invoiceRef?.trim()) appError("VALIDATION_FAILED");
   if (!Number.isFinite(input.amountMyr) || input.amountMyr <= 0) appError("VALIDATION_FAILED");
   const supplierKey = (input.supplierKey || "moogold").trim().toLowerCase();
   if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey)) appError("VALIDATION_FAILED");
-  if (input.fundedBy !== undefined && input.fundedBy !== "company" && input.fundedBy !== "owner") {
+  if (input.fundedBy !== undefined && !["company", "owner", "owner-clearing"].includes(input.fundedBy)) {
     appError("VALIDATION_FAILED");
   }
   const fee = Number(input.processingFeeMyr) || 0;
   if (fee < 0) appError("VALIDATION_FAILED");
   const entryDate = input.entryDate ? new Date(input.entryDate) : new Date();
   if (Number.isNaN(entryDate.getTime())) appError("DATE_INVALID");
-  const result = await recordPrepaymentTopup(database, {
+  const topupInput = {
     entryDate,
     amountMyr: input.amountMyr,
     invoiceRef: input.invoiceRef.trim(),
@@ -421,9 +422,14 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
     description: input.description,
     processingFeeMyr: fee > 0 ? fee : undefined,
     paymentChannel: input.paymentChannel?.trim() || undefined,
-    fundedBy: input.fundedBy ?? "company",
     createdBy: user.id,
-  });
+  };
+  const result = input.fundedBy === "owner-clearing"
+    ? await recordPrepaymentTopupFromOwnerClearing(database, topupInput)
+    : await recordPrepaymentTopup(database, {
+      ...topupInput,
+      fundedBy: input.fundedBy ?? "company",
+    });
   await writeAuditLog(database, {
     actorUserId: user.id,
     action: "SUPPLIER_PREPAYMENT_TOPUP",

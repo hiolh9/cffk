@@ -11,7 +11,7 @@ export const acctAccount = sqliteTable(
     accountId: text("accountId").primaryKey(),
     accountType: text("accountType", {
       enum: [
-        "BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CURRENT",
+        "BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CURRENT", "OWNER_CLEARING",
         "SALES_REVENUE", "SALES_DISCOUNT", "COGS", "GATEWAY_FEE",
         "OPERATING_EXPENSE", "OTHER_INCOME", "FX_GAIN", "FX_LOSS",
       ],

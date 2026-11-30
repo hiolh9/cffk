@@ -3,14 +3,41 @@
     <div>
       <h1 class="text-xl font-bold">Supplier prepaid wallet</h1>
       <p class="mt-1 text-sm text-muted-foreground">
-        记录供应商预存充值、老板个人垫付充值及平台费，并生成钱包对账单 / COGS CSV。退款请在「供应商账号」页面对应账号中登记。
+        记录供应商预存充值、Owner Clearing（公司转入私人户口的待核销款）、老板个人垫款及平台费，并生成钱包对账单 / COGS CSV。
       </p>
     </div>
 
     <section class="space-y-3 rounded-xl border p-4">
-      <h2 class="font-semibold">1. 记录充值 (Top-up)</h2>
-      <p v-if="topup.fundedBy === 'company'" class="text-xs text-muted-foreground">公司银行实付 = 充值金额 + 渠道手续费。钱包只增加充值金额；手续费单独记为费用（MYR）。</p>
-      <p v-else class="text-xs text-muted-foreground">老板个人账户支付充值及所填手续费。充值增加预付款资产和 Owner Advance 负债；手续费另记为个人垫付费用。</p>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="font-semibold">1. 记录公司转入私人户口（Owner Clearing）</h2>
+        <span class="text-sm font-semibold tabular-nums">待核销余额：RM {{ ownerClearingBalanceMyr.toFixed(2) }}</span>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        公司银行转账给你、只是暂时由私人户口代付业务供应商时，先在这里登记。它只把 Business Bank 转成 Owner Clearing，不记 Owner Drawing，也不记 Owner Advance。
+      </p>
+      <div class="grid gap-2 sm:grid-cols-2">
+        <label class="grid gap-1 text-sm">转账日期<input v-model="clearingTransfer.date" type="date" class="h-9 rounded-md border px-2" /></label>
+        <label class="grid gap-1 text-sm">转出公司银行
+          <select v-model="clearingTransfer.bankAccountId" class="h-9 rounded-md border bg-background px-2">
+            <option value="" disabled>选择实际扣款的公司银行</option>
+            <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+          </select>
+        </label>
+        <label class="grid gap-1 text-sm">转账金额 MYR（块）<input v-model.number="clearingTransfer.amount" type="number" step="0.01" min="0.01" class="h-9 rounded-md border px-2" placeholder="例如 1000.00" /></label>
+        <label class="grid gap-1 text-sm">银行流水参考编号<input v-model="clearingTransfer.reference" class="h-9 rounded-md border px-2" placeholder="填写公司银行转出记录的 Reference" /></label>
+        <label class="grid gap-1 text-sm sm:col-span-2">备注 / 转入哪个私人户口（可选）<input v-model="clearingTransfer.notes" class="h-9 rounded-md border px-2" placeholder="例如转入个人 Maybank，仅用于支付 MooGold" /></label>
+      </div>
+      <button type="button" class="rounded-lg border px-3 py-2 text-sm font-medium" :disabled="busy || !bankAccounts.length" @click="saveOwnerClearingTransfer">
+        记录公司转款
+      </button>
+      <p v-if="!bankAccounts.length" class="text-xs text-destructive">尚未建立公司银行账户，请先在会计账户中建立 BANK 账户。</p>
+    </section>
+
+    <section class="space-y-3 rounded-xl border p-4">
+      <h2 class="font-semibold">2. 记录供应商钱包充值 (Top-up)</h2>
+      <p v-if="topup.fundedBy === 'company'" class="text-xs text-muted-foreground">直接由公司银行账户支付供应商充值和手续费；钱包只增加充值金额，手续费单独记为费用。</p>
+      <p v-else-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">真正使用你原有的个人资金充值：增加供应商预付款资产，同时增加 Owner Advance；手续费也作为个人垫付费用。</p>
+      <p v-else class="text-xs text-muted-foreground">使用上面已登记的公司转款余额支付供应商充值和手续费：系统会记录正常 Prepayment，并核销 Owner Clearing，不会增加 Owner Advance。</p>
       <div class="grid gap-2 sm:grid-cols-2">
         <label class="grid gap-1 text-sm">日期<input v-model="topup.date" type="date" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">充值金额 MYR（块）<input v-model.number="topup.amount" type="number" step="0.01" min="0" class="h-9 rounded-md border px-2" placeholder="1000.00" /></label>
@@ -18,7 +45,8 @@
         <label class="grid gap-1 text-sm">实际付款人
           <select v-model="topup.fundedBy" class="h-9 rounded-md border bg-background px-2">
             <option value="company">公司账户付款</option>
-            <option value="owner">老板个人账户垫付</option>
+            <option value="owner">老板个人资金垫付（增加 Owner Advance）</option>
+            <option value="owner-clearing">公司资金已转入私人户口（使用 Owner Clearing）</option>
           </select>
         </label>
         <label class="grid gap-1 text-sm">付款渠道
@@ -44,7 +72,7 @@
     </section>
 
     <section class="space-y-3 rounded-xl border p-4">
-      <h2 class="font-semibold">2. 平台 / 会员费 (非 COGS)</h2>
+      <h2 class="font-semibold">3. 平台 / 会员费 (非 COGS)</h2>
       <div class="grid gap-2 sm:grid-cols-2">
         <label class="grid gap-1 text-sm">日期<input v-model="fee.date" type="date" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">金额 MYR（块）<input v-model.number="fee.amount" type="number" step="0.01" class="h-9 rounded-md border px-2" /></label>
@@ -62,7 +90,7 @@
     </section>
 
     <section class="space-y-3 rounded-xl border p-4">
-      <h2 class="font-semibold">3. 月度对账单</h2>
+      <h2 class="font-semibold">4. 月度对账单</h2>
       <div class="grid gap-2 sm:grid-cols-3">
         <label class="grid gap-1 text-sm">月份<input v-model="stmt.ym" type="month" class="h-9 rounded-md border px-2" /></label>
         <label class="grid gap-1 text-sm">手动期初余额（留空自动结转）<input v-model.number="stmt.opening" type="number" step="0.01" class="h-9 rounded-md border px-2" placeholder="自动计算" /></label>
@@ -94,15 +122,29 @@ import {
   onGetSupplierWalletStatement,
   onExportSupplierCogsCsv,
 } from "@/server/accounting/admin.telefunc";
+import { onCreateOwnerClearingTransfer, onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
 
 const busy = ref(false);
 const stmtText = ref("");
+const bankAccounts = ref<Array<{ accountId: string; accountName: string }>>([]);
+const ownerClearingBalanceMyr = ref(0);
+function localDateToday() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+const clearingTransfer = reactive({
+  date: localDateToday(),
+  bankAccountId: "",
+  amount: 0,
+  reference: "",
+  notes: "",
+});
 
 type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
 
-const topup = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" });
+const topup = reactive({ date: localDateToday(), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" | "owner-clearing" });
 const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
@@ -143,9 +185,49 @@ async function loadSuppliers() {
   }
 }
 
+async function loadAccountingAccounts() {
+  try {
+    const result = await runTelefunc(() => onListAcctAccounts(), { errorMessage: "读取会计账户失败" });
+    bankAccounts.value = result.items
+      .filter((item) => item.accountType === "BANK" && item.isActive)
+      .map((item) => ({ accountId: item.accountId, accountName: item.accountName }));
+    ownerClearingBalanceMyr.value = Number(result.items.find((item) => item.accountType === "OWNER_CLEARING")?.balanceMyr ?? 0);
+    if (!bankAccounts.value.some((item) => item.accountId === clearingTransfer.bankAccountId)) {
+      clearingTransfer.bankAccountId = bankAccounts.value[0]?.accountId ?? "";
+    }
+  } catch {
+    bankAccounts.value = [];
+    ownerClearingBalanceMyr.value = 0;
+  }
+}
+
 onMounted(() => {
   loadSuppliers();
+  void loadAccountingAccounts();
 });
+
+async function saveOwnerClearingTransfer() {
+  if (!clearingTransfer.bankAccountId || !Number.isFinite(clearingTransfer.amount) || clearingTransfer.amount <= 0 || !clearingTransfer.reference.trim()) {
+    toast.error("请填写公司转出银行、正数金额和银行流水参考编号");
+    return;
+  }
+  busy.value = true;
+  try {
+    await runTelefunc(() => onCreateOwnerClearingTransfer({
+      bankAccountId: clearingTransfer.bankAccountId,
+      amountMyr: clearingTransfer.amount,
+      transferDate: clearingTransfer.date,
+      bankReference: clearingTransfer.reference.trim(),
+      notes: clearingTransfer.notes.trim() || undefined,
+    }), { successMessage: "公司转入私人户口的款项已记入 Owner Clearing（待核销款）" });
+    clearingTransfer.amount = 0;
+    clearingTransfer.reference = "";
+    clearingTransfer.notes = "";
+    await loadAccountingAccounts();
+  } finally {
+    busy.value = false;
+  }
+}
 
 async function saveTopup() {
   busy.value = true;
@@ -161,8 +243,15 @@ async function saveTopup() {
           paymentChannel: topup.channel || undefined,
           fundedBy: topup.fundedBy,
         }),
-      { successMessage: topup.fundedBy === "owner" ? "个人垫付充值已记账（预付款 + Owner Advance）" : "公司充值已记入供应商预付款" },
+      { successMessage:
+        topup.fundedBy === "owner"
+          ? "个人垫付充值已记账（预付款 + Owner Advance）"
+          : topup.fundedBy === "owner-clearing"
+            ? "已记录正常 Prepayment，并核销 Owner Clearing（没有新增 Owner Advance）"
+            : "公司充值已记入供应商预付款",
+      },
     );
+    await loadAccountingAccounts();
   } finally {
     busy.value = false;
   }

@@ -17,10 +17,11 @@ import {
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
-import { createAccountingAccount, listAccountingAccounts, createPersonalPurchase, listPersonalPurchases, reimbursePersonalPurchase } from "./accounts";
+import { createAccountingAccount, createOwnerClearingTransfer, ensureSystemAccount, listAccountingAccounts, createPersonalPurchase, listPersonalPurchases, reimbursePersonalPurchase } from "./accounts";
 
 export const onListAcctAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
+  await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
   const items = await listAccountingAccounts(database);
   return { items };
 });
@@ -51,6 +52,37 @@ export const onCreateAcctAccount = telefuncAction(async (input: {
     if (message.startsWith("ACCOUNT_")) appError(message as never);
     throw cause;
   }
+});
+
+
+export const onCreateOwnerClearingTransfer = telefuncAction(async (input: {
+  bankAccountId: string;
+  amountMyr: number;
+  transferDate: string;
+  bankReference: string;
+  notes?: string;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const transferDate = new Date(input.transferDate);
+  if (Number.isNaN(transferDate.getTime())) appError("DATE_INVALID");
+  if (!Number.isFinite(input.amountMyr) || input.amountMyr <= 0) appError("VALIDATION_FAILED");
+  if (!input.bankReference?.trim()) appError("VALIDATION_FAILED");
+  const result = await createOwnerClearingTransfer(database, {
+    bankAccountId: input.bankAccountId,
+    amountMyr: input.amountMyr,
+    transferDate,
+    bankReference: input.bankReference,
+    notes: input.notes,
+    createdBy: adminUserId,
+  });
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "OWNER_CLEARING_TRANSFER_CREATE",
+    entityType: "acctJournalEntry",
+    entityId: result.journalEntryId,
+    after: result,
+  });
+  return result;
 });
 
 export const onListUnsettledAcctSales = telefuncAction(async () => {

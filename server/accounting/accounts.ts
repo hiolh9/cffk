@@ -22,6 +22,7 @@ const SYSTEM_ACCOUNTS = [
   ["SYS-FX-GAIN", "FX_GAIN", "Realised FX Gain"],
   ["SYS-FX-LOSS", "FX_LOSS", "Realised FX Loss"],
   ["SYS-OWNER-CURRENT", "OWNER_CURRENT", "Owner Current Account"],
+  ["SYS-OWNER-CLEARING", "OWNER_CLEARING", "Owner Clearing — Funds Held by Owner"],
 ] as const;
 
 function makeId(prefix: string) {
@@ -219,7 +220,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
   }, 0));
 
   return accounts.map((account) => {
-    const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
+    const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CLEARING", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
     const movement = netByAccount.get(account.accountId) ?? 0;
     const signedMovement = debitNormal ? movement : -movement;
     const openingIsEffective = !asOfDate || !account.openingBalanceDate || account.openingBalanceDate < asOfDate;
@@ -343,6 +344,78 @@ export async function createBankTransfer(
     toBankAccountId: toId,
     amountMyr,
   };
+}
+
+
+/**
+ * Record business money transferred to the proprietor's personal account
+ * solely to make business payments. This is an asset reclassification:
+ * Dr Owner Clearing / Cr Business Bank — not Owner Drawing or Owner Advance.
+ * The bank reference is the idempotency key within the source bank account.
+ */
+export async function createOwnerClearingTransfer(
+  database: D1Database,
+  input: {
+    bankAccountId: string;
+    amountMyr: number;
+    transferDate: Date;
+    bankReference: string;
+    notes?: string | null;
+    createdBy?: string | null;
+  },
+) {
+  const bankId = input.bankAccountId.trim();
+  const amountMyr = round2(Number(input.amountMyr));
+  const reference = input.bankReference.trim();
+  if (!bankId) throw new Error("OWNER_CLEARING_BANK_REQUIRED");
+  if (!Number.isFinite(amountMyr) || amountMyr <= 0) throw new Error("OWNER_CLEARING_AMOUNT_INVALID");
+  if (Number.isNaN(input.transferDate.getTime())) throw new Error("OWNER_CLEARING_DATE_INVALID");
+  if (!reference || reference.length > 200) throw new Error("OWNER_CLEARING_REFERENCE_REQUIRED");
+
+  const db = createDrizzleDb(database);
+  const [bank] = await db.select().from(acctAccount)
+    .where(eq(acctAccount.accountId, bankId)).limit(1);
+  if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+    throw new Error("OWNER_CLEARING_BANK_INVALID");
+  }
+
+  const clearingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+  const sourceId = bankId + ":" + reference.toLowerCase();
+  const [existing] = await db.select({ entryId: acctJournalEntry.entryId })
+    .from(acctJournalEntry)
+    .where(and(
+      eq(acctJournalEntry.sourceType, "OWNER_CLEARING_TRANSFER"),
+      eq(acctJournalEntry.sourceId, sourceId),
+    )).limit(1);
+
+  if (existing) {
+    const lines = await db.select().from(acctJournalLine)
+      .where(eq(acctJournalLine.entryId, existing.entryId));
+    const clearingLine = lines.find((line) => line.accountId === clearingAccountId);
+    const bankLine = lines.find((line) => line.accountId === bankId);
+    const matches = Boolean(
+      clearingLine && bankLine &&
+      Math.abs(Number(clearingLine.debitMyr) - amountMyr) < 0.009 &&
+      Number(clearingLine.creditMyr) === 0 &&
+      Math.abs(Number(bankLine.creditMyr) - amountMyr) < 0.009 &&
+      Number(bankLine.debitMyr) === 0
+    );
+    if (!matches) throw new Error("OWNER_CLEARING_TRANSFER_REFERENCE_REUSED");
+    return { transferId: sourceId, journalEntryId: existing.entryId, amountMyr, alreadyRecorded: true };
+  }
+
+  const result = await writeBalancedJournal(database, {
+    entryDate: input.transferDate,
+    sourceType: "OWNER_CLEARING_TRANSFER",
+    sourceId,
+    description: "Business funds transferred to owner-held clearing — " + reference,
+    createdBy: input.createdBy,
+    lines: [
+      { accountId: clearingAccountId, debitMyr: amountMyr, memo: input.notes?.trim() || "Business funds temporarily held in proprietor's personal account" },
+      { accountId: bankId, creditMyr: amountMyr, memo: "Business bank transfer " + reference },
+    ],
+  });
+  return { transferId: sourceId, journalEntryId: result.entryId, amountMyr, alreadyRecorded: result.alreadyRecorded };
 }
 
 export async function recordPaidSaleJournal(

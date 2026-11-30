@@ -117,9 +117,27 @@
 
 **预存款对账** → `/{adminPath}/accounting/wallet`
 
-1. 充值金额（块）+ 渠道手续费（块）+ Invoice # + 供应商下拉 → **保存充值**  
-2. 会员费 → **保存平台费**（不是 COGS）  
-3. 月份 + 期初 → **生成对账单** / **导出 COGS CSV**  
+### A. 公司先转钱到你的私人户口，再由私人户口代付
+
+1. 在最上方 **「记录公司转入私人户口（Owner Clearing）」**，选择实际转出公司银行、日期、金额和银行流水 Reference。
+2. 这一步只记录：Dr Owner Clearing / Cr Business Bank。不会记 Owner Drawing，也不会记 Owner Advance。
+3. 当你之后用私人户口实际充值供应商时，在 **「记录供应商钱包充值」** 选择 **「公司资金已转入私人户口（使用 Owner Clearing）」**。
+4. 填供应商实际充值金额、手续费、Invoice #、供应商和日期。系统会记录正常 **Prepayment**，并 Dr Supplier Prepaid / Cr Owner Clearing；手续费另记费用并减少 Clearing。
+5. 「待核销余额」= 公司已转给你、但尚未用于业务付款的余额。充值后会自动减少；余额不足时系统拒绝记账。
+6. 每笔公司转款保存银行流水；每笔供应商充值保存供应商 Invoice / 订单凭证，方便逐笔核对。
+
+**例子：** 公司转 RM1,000 到你的私人户口：Dr Owner Clearing RM1,000 / Cr Business Bank RM1,000。随后私人户口支付 MooGold RM600，手续费 RM1.50：系统记录 Prepayment RM600、费用 RM1.50，并把 Owner Clearing 核销 RM601.50。剩余 Owner Clearing RM398.50。
+
+### B. 其他充值来源
+
+- **公司银行直接支付供应商：** 选择「公司账户付款」。
+- **真正使用你原有的私人资金垫付：** 选择「老板个人资金垫付（增加 Owner Advance）」；不要选择 Owner Clearing。
+- 同一张供应商凭证若部分来自 Owner Clearing、部分来自独立个人资金，请拆成两笔金额分别记录，避免把资金来源混在一起。
+
+### C. 会员费与月结
+
+1. 会员费 → **保存平台费**（不是 COGS）。
+2. 月份 + 期初 → **生成对账单** / **导出 COGS CSV**。  
 
 Invoice PDF 自行从邮箱下载存档。
 
@@ -139,7 +157,7 @@ Invoice PDF 自行从邮箱下载存档。
 
 **例子：** 淘宝采购 CNY 30，实际折算及扣款 RM19.50。系统记录 COGS RM19.50、Owner Current Account RM19.50。公司之后还你 RM19.50，只清偿 Owner Current Account，不再增加费用。
 
-**注意：** 如果个人资金是给 MooGold 供应商钱包充值，而不是为某一顾客订单直接购买，不要用这里；应走 **预存款对账** 的「个人资金垫付」流程。API 消耗时才确认对应订单 COGS。
+**注意：** 如果公司先把业务资金转到你的私人户口，再由你代付 MooGold，不要选「个人资金垫付」。应先建立 Owner Clearing 转款，再用 Owner Clearing 余额记录供应商 Prepayment。只有真正来自你自有资金的充值才使用「老板个人资金垫付」。API 消耗时才确认对应订单 COGS。
 
 MooGold API 一般自动写 COGS；异常去 **供应商订单** 重试。
 ---
