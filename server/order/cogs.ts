@@ -187,6 +187,17 @@ export async function recordPersonalOrderCogs(
   const orderKey = (paidOrder.invoiceNo || paidOrder.orderNo).trim();
   const description = (input.description?.trim() ||
     `Personal Taobao purchase for customer order ${orderKey}`).slice(0, 450);
+  // Adopt one matching legacy manual COGS row rather than creating a second
+  // expense when the same Taobao purchase was previously recorded by hand.
+  const legacyMatches = await db.select({
+    entryId: acctGeneralLedger.entryId,
+  }).from(acctGeneralLedger).where(and(
+    eq(acctGeneralLedger.type, "Cogs_Personal_Advance"),
+    isNull(acctGeneralLedger.relatedOrderPk),
+    like(acctGeneralLedger.description, `%${orderKey}%`),
+  )).limit(3);
+  if (legacyMatches.length > 1) throw new Error("COGS_MULTIPLE_LEGACY_ENTRIES");
+  const entryId = legacyMatches[0]?.entryId ?? `OWNER-COGS-${input.orderId}`;
   const orderCogs = await setOrderCogs(database, {
     orderId: input.orderId,
     cogsAmountMyr: myr,
@@ -200,17 +211,7 @@ export async function recordPersonalOrderCogs(
   const exchangeRate = orderCogs.exchangeRateUsed != null
     ? Number(orderCogs.exchangeRateUsed)
     : null;
-  // Adopt one matching legacy manual COGS row rather than creating a second
-  // expense when the same Taobao purchase was previously recorded by hand.
-  const legacyMatches = await db.select({
-    entryId: acctGeneralLedger.entryId,
-  }).from(acctGeneralLedger).where(and(
-    eq(acctGeneralLedger.type, "Cogs_Personal_Advance"),
-    isNull(acctGeneralLedger.relatedOrderPk),
-    like(acctGeneralLedger.description, `%${orderKey}%`),
-  )).limit(3);
-  if (legacyMatches.length > 1) throw new Error("COGS_MULTIPLE_LEGACY_ENTRIES");
-  const entryId = legacyMatches[0]?.entryId ?? `OWNER-COGS-${input.orderId}`;
+
   const now = new Date();
   await db.insert(acctGeneralLedger).values({
     entryId,
