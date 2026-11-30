@@ -39,7 +39,7 @@
       <DialogContent class="max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain">
         <DialogHeader>
           <DialogTitle>手动开单（银行直转）</DialogTitle>
-          <DialogDescription>手续费强制为 0。保存后标记已支付并自动履约（含供应商 API）。</DialogDescription>
+          <DialogDescription>手续费强制为 0。订单会立即记为已收款；可以选择自动 API 发货或由你去供应商后台手动充值。</DialogDescription>
         </DialogHeader>
         <div class="grid gap-3">
           <div class="grid gap-2">
@@ -111,7 +111,7 @@
         </div>
         <DialogFooter class="sticky bottom-0 z-10 border-t bg-background pt-3">
           <Button variant="outline" @click="manualOpen = false">取消</Button>
-          <Button  :disabled="saving || !manual.productSkuId || !manual.bankAccountId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : "确认开单并发货" }}</Button>
+          <Button  :disabled="saving || !manual.productSkuId || !manual.bankAccountId || loadingManualFields" @click="createManual">{{ saving ? "开单中..." : manual.fulfillmentMode === "MANUAL" ? "确认开单（稍后人工充值）" : "确认开单并自动履约" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -129,9 +129,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { runTelefunc } from "@/lib/telefunc-client";
+import { runTelefunc } from "@/lib/telefunc-client";\nimport { createStoredZip } from "@/lib/zip-store";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
-import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
+import { onCreateManualBankOrder, onExportAccountingCsv, onExportMonthlyAccountingPack, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";\nimport { onGetReceiptProfile, onSaveReceiptProfile } from "@/server/accounting/receipt.admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
 type ManualSkuOption = Awaited<ReturnType<typeof onSearchManualBankOrderSkus>>["items"][number];
@@ -355,5 +355,59 @@ async function createManual() {
   }
 }
 
-onMounted(load);
+async function downloadMonthlyArchive() {
+  monthlyDownloading.value = true;
+  try {
+    const pack = await runTelefunc(
+      () => onExportMonthlyAccountingPack({ yearMonth: exportYearMonth.value }),
+      { errorMessage: "生成月度归档包失败" },
+    );
+    const blob = createStoredZip(pack.files.map((file: { filename: string; content: string }) => ({
+      filename: file.filename,
+      content: file.content,
+    })));
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `Sparkpay-${pack.yearMonth}-accounting-pack.zip`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  } finally {
+    monthlyDownloading.value = false;
+  }
+}
+
+async function loadReceiptProfile() {
+  profileLoading.value = true;
+  try {
+    const result = await runTelefunc(() => onGetReceiptProfile(), { errorMessage: "读取商家资料失败" });
+    if (result.profile) {
+      receiptProfile.businessName = result.profile.businessName || "";
+      receiptProfile.registrationNo = result.profile.registrationNo || "";
+      receiptProfile.tin = result.profile.tin || "";
+      receiptProfile.businessAddress = result.profile.businessAddress || "";
+      receiptProfile.businessEmail = result.profile.businessEmail || "";
+      receiptProfile.businessPhone = result.profile.businessPhone || "";
+      receiptProfile.sstRegistrationNo = result.profile.sstRegistrationNo || "";
+    }
+  } finally {
+    profileLoading.value = false;
+  }
+}
+
+async function saveReceiptProfile() {
+  profileSaving.value = true;
+  try {
+    await runTelefunc(() => onSaveReceiptProfile({ ...receiptProfile }), { successMessage: "商家抬头资料已保存" });
+  } finally {
+    profileSaving.value = false;
+  }
+}
+
+onMounted(() => {
+  void load();
+  void loadReceiptProfile();
+});
 </script>
