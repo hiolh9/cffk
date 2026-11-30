@@ -9,7 +9,7 @@ import {
   acctSettlementOrder,
 } from "@/database/drizzle/schema-settlement";
 import { resolveTransactionFxRate, round2 } from "./fx";
-import { ensureGatewayClearingAccount, ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
+import { ensureGatewayClearingAccount, ensureSystemAccount, recordPaidSaleJournal } from "./accounts";
 import { ensureSystemAccount, recordPaidSaleJournal, writeBalancedJournal } from "./accounts";
 
 export type AcctSaleStatus = "Success" | "Refunded" | "Voided";
@@ -218,33 +218,16 @@ export async function createAcctSettlement(
     || `SET-${new Date(input.settlementDateMs).toISOString().slice(0, 7).replace("-", "")}-${String(Date.now()).slice(-4)}`;
 
   const now = new Date();
-  await db.insert(acctSettlement).values({
-    settlementId,
-    settlementDate: new Date(input.settlementDateMs),
-    gatewayAccountId,
-    bankAccountId,
-    payoutReference: input.payoutReference?.trim() || null,
-    grossOrdersMyrTotal: totals.grossOrdersMyrTotal,
-    gatewayFeeMyr: totals.gatewayFeeMyr,
-    bankReceivedMyr: totals.bankReceivedMyr,
-    realisedFxGainLoss: totals.realisedFxGainLoss,
-    notes: input.notes?.trim() || null,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  for (const orderId of orderIds) {
-    await db.insert(acctSettlementOrder).values({ settlementId, orderId });
-  }
-
-  const [bankAccountIdSystem, gatewayFeeAccountId, fxGainAccountId, fxLossAccountId] = await Promise.all([
-    Promise.resolve(bankAccountId),
+  const [gatewayFeeAccountId, fxGainAccountId, fxLossAccountId] = await Promise.all([
     ensureSystemAccount(database, "SYS-GATEWAY-FEE"),
     ensureSystemAccount(database, "SYS-FX-GAIN"),
     ensureSystemAccount(database, "SYS-FX-LOSS"),
   ]);
+
+  const journalEntryId = `JRN-SET-${settlementId}`;
+  const payoutRef = input.payoutReference?.trim() || settlementId;
   const journalLines = [
-    { accountId: bankAccountIdSystem, debitMyr: totals.bankReceivedMyr, memo: "Net payout received by bank" },
+    { accountId: bankAccountId, debitMyr: totals.bankReceivedMyr, memo: "Net payout received by bank" },
     ...(totals.gatewayFeeMyr > 0 ? [{ accountId: gatewayFeeAccountId, debitMyr: totals.gatewayFeeMyr, memo: "Gateway processing fee" }] : []),
     { accountId: gatewayAccountId, creditMyr: totals.grossOrdersMyrTotal, memo: "Clear settled customer receipts" },
     ...(totals.realisedFxGainLoss > 0
@@ -253,15 +236,29 @@ export async function createAcctSettlement(
         ? [{ accountId: fxLossAccountId, debitMyr: Math.abs(totals.realisedFxGainLoss), memo: "Settlement FX loss" }]
         : []),
   ];
-  await writeBalancedJournal(database, {
-    entryId: `JRN-SET-${settlementId}`,
-    entryDate: new Date(input.settlementDateMs),
-    sourceType: "GATEWAY_PAYOUT",
-    sourceId: settlementId,
-    description: `Gateway payout ${input.payoutReference?.trim() || settlementId}`,
-    createdBy: input.createdBy,
-    lines: journalLines,
-  });
+  const debitTotal = round2(journalLines.reduce((sum, line) => sum + (line.debitMyr ?? 0), 0));
+  const creditTotal = round2(journalLines.reduce((sum, line) => sum + (line.creditMyr ?? 0), 0));
+  if (Math.abs(debitTotal - creditTotal) > 0.009) throw new Error("JOURNAL_NOT_BALANCED");
+
+  const statements = [
+    database.prepare(
+      "INSERT INTO acctSettlement (settlementId, settlementDate, gatewayAccountId, bankAccountId, payoutReference, grossOrdersMyrTotal, gatewayFeeMyr, bankReceivedMyr, realisedFxGainLoss, notes, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      settlementId, input.settlementDateMs, gatewayAccountId, bankAccountId, payoutRef === settlementId ? null : payoutRef,
+      totals.grossOrdersMyrTotal, totals.gatewayFeeMyr, totals.bankReceivedMyr, totals.realisedFxGainLoss,
+      input.notes?.trim() || null, now.getTime(), now.getTime(),
+    ),
+    ...orderIds.map((orderId) => database.prepare(
+      "INSERT INTO acctSettlementOrder (settlementId, orderId) VALUES (?, ?)",
+    ).bind(settlementId, orderId)),
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, input.settlementDateMs, "GATEWAY_PAYOUT", settlementId, `Gateway payout ${payoutRef}`, now.getTime(), input.createdBy ?? null),
+    ...journalLines.map((line) => database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
+    ).bind(journalEntryId, line.accountId, line.debitMyr ?? 0, line.creditMyr ?? 0, line.memo)),
+  ];
+  await database.batch(statements);
 
   return { settlementId, ...totals };
 }
