@@ -10,8 +10,9 @@ import { deliverPaidOrder } from "@/server/order/service";
 import { generateOrderNo } from "@/server/order/order-number";
 import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
 import { writeAuditLog } from "./audit";
-import { recordAcctSaleFromPaidOrder } from "./settlement";
-import { ensureOrderInvoiceNo } from "./invoice";
+import { PaymentFlowService } from "@/server/payment/flow-service";
+import { ensureOrderDocuments } from "./documents";
+import { buildMonthlyDocumentPack } from "./document-export";
 import { ledgerToCsv, listLedgerRows } from "./ledger";
 import { normalizeAdminContactEmail, assertAdminSupplierValidate } from "@/server/order/admin-validate";
 import {
@@ -121,20 +122,8 @@ export const onSearchManualBankOrderSkus = telefuncAction(async (input: { query?
     .where(and(...conditions))
     .orderBy(asc(productV2.name), asc(productSku.sort), asc(productSku.id))
     .limit(Math.min(100, input.limit ?? 50));
-  const supplierSkuIds = items
-    .filter((item) => item.fulfillmentSource === "SUPPLIER")
-    .map((item) => item.id);
-  if (!supplierSkuIds.length) return { items };
-  const bindings = await db.select({ productSkuId: supplierBinding.productSkuId })
-    .from(supplierBinding)
-    .where(and(
-      inArray(supplierBinding.productSkuId, supplierSkuIds),
-      eq(supplierBinding.enabled, true),
-    ));
-  const enabledSupplierSkuIds = new Set(bindings.map((binding) => binding.productSkuId));
-  return {
-    items: items.filter((item) => item.fulfillmentSource !== "SUPPLIER" || enabledSupplierSkuIds.has(item.id)),
-  };
+  // Manual portal fulfillment must remain selectable even when no API binding exists.
+  return { items };
 });
 
 export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { productSkuId: number }) => {
@@ -151,12 +140,6 @@ export const onGetManualBankOrderBuyerFields = telefuncAction(async (input: { pr
     .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
   if (!record) appError("PRODUCT_SKU_NOT_AVAILABLE");
-  if (record.fulfillmentSource === "SUPPLIER") {
-    const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
-      .where(and(eq(supplierBinding.productSkuId, input.productSkuId), eq(supplierBinding.enabled, true)))
-      .limit(1);
-    if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
-  }
   const buyerFormJson = resolveSupplierBuyerFormJson(record.skuBuyerFormJson, record.productBuyerFormJson);
   return {
     productName: record.productName,
@@ -177,11 +160,22 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   customerIpCountry?: string | null;
   cardIssuingCountry?: string | null;
   bankAccountId?: string | null;
+  paymentReference?: string | null;
+  paymentStatus?: "PAID" | "UNPAID";
+  fulfillmentMode?: "AUTOMATIC" | "MANUAL";
 }) => {
   const { database, db, user, runtime } = await requireAdminSecure();
-  if (!input?.productSkuId || !input?.quantity || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+  if (!input?.productSkuId || !Number.isSafeInteger(input.quantity) || input.quantity < 1) appError("ORDER_INPUT_INVALID");
+
+  const paymentStatus = input.paymentStatus ?? "PAID";
+  const fulfillmentMode = input.fulfillmentMode ?? "AUTOMATIC";
+  if (paymentStatus !== "PAID" && paymentStatus !== "UNPAID") appError("ORDER_INPUT_INVALID");
+  if (fulfillmentMode !== "AUTOMATIC" && fulfillmentMode !== "MANUAL") appError("ORDER_INPUT_INVALID");
+  const isManualPortal = fulfillmentMode === "MANUAL";
   const bankAccountId = input.bankAccountId?.trim() || "";
-  if (!bankAccountId) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_REQUIRED");
+  const paymentReference = input.paymentReference?.trim() || "";
+  if (paymentStatus === "PAID" && !bankAccountId) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_REQUIRED");
+  if (paymentStatus === "PAID" && !paymentReference) appError("PAYMENT_REFERENCE_REQUIRED");
   if (bankAccountId) {
     const [bank] = await db.select({
       accountId: acctAccount.accountId,
@@ -190,35 +184,36 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
     }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
     if (!bank || bank.accountType !== "BANK" || !bank.isActive) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_INVALID");
   }
+
   const email = normalizeAdminContactEmail(input.contactEmail);
-  const [sku] = await db
-    .select({
-      id: productSku.id,
-      productId: productSku.productId,
-      name: productSku.name,
-      price: productSku.price,
-      minBuy: productSku.minBuy,
-      maxBuy: productSku.maxBuy,
-      deliveryType: productSku.deliveryType,
-      fulfillmentSource: productSku.fulfillmentSource,
-      fixedDeliveryContent: productSku.fixedDeliveryContent,
-      productName: productV2.name,
-      taxCategory: productV2.taxCategory,
-      skuBuyerFormJson: productSku.buyerFormJson,
-      productBuyerFormJson: productV2.buyerFormJson,
-    })
-    .from(productSku)
+  const [sku] = await db.select({
+    id: productSku.id,
+    productId: productSku.productId,
+    name: productSku.name,
+    price: productSku.price,
+    minBuy: productSku.minBuy,
+    maxBuy: productSku.maxBuy,
+    deliveryType: productSku.deliveryType,
+    fulfillmentSource: productSku.fulfillmentSource,
+    fixedDeliveryContent: productSku.fixedDeliveryContent,
+    productName: productV2.name,
+    taxCategory: productV2.taxCategory,
+    skuBuyerFormJson: productSku.buyerFormJson,
+    productBuyerFormJson: productV2.buyerFormJson,
+  }).from(productSku)
     .innerJoin(productV2, eq(productV2.id, productSku.productId))
     .where(and(eq(productSku.id, input.productSkuId), eq(productSku.status, "ACTIVE"), eq(productV2.status, "ACTIVE")))
     .limit(1);
   if (!sku) appError("PRODUCT_SKU_NOT_AVAILABLE");
-  if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
+
+  // Only the automatic mode depends on a working supplier API binding or supplier-side Validate.
+  if (!isManualPortal && (sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
     const [binding] = await db.select({ id: supplierBinding.id }).from(supplierBinding)
-      .where(and(eq(supplierBinding.productSkuId, sku.id), eq(supplierBinding.enabled, true)))
-      .limit(1);
+      .where(and(eq(supplierBinding.productSkuId, sku.id), eq(supplierBinding.enabled, true))).limit(1);
     if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
   }
   if (!Number.isSafeInteger(input.quantity) || input.quantity < sku.minBuy || input.quantity > sku.maxBuy) appError("PRODUCT_QUANTITY_INVALID");
+
   const buyerFormJson = resolveSupplierBuyerFormJson(sku.skuBuyerFormJson, sku.productBuyerFormJson);
   const buyerFormDefinition = parseBuyerFormJson(buyerFormJson);
   let buyerFormValues: Record<string, string>;
@@ -227,9 +222,10 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   } catch {
     appError("BUYER_FORM_REQUIRED");
   }
-  if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER" && input.skipValidate !== true) {
+  if (!isManualPortal && (sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER" && input.skipValidate !== true) {
     await assertAdminSupplierValidate(database, sku.id, buyerFormValues);
   }
+
   const unitPrice = sku.price;
   const quantity = input.quantity;
   const amount = input.amountCents ?? unitPrice * quantity;
@@ -237,130 +233,136 @@ export const onCreateManualBankOrder = telefuncAction(async (input: {
   const orderCurrency = (input.currency || "MYR").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3) || "MYR";
   const orderNo = await generateOrderNo(database);
   const now = new Date();
-  const productTaxCategory =
-    sku.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods";
+  const productTaxCategory = sku.taxCategory === "Digital_Service" ? "Digital_Service" : "Digital_Goods";
   const ipCountry = (input.customerIpCountry || "MY").toUpperCase().slice(0, 2);
-  const cardCountry = input.cardIssuingCountry
-    ? String(input.cardIssuingCountry).toUpperCase().slice(0, 2)
-    : null;
-  const [created] = await db
-    .insert(order)
-    .values({
-      orderNo,
-      invoiceNo,
-      ownerUserId: user.id,
-      productId: sku.productId,
-      productSkuId: sku.id,
-      productNameSnapshot: sku.productName,
-      productSkuNameSnapshot: sku.name,
-      unitPrice,
-      currency: orderCurrency,
-      quantity,
-      amount,
-      contactType: "EMAIL",
-      contactValue: email,
-      contactEmailNormalized: email,
-      buyerNote: input.buyerNote ?? null,
-      buyerFormValuesJson: Object.keys(buyerFormValues).length ? JSON.stringify(buyerFormValues) : null,
-      paymentProvider: "MANUAL_BANK",
-      paymentChannel: "DIRECT_TRANSFER",
-      depositBankAccountId: bankAccountId || null,
-      paymentMethodKind: "DIRECT_TRANSFER",
-      paymentFeeCents: 0,
-      fulfillmentSourceSnapshot: sku.fulfillmentSource ?? "LOCAL",
-      deliveryTypeSnapshot: sku.deliveryType,
-      fixedDeliveryContentSnapshot: sku.fixedDeliveryContent,
-      status: "PAID",
-      paymentStatus: "PAID",
-      deliveryStatus: "NOT_DELIVERED",
-      paidAt: now,
-      productTaxCategory,
-      customerIpCountry: ipCountry,
-      cardIssuingCountry: cardCountry,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .returning();
+  const cardCountry = input.cardIssuingCountry ? String(input.cardIssuingCountry).toUpperCase().slice(0, 2) : null;
+  const [created] = await db.insert(order).values({
+    orderNo,
+    orderOrigin: "MANUAL_ADMIN",
+    ownerUserId: user.id,
+    productId: sku.productId,
+    productSkuId: sku.id,
+    productNameSnapshot: sku.productName,
+    productSkuNameSnapshot: sku.name,
+    unitPrice,
+    currency: orderCurrency,
+    quantity,
+    amount,
+    contactType: "EMAIL",
+    contactValue: email,
+    contactEmailNormalized: email,
+    buyerNote: input.buyerNote ?? null,
+    buyerFormValuesJson: Object.keys(buyerFormValues).length ? JSON.stringify(buyerFormValues) : null,
+    paymentProvider: "MANUAL_BANK",
+    paymentChannel: "DIRECT_TRANSFER",
+    depositBankAccountId: paymentStatus === "PAID" ? bankAccountId : null,
+    paymentMethodKind: "DIRECT_TRANSFER",
+    paymentReference: paymentStatus === "PAID" ? paymentReference.slice(0, 160) : null,
+    paymentFeeCents: 0,
+    fulfillmentSourceSnapshot: isManualPortal ? "LOCAL" : (sku.fulfillmentSource ?? "LOCAL"),
+    deliveryTypeSnapshot: isManualPortal ? "MANUAL" : sku.deliveryType,
+    fixedDeliveryContentSnapshot: isManualPortal ? null : sku.fixedDeliveryContent,
+    status: "PENDING",
+    paymentStatus: "UNPAID",
+    deliveryStatus: "NOT_DELIVERED",
+    paidAt: null,
+    productTaxCategory,
+    customerIpCountry: ipCountry,
+    cardIssuingCountry: cardCountry,
+    createdAt: now,
+    updatedAt: now,
+  }).returning();
   if (!created) appError("ORDER_CREATE_FAILED");
-  let invoiceNo: string | null = null;
-  try {
-    invoiceNo = await ensureOrderInvoiceNo(database, created.id);
-  } catch (cause) {
-    console.error("manual-order-invoice-number", {
-      orderId: created.id,
-      error: cause instanceof Error ? cause.message : String(cause),
-    });
-  }
+
   await writeAuditLog(database, {
     actorUserId: user.id,
-    action: "MANUAL_BANK_ORDER_CREATED",
+    action: "MANUAL_ADMIN_ORDER_CREATED",
     entityType: "order",
     entityId: String(created.id),
-    after: { orderNo, invoiceNo, amount, email, productTaxCategory, ipCountry, depositBankAccountId: bankAccountId || null },
+    after: {
+      orderNo, amount, email, productTaxCategory, ipCountry, bankAccountId: paymentStatus === "PAID" ? bankAccountId : null,
+      paymentStatus, fulfillmentMode, supplierApiDisabled: isManualPortal,
+    },
   });
+
+  if (paymentStatus === "UNPAID") {
+    return { orderId: created.id, orderNo: created.orderNo, invoiceNo: null, receiptNo: null, paymentStatus: "UNPAID" as const, fulfillmentMode };
+  }
+
+  const paymentResult = await new PaymentFlowService(database, runtime).confirm(created.orderNo, "ADMIN_MANUAL");
+  if (paymentResult.outcome === "NOT_PAYABLE" || paymentResult.outcome === "PAYMENT_EXCEPTION") {
+    appError("MANUAL_ORDER_PAYMENT_CONFIRM_FAILED");
+  }
+  const documentResult = await ensureOrderDocuments(database, created.id);
   try {
-    await recordAcctSaleFromPaidOrder(database, created.id);
-  } catch (e) {
-    console.error("manual-bank-acct-sale", e);
+    await notifyOrderEmailEvents(database, runtime);
+  } catch (cause) {
+    console.error("manual-order-payment-notification", cause);
   }
   try {
     await applyTaxNexusToPaidOrder(database, created.id, { ipCountry, cardCountry });
-  } catch (e) {
-    console.error("tax-nexus-manual", e);
-  }
-  try {
     await applyProductTaxCategoryToPaidOrder(database, created.id, { ipCountry, cardCountry });
-  } catch (e) {
-    console.error("tax-category-manual", e);
-  }
-  let supplierFulfillmentException = false;
-  try {
-    if ((sku.fulfillmentSource ?? "LOCAL") === "SUPPLIER") {
-      const supplierTask = await createSupplierOrder(database, created.id);
-      if (supplierTask?.id) {
-        await processSupplierOrder(database, supplierTask.id, runtime);
-      } else {
-        supplierFulfillmentException = true;
-        await db.update(order).set({
-          status: "CLOSED",
-          deliveryStatus: "FAILED",
-          updatedAt: new Date(),
-        }).where(and(eq(order.id, created.id), eq(order.paymentStatus, "PAID")));
-        await writeAuditLog(database, {
-          actorUserId: user.id,
-          action: "MANUAL_BANK_ORDER_SUPPLIER_BINDING_MISSING",
-          entityType: "order",
-          entityId: String(created.id),
-          note: "Supplier order could not be queued because its binding was disabled or missing.",
-        });
-        await enqueueOrderEvent(database, {
-          eventKey: `manual-bank-supplier-binding-missing:${created.id}`,
-          orderId: created.id,
-          scene: "PAYMENT_EXCEPTION",
-          errorMessage: "Supplier binding disabled or missing after manual order creation.",
-        });
-      }
-    } else {
-      await deliverPaidOrder(database, created.id);
-    }
   } catch (cause) {
-    console.error("manual bank fulfill", cause);
+    console.error("manual-order-tax-update", cause);
   }
-  try {
-    if (!supplierFulfillmentException) {
-      await enqueueOrderEvent(database, {
-        eventKey: `manual-bank-order-paid:${created.id}`,
-        orderId: created.id,
-        scene: "ORDER_PAID",
-      });
-    }
-    await notifyOrderEmailEvents(database, runtime);
-  } catch {
-    /* non-fatal */
-  }
-  return { orderId: created.id, orderNo: created.orderNo, invoiceNo };
+  return {
+    orderId: created.id,
+    orderNo: created.orderNo,
+    invoiceNo: documentResult.invoiceNo,
+    receiptNo: documentResult.receiptNo,
+    paymentStatus: "PAID" as const,
+    fulfillmentMode,
+    fulfillmentOutcome: paymentResult.outcome,
+  };
 });
 
+export const onRecordManualBankOrderPayment = telefuncAction(async (input: {
+  orderId: number;
+  bankAccountId: string;
+  paymentReference: string;
+  paidAt?: string;
+}) => {
+  const { database, db, user, runtime } = await requireAdminSecure();
+  if (!Number.isInteger(input?.orderId) || input.orderId <= 0) appError("ORDER_ID_INVALID");
+  const bankAccountId = input.bankAccountId?.trim() || "";
+  const paymentReference = input.paymentReference?.trim() || "";
+  if (!bankAccountId || !paymentReference || paymentReference.length > 160) appError("PAYMENT_REFERENCE_REQUIRED");
+  const [bank] = await db.select({ accountId: acctAccount.accountId, accountType: acctAccount.accountType, isActive: acctAccount.isActive })
+    .from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+  if (!bank || bank.accountType !== "BANK" || !bank.isActive) appError("ACCOUNT_DIRECT_DEPOSIT_BANK_INVALID");
+
+  const paidAt = input.paidAt ? new Date(input.paidAt) : new Date();
+  if (Number.isNaN(paidAt.getTime())) appError("DATE_INVALID");
+  const [record] = await db.select({
+    id: order.id, orderNo: order.orderNo, orderOrigin: order.orderOrigin, paymentStatus: order.paymentStatus,
+  }).from(order).where(eq(order.id, input.orderId)).limit(1);
+  if (!record || record.orderOrigin !== "MANUAL_ADMIN") appError("ORDER_NOT_FOUND");
+  if (record.paymentStatus === "PAID") appError("ORDER_ALREADY_PAID");
+  const [updated] = await db.update(order).set({
+    depositBankAccountId: bankAccountId,
+    paymentReference,
+    paymentProvider: "MANUAL_BANK",
+    paymentChannel: "DIRECT_TRANSFER",
+    paymentMethodKind: "DIRECT_TRANSFER",
+    paidAt,
+    updatedAt: new Date(),
+  }).where(and(eq(order.id, input.orderId), eq(order.orderOrigin, "MANUAL_ADMIN"), eq(order.paymentStatus, "UNPAID")))
+    .returning({ id: order.id });
+  if (!updated) appError("ORDER_ALREADY_PAID");
+
+  const result = await new PaymentFlowService(database, runtime).confirm(record.orderNo, "ADMIN_MANUAL");
+  if (result.outcome === "NOT_PAYABLE" || result.outcome === "PAYMENT_EXCEPTION") appError("MANUAL_ORDER_PAYMENT_CONFIRM_FAILED");
+  const documents = await ensureOrderDocuments(database, input.orderId);
+  await writeAuditLog(database, {
+    actorUserId: user.id,
+    action: "MANUAL_ADMIN_ORDER_PAYMENT_RECORDED",
+    entityType: "order",
+    entityId: String(input.orderId),
+    after: { bankAccountId, paymentReference, paidAt, invoiceNo: documents.invoiceNo, receiptNo: documents.receiptNo },
+  });
+  await notifyOrderEmailEvents(database, runtime);
+  return { ok: true as const, invoiceNo: documents.invoiceNo, receiptNo: documents.receiptNo, outcome: result.outcome };
+});
 export const onRecordSupplierTopup = telefuncAction(async (input: {
   entryDate?: string;
   amountMyr: number;
