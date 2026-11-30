@@ -29,6 +29,8 @@ export const acctAccount = sqliteTable(
   (table) => [
     index("acctAccount_type_active_idx").on(table.accountType, table.isActive),
     index("acctAccount_providerKey_idx").on(table.providerKey),
+    uniqueIndex("acctAccount_gateway_provider_unique").on(table.providerKey)
+      .where(sql`${table.accountType} = 'GATEWAY_CLEARING' AND ${table.providerKey} IS NOT NULL AND ${table.isActive} = 1`),
   ],
 );
 
