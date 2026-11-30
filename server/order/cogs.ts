@@ -25,6 +25,8 @@ export type SetOrderCogsInput = {
   exchangeRateUsed?: number | null;
   note?: string | null;
   actorUserId?: string | null;
+  /** Original purchase date for the CNY conversion reference. */
+  fxDateMs?: number | null;
 };
 
 function toCents(myr: number): number {
@@ -60,7 +62,7 @@ export async function setOrderCogs(database: D1Database, input: SetOrderCogsInpu
       : null;
     if (rate == null || rate <= 0) {
       try {
-        const txMs = (row.paidAt ?? row.createdAt).getTime();
+        const txMs = input.fxDateMs ?? (row.paidAt ?? row.createdAt).getTime();
         const resolved = await resolveTransactionFxRate(database, "CNY", txMs);
         rate = resolved.rate;
       } catch {
@@ -155,6 +157,7 @@ export async function recordPersonalOrderCogs(
     originalAmount: number;
     exchangeRateUsed?: number | null;
     paymentChannel: string;
+    purchaseDateMs?: number;
     description?: string | null;
     actorUserId?: string | null;
   },
@@ -192,12 +195,13 @@ export async function recordPersonalOrderCogs(
     exchangeRateUsed: exchangeRate,
     note: `personal-taobao:${externalRef}`,
     actorUserId: input.actorUserId,
+    fxDateMs: input.purchaseDateMs,
   });
   const entryId = `OWNER-COGS-${input.orderId}`;
   const now = new Date();
   await db.insert(acctGeneralLedger).values({
     entryId,
-    entryDate: new Date(),
+    entryDate: new Date(input.purchaseDateMs ?? Date.now()),
     type: "Cogs_Personal_Advance",
     description: `${description} [order:${orderKey}] [external-ref:${externalRef}]`.slice(0, 500),
     relatedOrderPk: input.orderId,
@@ -214,7 +218,7 @@ export async function recordPersonalOrderCogs(
   }).onConflictDoUpdate({
     target: acctGeneralLedger.entryId,
     set: {
-      entryDate: new Date(),
+      entryDate: new Date(input.purchaseDateMs ?? Date.now()),
       type: "Cogs_Personal_Advance",
       description: `${description} [order:${orderKey}] [external-ref:${externalRef}]`.slice(0, 500),
       relatedOrderPk: input.orderId,
