@@ -1,6 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctSale } from "@/database/drizzle/schema-settlement";
+import { acctGeneralLedger, acctSale } from "@/database/drizzle/schema-settlement";
 
 /** Month-end: Success sales with zero COGS (possible missing cost entry). */
 export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: string) {
@@ -31,5 +31,24 @@ export async function listZeroCogsSuccessSales(database: D1Database, yearMonth: 
       ),
     )
     .orderBy(acctSale.transactionDate);
-  return rows;
+  // A Taobao purchase may be recorded through Cogs_Personal_Advance rather
+  // than the order's cogsMyr field. Do not flag it as missing if the GL memo
+  // explicitly references this sale's order ID.
+  const personalCogs = await db
+    .select({ description: acctGeneralLedger.description })
+    .from(acctGeneralLedger)
+    .where(
+      and(
+        eq(acctGeneralLedger.type, "Cogs_Personal_Advance"),
+        sql`${acctGeneralLedger.entryDate} >= ${from}`,
+        sql`${acctGeneralLedger.entryDate} < ${to}`,
+      ),
+    );
+  const coveredOrderIds = new Set<string>();
+  for (const row of rows) {
+    if (personalCogs.some((entry) => entry.description.includes(row.orderId))) {
+      coveredOrderIds.add(row.orderId);
+    }
+  }
+  return rows.filter((row) => !coveredOrderIds.has(row.orderId));
 }
