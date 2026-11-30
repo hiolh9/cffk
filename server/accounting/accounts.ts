@@ -363,6 +363,14 @@ export async function createPersonalPurchase(
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
   const purchaseOrderRef = input.supplierOrderRef?.trim() || null;
+  const [sale] = await db.select({ orderId: acctSale.orderId, cogsMyr: acctSale.cogsMyr })
+    .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
+  if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
+  await db.update(acctSale).set({
+    cogsMyr: round2(Number(sale.cogsMyr || 0) + amountMyr),
+    updatedAt: now,
+  }).where(eq(acctSale.orderId, sale.orderId));
+
   const journal = await writeBalancedJournal(database, {
     entryDate: input.purchaseDate,
     sourceType: "PERSONAL_TAOBAO_PURCHASE",
@@ -375,14 +383,6 @@ export async function createPersonalPurchase(
     ],
   });
   // Keep order-level COGS reporting and the accounting sale in sync.
-  const [sale] = await db.select({ orderId: acctSale.orderId, cogsMyr: acctSale.cogsMyr })
-    .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
-  if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
-  await db.update(acctSale).set({
-    cogsMyr: round2(Number(sale.cogsMyr || 0) + amountMyr),
-    updatedAt: now,
-  }).where(eq(acctSale.orderId, sale.orderId));
-
   await db.insert(acctPersonalPurchase).values({
     purchaseId,
     sourceOrderPk: source.id,
