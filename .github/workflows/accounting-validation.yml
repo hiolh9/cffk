@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: bun install
 
+      - name: Check local PDF utility syntax
+        run: python -m py_compile scripts/generate_invoice_receipt_pdfs.py
+
       - name: Check Drizzle migrations
         run: bun run db:check
 
@@ -53,6 +56,9 @@ jobs:
           server/accounting/accounts.ts
           server/accounting/admin.telefunc.ts
           server/accounting/ledger.ts
+          server/accounting/invoice.ts
+          server/accounting/receipt.ts
+          server/accounting/receipt.admin.telefunc.ts
           server/accounting/monthly-export.ts
           server/accounting/personal-purchases.ts
           server/accounting/pnl.ts
@@ -63,6 +69,7 @@ jobs:
           server/order/admin.telefunc.ts
           tests/core/accounting-migration.test.ts
           tests/core/accounting-settlement.test.ts
+          tests/core/invoice-number.test.ts
 
       - name: Run full repository ESLint (baseline information)
         if: always()
