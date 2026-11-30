@@ -7,8 +7,7 @@
         <h2 class="text-sm font-semibold">录入通用日记账 (General Ledger)</h2>
         <p class="mt-1 text-xs text-muted-foreground">
           广告费、域名、公司邮箱、SST、WHT、服务器费等都可以记。选对<strong>类型</strong>：营业费用用
-          Expense（可抵扣才进 P&L）；个人垫付用 Expense_Personal_Advance / Cogs_Personal_Advance（进
-          P&L 并记 Owner Advance 负债）；公司还款用 Reimburse_Owner（只清负债，不进 P&L）。金额：正=流入，负=流出。
+          Expense（所有真实经营费用进入账面 P&L）；个人垫付用订单详情中的结构化采购流程，或 Expense_Personal_Advance / Cogs_Personal_Advance；公司还款用 Reimburse_Owner。公司账户收支必须选择实际银行账户，个人垫付不用选公司银行。金额：正=流入，负=流出。
         </p>
 
         <div class="mt-3 flex flex-wrap gap-1.5">
@@ -45,6 +44,14 @@
           <div class="space-y-1">
             <label class="text-xs font-medium">金额 MYR（支出填负数，如 -150）</label>
             <Input v-model.number="gl.amountMyr" type="number" step="0.01" />
+          </div>
+          <div v-if="requiresBankAccount" class="space-y-1">
+            <label class="text-xs font-medium">资金实际进出账户</label>
+            <select v-model="gl.bankAccountId" required class="flex h-9 w-full rounded-md border bg-background px-3 text-sm">
+              <option value="" disabled>选择实际发生收/付款的银行账户</option>
+              <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+            </select>
+            <p class="text-[11px] text-muted-foreground">此选择会同步更新该银行账户余额；不要选择网关，网关 payout 请在「网关结算」页面记录。</p>
           </div>
           <div class="space-y-1">
             <label class="text-xs font-medium">描述</label>
@@ -169,6 +176,7 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
+import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import {
   onCreateGlEntry,
   onExportMonthlyPack,
@@ -229,8 +237,24 @@ const gl = reactive({
   type: "Expense" as GlType,
   description: "",
   amountMyr: 0,
+  bankAccountId: "",
   isTaxDeductible: true,
 });
+
+const bankAccounts = ref<Array<{ accountId: string; accountName: string }>>([]);
+const requiresBankAccount = computed(() =>
+  ["Expense", "Other_Income", "Owner_Drawing", "Prepayment", "Capital_Injection", "Reimburse_Owner"].includes(gl.type),
+);
+async function loadBankAccounts() {
+  const result = await runTelefunc(() => onListAcctAccounts());
+  bankAccounts.value = result.items
+    .filter((account: { accountType: string; isActive: boolean }) => account.accountType === "BANK" && account.isActive)
+    .map((account: { accountId: string; accountName: string }) => ({
+      accountId: account.accountId,
+      accountName: account.accountName,
+    }));
+  if (!gl.bankAccountId && bankAccounts.value.length) gl.bankAccountId = bankAccounts.value[0]!.accountId;
+}
 
 const taxDeductibleEditable = computed(
   () =>
@@ -434,6 +458,10 @@ async function createGl() {
     toast.error("金额不能为 0");
     return;
   }
+  if (requiresBankAccount.value && !gl.bankAccountId) {
+    toast.error("请先添加并选择实际收付款银行账户");
+    return;
+  }
   savingGl.value = true;
   try {
     await runTelefunc(
@@ -443,6 +471,7 @@ async function createGl() {
           type: gl.type,
           description: gl.description,
           amountMyr: gl.amountMyr,
+          bankAccountId: requiresBankAccount.value ? gl.bankAccountId : undefined,
           isTaxDeductible: gl.isTaxDeductible,
         }),
       { notifyError: false },
@@ -508,5 +537,6 @@ async function exportPack() {
 
 onMounted(() => {
   void load();
+  void loadBankAccounts();
 });
 </script>
