@@ -17,6 +17,7 @@ import {
 import { listZeroCogsSuccessSales } from "./zero-cogs";
 import { syncPreviousMonthBnmRates, upsertFxRates } from "./fx";
 import { writeAuditLog } from "./audit";
+import { createAccountTransfer, createFinancialAccount, listFinancialAccounts } from "./accounts";
 
 export const onListUnsettledAcctSales = telefuncAction(async () => {
   const { database } = requireAdmin();
@@ -32,6 +33,7 @@ export const onListUnsettledAcctSales = telefuncAction(async () => {
       cogsMyr: r.cogsMyr,
       productDesc: r.productDesc,
       gatewayProvider: r.gatewayProvider,
+      paymentMethodKind: r.paymentMethodKind ?? "GATEWAY",
       status: r.status,
     })),
   };
@@ -48,6 +50,9 @@ export const onListAcctSettlements = telefuncAction(async () => {
       gatewayFeeMyr: r.gatewayFeeMyr,
       bankReceivedMyr: r.bankReceivedMyr,
       realisedFxGainLoss: r.realisedFxGainLoss,
+      gatewayAccountId: r.gatewayAccountId,
+      bankAccountId: r.bankAccountId,
+      payoutReference: r.payoutReference,
       notes: r.notes,
     })),
   };
@@ -74,6 +79,9 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
   settlementDate: string;
   bankReceivedMyr: number;
   gatewayFeeMyr: number;
+  gatewayAccountId?: string | null;
+  bankAccountId: string;
+  payoutReference?: string;
   orderIds: string[];
   notes?: string;
   settlementId?: string;
@@ -88,6 +96,9 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
       settlementDateMs: date.getTime(),
       bankReceivedMyr: Number(input.bankReceivedMyr),
       gatewayFeeMyr: Number(input.gatewayFeeMyr) || 0,
+      gatewayAccountId: input.gatewayAccountId,
+      bankAccountId: input.bankAccountId,
+      payoutReference: input.payoutReference,
       orderIds: input.orderIds,
       notes: input.notes,
     });
@@ -102,6 +113,85 @@ export const onCreateAcctSettlement = telefuncAction(async (input: {
   } catch (cause) {
     const msg = cause instanceof Error ? cause.message : "";
     if (msg.startsWith("SETTLEMENT_")) appError(msg.split(":")[0] as never);
+    throw cause;
+  }
+});
+
+
+export const onListAcctFinancialAccounts = telefuncAction(async () => {
+  const { database } = requireAdmin();
+  const items = await listFinancialAccounts(database);
+  return { items };
+});
+
+export const onCreateAcctFinancialAccount = telefuncAction(async (input: {
+  accountType: "GATEWAY" | "BANK";
+  name: string;
+  providerKey?: string;
+  currency?: string;
+  openingBalanceMyr?: number;
+  openingBalanceDate: string;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const openingDate = new Date(input.openingBalanceDate);
+  if (Number.isNaN(openingDate.getTime())) appError("DATE_INVALID");
+  try {
+    const result = await createFinancialAccount(database, {
+      accountType: input.accountType,
+      name: input.name,
+      providerKey: input.providerKey,
+      currency: input.currency,
+      openingBalanceMyr: Number(input.openingBalanceMyr ?? 0),
+      openingBalanceDateMs: openingDate.getTime(),
+      actorUserId: adminUserId,
+    });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_FINANCIAL_ACCOUNT_CREATE",
+      entityType: "acctFinancialAccount",
+      entityId: result.accountId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const msg = cause instanceof Error ? cause.message : "";
+    if (msg.startsWith("FINANCIAL_ACCOUNT_")) appError("VALIDATION_FAILED");
+    throw cause;
+  }
+});
+
+export const onCreateAcctAccountTransfer = telefuncAction(async (input: {
+  transferDate: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amountMyr: number;
+  reference?: string;
+  notes?: string;
+}) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  const date = new Date(input.transferDate);
+  if (Number.isNaN(date.getTime())) appError("DATE_INVALID");
+  try {
+    const result = await createAccountTransfer(database, {
+      transferDateMs: date.getTime(),
+      fromAccountId: input.fromAccountId,
+      toAccountId: input.toAccountId,
+      amountMyr: Number(input.amountMyr),
+      reference: input.reference,
+      notes: input.notes,
+      actorUserId: adminUserId,
+    });
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "ACCT_ACCOUNT_TRANSFER",
+      entityType: "acctAccountTransfer",
+      entityId: result.transferId,
+      after: result,
+    });
+    return result;
+  } catch (cause) {
+    const msg = cause instanceof Error ? cause.message : "";
+    if (msg.startsWith("ACCOUNT_TRANSFER_")) appError("VALIDATION_FAILED");
     throw cause;
   }
 });
