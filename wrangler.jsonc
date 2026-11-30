@@ -15,12 +15,14 @@
     {
       "binding": "DB",
       "database_name": "cffk_db",
-      "database_id": "739ac240-c221-4e05-beaf-506ac9f3a374"
+      "database_id": "739ac240-c221-4e05-beaf-506ac9f3a374",
+      "migrations_dir": "database/d1-migrations"
     },
     {
       "binding": "CFFK_DB",
       "database_name": "cffk_db",
-      "database_id": "739ac240-c221-4e05-beaf-506ac9f3a374"
+      "database_id": "739ac240-c221-4e05-beaf-506ac9f3a374",
+      "migrations_dir": "database/d1-migrations"
     }
   ],
   "compatibility_flags": [
