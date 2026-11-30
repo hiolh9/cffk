@@ -3,6 +3,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
 import {
   acctAdjustment,
+  acctFinancialAccount,
   acctSale,
   acctSettlement,
   acctSettlementOrder,
@@ -56,6 +57,8 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
       contactEmailNormalized: order.contactEmailNormalized,
       ownerUserId: order.ownerUserId,
       paymentProvider: order.paymentProvider,
+      paymentMethodKind: order.paymentMethodKind,
+      discountAmount: order.discountAmount,
       paymentStatus: order.paymentStatus,
       cogsAmountMyrCents: order.cogsAmountMyrCents,
     })
@@ -72,19 +75,23 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
   if (existing) return { orderId, already: true as const };
 
   const currency = (row.currency || "MYR").toUpperCase();
-  const amountMinor = row.originalAmount ?? row.amount;
+  // order.amount is the amount actually captured after any discount.
+  const amountMinor = row.amount;
   const originalAmount = majorFromCents(amountMinor, currency);
+  const discountAmountOriginal = majorFromCents(row.discountAmount ?? 0, currency);
   const txMs = (row.paidAt ?? row.createdAt).getTime();
 
   let rate = 1;
-  try {
-    const resolved = await resolveTransactionFxRate(database, currency, txMs);
-    rate = resolved.rate;
-  } catch {
-    if (currency !== "MYR") rate = 1;
+  if (currency !== "MYR") {
+    try {
+      const resolved = await resolveTransactionFxRate(database, currency, txMs);
+      rate = resolved.rate;
+    } catch {
+      throw new Error("ACCT_FX_RATE_MISSING");
+    }
   }
-
   const revenueMyr = round2(originalAmount * rate);
+  const discountMyr = round2(discountAmountOriginal * rate);
   const cogsMyr = round2((row.cogsAmountMyrCents ?? 0) / 100);
   const productDesc =
     [row.productNameSnapshot, row.productSkuNameSnapshot].filter(Boolean).join(" / ") || "Digital product";
@@ -103,13 +110,16 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     cogsMyr,
     status: "Success",
     gatewayProvider: row.paymentProvider,
+    paymentMethodKind: row.paymentMethodKind ?? "GATEWAY",
     gatewayRef: null,
+    discountAmountOriginal,
+    discountMyr,
     refundMyr: 0,
     createdAt: now,
     updatedAt: now,
   });
 
-  return { orderId, revenueMyr, rate, already: false as const };
+  return { orderId, revenueMyr, discountMyr, rate, already: false as const };
 }
 
 /** Backfill acctSale for all PAID business orders missing a ledger row */
@@ -145,6 +155,9 @@ export async function createAcctSettlement(
     settlementDateMs: number;
     bankReceivedMyr: number;
     gatewayFeeMyr: number;
+    gatewayAccountId?: string | null;
+    bankAccountId: string;
+    payoutReference?: string | null;
     orderIds: string[];
     notes?: string | null;
   },
@@ -157,6 +170,33 @@ export async function createAcctSettlement(
   if (sales.length !== orderIds.length) throw new Error("SETTLEMENT_ORDER_MISSING");
   for (const s of sales) {
     if (s.status !== "Success") throw new Error(`SETTLEMENT_ORDER_NOT_SUCCESS:${s.orderId}`);
+  }
+  const paymentKinds = new Set(sales.map((s) => s.paymentMethodKind ?? "GATEWAY"));
+  if (paymentKinds.size !== 1) throw new Error("SETTLEMENT_MIXED_PAYMENT_METHOD");
+  const paymentKind = sales[0]?.paymentMethodKind ?? "GATEWAY";
+  const providers = new Set(sales.map((s) => (s.gatewayProvider ?? "").trim()));
+  if (providers.size !== 1) throw new Error("SETTLEMENT_MIXED_GATEWAY");
+  const [bankAccount] = await db.select().from(acctFinancialAccount)
+    .where(eq(acctFinancialAccount.accountId, input.bankAccountId)).limit(1);
+  if (!bankAccount || bankAccount.accountType !== "BANK" || !bankAccount.isActive) {
+    throw new Error("SETTLEMENT_BANK_ACCOUNT_INVALID");
+  }
+  let gatewayAccountId: string | null = null;
+  if (paymentKind === "GATEWAY") {
+    const providerKey = [...providers][0];
+    const requestedGatewayId = input.gatewayAccountId?.trim();
+    if (!requestedGatewayId) throw new Error("SETTLEMENT_GATEWAY_ACCOUNT_REQUIRED");
+    const [gatewayAccount] = await db.select().from(acctFinancialAccount)
+      .where(eq(acctFinancialAccount.accountId, requestedGatewayId)).limit(1);
+    if (!gatewayAccount || gatewayAccount.accountType !== "GATEWAY" || !gatewayAccount.isActive) {
+      throw new Error("SETTLEMENT_GATEWAY_ACCOUNT_INVALID");
+    }
+    if (!providerKey || gatewayAccount.providerKey !== providerKey) {
+      throw new Error("SETTLEMENT_GATEWAY_PROVIDER_MISMATCH");
+    }
+    gatewayAccountId = gatewayAccount.accountId;
+  } else if (input.gatewayAccountId) {
+    throw new Error("SETTLEMENT_DIRECT_TRANSFER_HAS_NO_GATEWAY");
   }
 
   const linked = await db
@@ -179,6 +219,9 @@ export async function createAcctSettlement(
   await db.insert(acctSettlement).values({
     settlementId,
     settlementDate: new Date(input.settlementDateMs),
+    gatewayAccountId,
+    bankAccountId: bankAccount.accountId,
+    payoutReference: input.payoutReference?.trim() || null,
     grossOrdersMyrTotal: totals.grossOrdersMyrTotal,
     gatewayFeeMyr: totals.gatewayFeeMyr,
     bankReceivedMyr: totals.bankReceivedMyr,
@@ -368,6 +411,9 @@ export async function exportAcctSettlementsCsv(database: D1Database, fromMs: num
     "Gateway_Fee_MYR",
     "Bank_Received_MYR",
     "Realised_FX_Gain_Loss",
+    "Gateway_Account_ID",
+    "Bank_Account_ID",
+    "Payout_Reference",
     "Notes",
   ];
   const lines = [header.join(",")];
@@ -380,6 +426,9 @@ export async function exportAcctSettlementsCsv(database: D1Database, fromMs: num
         String(r.gatewayFeeMyr),
         String(r.bankReceivedMyr),
         String(r.realisedFxGainLoss),
+        csv(r.gatewayAccountId ?? ""),
+        csv(r.bankAccountId ?? ""),
+        csv(r.payoutReference ?? ""),
         csv(r.notes ?? ""),
       ].join(","),
     );
