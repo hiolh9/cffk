@@ -258,15 +258,19 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     0,
   );
 
-  const nonDeductibleStructuredCogs = await db
-    .select({ amount: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)` })
+  const structuredPurchaseCosts = await db
+    .select({
+      ownerPaidCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.paidBy} = 'OWNER' then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
+      nonDeductibleCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.isTaxDeductible} = 0 then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
+    })
     .from(acctPersonalPurchase)
+    .innerJoin(acctSale, eq(acctSale.sourceOrderPk, acctPersonalPurchase.sourceOrderPk))
     .where(and(
-      eq(acctPersonalPurchase.isTaxDeductible, false),
-      gte(acctPersonalPurchase.purchaseDate, from),
-      lt(acctPersonalPurchase.purchaseDate, to),
+      gte(acctSale.transactionDate, from),
+      lt(acctSale.transactionDate, to),
     ));
-  taxAddBackCogsMyr += Number(nonDeductibleStructuredCogs[0]?.amount ?? 0);
+  cogsPersonalAdvanceMyr += Number(structuredPurchaseCosts[0]?.ownerPaidCogs ?? 0);
+  taxAddBackCogsMyr += Number(structuredPurchaseCosts[0]?.nonDeductibleCogs ?? 0);
   taxAddBackCogsMyr = round2(taxAddBackCogsMyr);
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
