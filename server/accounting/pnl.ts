@@ -242,10 +242,9 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     if (
       row.type === "Expense_Personal_Advance" ||
       row.type === "Cogs_Personal_Advance" ||
-      row.type === "Prepayment_Personal_Advance" ||
-      row.type === "Capital_Injection"
+      row.type === "Prepayment_Personal_Advance"
     ) return balance + amount;
-    if (row.type === "Reimburse_Owner" || row.type === "Owner_Drawing") return balance - amount;
+    if (row.type === "Reimburse_Owner") return balance - amount;
     return balance;
   }, 0);
 
@@ -269,6 +268,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   const structuredPurchaseCosts = await db
     .select({
+      totalCogs: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)`,
       ownerPaidCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.paidBy} = 'OWNER' then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
       nonDeductibleCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.isTaxDeductible} = 0 then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
     })
@@ -278,12 +278,15 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       gte(acctSale.transactionDate, from),
       lt(acctSale.transactionDate, to),
     ));
-  cogsPersonalAdvanceMyr += Number(structuredPurchaseCosts[0]?.ownerPaidCogs ?? 0);
+  const structuredTotalCogsMyr = round2(Number(structuredPurchaseCosts[0]?.totalCogs ?? 0));
+  const structuredOwnerCogsMyr = round2(Number(structuredPurchaseCosts[0]?.ownerPaidCogs ?? 0));
+  const structuredBusinessCogsMyr = round2(Math.max(0, structuredTotalCogsMyr - structuredOwnerCogsMyr));
+  cogsPersonalAdvanceMyr += structuredOwnerCogsMyr;
   taxAddBackCogsMyr += Number(structuredPurchaseCosts[0]?.nonDeductibleCogs ?? 0);
   taxAddBackCogsMyr = round2(taxAddBackCogsMyr);
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
-  const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
+  const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr + structuredBusinessCogsMyr);
   const grossProfitMyr = round2(salesRevenueMyr - cogsMyr);
 
   glExpenseSumSigned = round2(glExpenseSumSigned);
