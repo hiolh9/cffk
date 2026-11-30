@@ -157,7 +157,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     .from(acctGeneralLedger)
     .where(and(gte(acctGeneralLedger.entryDate, from), lt(acctGeneralLedger.entryDate, to)));
 
-  let glExpenseSumSigned = 0;\n  let taxAddBackMyr = 0;
+  let glExpenseSumSigned = 0;
   let taxDeductibleExpenseSumSigned = 0;
   let taxAddBackExpenseSumSigned = 0;
   let taxAddBackCogsMyr = 0;
@@ -281,25 +281,6 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   cogsPersonalAdvanceMyr += Number(structuredPurchaseCosts[0]?.ownerPaidCogs ?? 0);
   taxAddBackCogsMyr += Number(structuredPurchaseCosts[0]?.nonDeductibleCogs ?? 0);
   taxAddBackCogsMyr = round2(taxAddBackCogsMyr);
-
-  // Include new double-entry Owner Current Account postings (personal purchases
-  // and reimbursements) as well as legacy GL owner-advance movements above.
-  const [ownerAccount] = await db.select({ accountId: acctAccount.accountId, openingBalanceMyr: acctAccount.openingBalanceMyr })
-    .from(acctAccount).where(eq(acctAccount.accountType, "OWNER_CURRENT")).limit(1);
-  if (ownerAccount) {
-    const ownerLines = await db.select({
-      debit: sql<number>`coalesce(sum(${acctJournalLine.debitMyr}), 0)`,
-      credit: sql<number>`coalesce(sum(${acctJournalLine.creditMyr}), 0)`,
-    }).from(acctJournalLine)
-      .innerJoin(acctJournalEntry, eq(acctJournalEntry.entryId, acctJournalLine.entryId))
-      .where(and(
-        eq(acctJournalLine.accountId, ownerAccount.accountId),
-        lt(acctJournalEntry.entryDate, to),
-      ));
-    const journalOwnerBalance = Number(ownerAccount.openingBalanceMyr || 0)
-      + Number(ownerLines[0]?.credit || 0) - Number(ownerLines[0]?.debit || 0);
-    ownerAdvanceMyr = round2(ownerAdvanceMyr + journalOwnerBalance);
-  }
 
   cogsPersonalAdvanceMyr = round2(cogsPersonalAdvanceMyr);
   const cogsMyr = round2(cogsFromSalesMyr + cogsPersonalAdvanceMyr);
