@@ -1,6 +1,32 @@
 <template>
   <section class="flex w-full flex-col gap-6">
     <AdminPageHeader />
+
+    <div class="rounded-xl border bg-card p-4">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-semibold">收据／发票商家资料</h2>
+          <p class="text-xs text-muted-foreground">请填入真实 SSM、TIN、商业地址及 SST 注册资料；系统不会替你编造编号。</p>
+        </div>
+        <Button size="sm" :disabled="savingProfile || profileLoading" @click="saveBusinessProfile">{{ savingProfile ? "保存中..." : "保存商家资料" }}</Button>
+      </div>
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="grid gap-1"><Label>商家名称</Label><Input v-model="businessProfile.businessName" placeholder="SSM 注册商号" /></div>
+        <div class="grid gap-1"><Label>SSM 注册编号</Label><Input v-model="businessProfile.registrationNumber" placeholder="Enterprise 注册编号" /></div>
+        <div class="grid gap-1"><Label>TIN</Label><Input v-model="businessProfile.tin" placeholder="税务编号" /></div>
+        <div class="grid gap-1"><Label>SST 注册编号（如适用）</Label><Input v-model="businessProfile.sstRegistrationNumber" placeholder="未注册可留空" /></div>
+        <div class="grid gap-1 sm:col-span-2"><Label>商业地址</Label><Input v-model="businessProfile.businessAddress" placeholder="完整商业地址" /></div>
+        <div class="grid gap-1"><Label>商业邮箱</Label><Input v-model="businessProfile.businessEmail" type="email" /></div>
+        <div class="grid gap-1"><Label>商业电话</Label><Input v-model="businessProfile.businessPhone" /></div>
+        <div class="grid gap-1 sm:col-span-2"><Label>网站</Label><Input v-model="businessProfile.website" placeholder="https://..." /></div>
+      </div>
+      <div class="mt-4 flex flex-wrap items-end gap-2 border-t pt-3">
+        <div class="grid gap-1"><Label>审计档案月份（马来西亚时间）</Label><Input v-model="documentMonth" type="month" class="h-9 w-44" /></div>
+        <Button variant="outline" :disabled="exportingDocuments" @click="exportDocumentPack">{{ exportingDocuments ? "生成中..." : "生成月度档案（JSON／CSV）" }}</Button>
+        <span class="text-xs text-muted-foreground">另有可打印的 A4 合并文件，可在打印窗口选择「另存为 PDF」。</span>
+      </div>
+      <p class="mt-2 text-xs text-muted-foreground">普通 PDF Invoice／Receipt 不是 MyInvois 已验证的 e-Invoice；此处保存的是交易凭证及审计资料快照。</p>
+    </div>
     <div class="flex flex-wrap items-end gap-3">
       <div class="grid gap-1">
         <Label>开始日期</Label>
@@ -150,7 +176,7 @@ import Pagination from "@/components/ui/pagination/Pagination.vue";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { runTelefunc } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
-import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus } from "@/server/accounting/admin.telefunc";
+import { onCreateManualBankOrder, onExportAccountingCsv, onListAccountingLedger, onGetManualBankOrderBuyerFields, onSearchManualBankOrderSkus, onGetAcctBusinessProfile, onUpdateAcctBusinessProfile, onExportAccountingDocumentPack } from "@/server/accounting/admin.telefunc";
 
 type Row = Awaited<ReturnType<typeof onListAccountingLedger>>["rows"][number];
 type ManualSkuOption = Awaited<ReturnType<typeof onSearchManualBankOrderSkus>>["items"][number];
@@ -204,6 +230,20 @@ const manualFieldsError = ref("");
 const loadingManualFields = ref(false);
 const manualSkuMinBuy = ref(1);
 const manualSkuMaxBuy = ref(100);
+const businessProfile = reactive({
+  businessName: "",
+  registrationNumber: "",
+  tin: "",
+  sstRegistrationNumber: "",
+  businessAddress: "",
+  businessEmail: "",
+  businessPhone: "",
+  website: "",
+});
+const profileLoading = ref(false);
+const savingProfile = ref(false);
+const exportingDocuments = ref(false);
+const documentMonth = ref(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }).slice(0, 7));
 
 async function openManualOrder() {
   manualOpen.value = true;
@@ -386,5 +426,58 @@ async function createManual() {
     saving.value = false;
   }
 }
-onMounted(load);
+async function loadBusinessProfile() {
+  profileLoading.value = true;
+  try {
+    const result = await runTelefunc(() => onGetAcctBusinessProfile());
+    if (result.profile) Object.assign(businessProfile, result.profile);
+  } finally {
+    profileLoading.value = false;
+  }
+}
+
+async function saveBusinessProfile() {
+  savingProfile.value = true;
+  try {
+    await runTelefunc(() => onUpdateAcctBusinessProfile({ ...businessProfile }), { successMessage: "商家凭证资料已保存。" });
+  } finally {
+    savingProfile.value = false;
+  }
+}
+
+function downloadText(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+async function exportDocumentPack() {
+  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(documentMonth.value)) {
+    window.alert("请选择有效月份。");
+    return;
+  }
+  exportingDocuments.value = true;
+  try {
+    const pack = await runTelefunc(() => onExportAccountingDocumentPack({ yearMonth: documentMonth.value }));
+    downloadText(`sparkpay-${documentMonth.value}-documents.json`, pack.json, "application/json;charset=utf-8");
+    downloadText(`sparkpay-${documentMonth.value}-documents.csv`, pack.csv, "text/csv;charset=utf-8");
+    const blob = new Blob([pack.printHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const popup = window.open(url, "_blank");
+    if (!popup) window.alert("浏览器阻止了打印窗口，请允许弹出窗口。");
+    else window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    window.alert(pack.archivedToR2 ? "月度文件已生成并存入 R2。" : "月度文件已生成；请保存本地副本（当前未配置 R2）。");
+  } finally {
+    exportingDocuments.value = false;
+  }
+}
+
+onMounted(() => {
+  void load();
+  void loadBusinessProfile();
+});
 </script>
