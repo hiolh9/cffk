@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order } from "@/database/drizzle/schema";
-import { acctReceipt } from "@/database/drizzle/schema-accounting";
+import { acctReceipt, acctReceiptProfile } from "@/database/drizzle/schema-accounting";
 
 const RECEIPT_TIME_ZONE = "Asia/Kuala_Lumpur";
 
@@ -45,6 +45,7 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
 
   if (!record || record.paymentStatus !== "PAID") return null;
 
+  const [profile] = await db.select().from(acctReceiptProfile).where(eq(acctReceiptProfile.id, 1)).limit(1);
   const [existing] = await db.select({ receiptNo: acctReceipt.receiptNo })
     .from(acctReceipt)
     .where(eq(acctReceipt.orderId, orderId))
@@ -61,7 +62,15 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
     receiptNo: null,
     receiptDate: issued.toISOString(),
     orderNo: record.orderNo,
-    seller: { businessName: "Sparkpay Digital Services" },
+    seller: {
+      businessName: profile?.businessName || "Sparkpay Digital Services",
+      registrationNo: profile?.registrationNo ?? null,
+      tin: profile?.tin ?? null,
+      address: profile?.businessAddress ?? null,
+      email: profile?.businessEmail ?? null,
+      phone: profile?.businessPhone ?? null,
+      sstRegistrationNo: profile?.sstRegistrationNo ?? null,
+    },
     customer: { contactType: record.contactType, contact: record.contactValue },
     items: [{
       description: [record.productName, record.productSkuName].filter(Boolean).join(" - "),
