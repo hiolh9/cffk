@@ -41,6 +41,8 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
     taxType: order.taxType,
     sstApplicable: order.sstApplicable,
     sstAmountMyrCents: order.sstAmountMyrCents,
+    localTaxCollectedMyrCents: order.localTaxCollectedMyrCents,
+    taxExemptReason: order.taxExemptReason,
   }).from(order).where(eq(order.id, orderId)).limit(1);
 
   if (!record || record.paymentStatus !== "PAID") return null;
@@ -85,6 +87,8 @@ export async function ensureOrderReceipt(database: D1Database, orderId: number, 
       taxType: record.taxType,
       sstApplicable: Boolean(record.sstApplicable),
       sstAmountMyrCents: record.sstAmountMyrCents,
+      localTaxCollectedMyrCents: record.localTaxCollectedMyrCents,
+      exemptionReason: record.taxExemptReason ?? null,
     },
     payment: { method: paymentMethod, reference: record.paymentReference ?? null },
   };
