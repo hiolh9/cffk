@@ -64,6 +64,8 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
       contactEmailNormalized: order.contactEmailNormalized,
       ownerUserId: order.ownerUserId,
       paymentProvider: order.paymentProvider,
+      paymentMethodKind: order.paymentMethodKind,
+      depositBankAccountId: order.depositBankAccountId,
       paymentStatus: order.paymentStatus,
       cogsAmountMyrCents: order.cogsAmountMyrCents,
     })
@@ -100,6 +102,7 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
       gatewayProvider: existing.gatewayProvider,
       transactionDate: existing.transactionDate,
       revenueMyr: correctedRevenueMyr,
+      directBankAccountId: row.paymentMethodKind === "DIRECT_TRANSFER" ? row.depositBankAccountId : null,
     });
     return { orderId, already: true as const, revenueMyr: correctedRevenueMyr };
   }
@@ -150,6 +153,7 @@ export async function recordAcctSaleFromPaidOrder(database: D1Database, sourceOr
     gatewayProvider: row.paymentProvider,
     transactionDate: new Date(txMs),
     revenueMyr,
+    directBankAccountId: row.paymentMethodKind === "DIRECT_TRANSFER" ? row.depositBankAccountId : null,
   });
 
   return { orderId, revenueMyr, rate, already: false as const };
