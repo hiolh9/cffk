@@ -211,9 +211,6 @@ export async function createAcctSettlement(
   for (const s of sales) {
     if (s.status !== "Success") throw new Error(`SETTLEMENT_ORDER_NOT_SUCCESS:${s.orderId}`);
   }
-  const gatewayProviders = new Set(sales.map((sale) => sale.gatewayProvider || "UNKNOWN"));
-  if (gatewayProviders.size !== 1) throw new Error("SETTLEMENT_MIXED_GATEWAYS");
-
   const gatewayAccountId = input.gatewayAccountId.trim();
   const bankAccountId = input.bankAccountId.trim();
   const [gatewayAccount] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, gatewayAccountId)).limit(1);
