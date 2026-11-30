@@ -1,5 +1,26 @@
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+/** Bank accounts and payment-gateway clearing accounts used by the accounting subledger. */
+export const acctFinancialAccount = sqliteTable(
+  "acctFinancialAccount",
+  {
+    accountId: text("accountId").primaryKey(),
+    accountType: text("accountType", { enum: ["GATEWAY", "BANK"] }).notNull(),
+    name: text("name").notNull(),
+    /** Exact order.paymentProvider value for gateway clearing accounts. */
+    providerKey: text("providerKey"),
+    currency: text("currency").notNull().default("MYR"),
+    openingBalanceMyr: real("openingBalanceMyr").notNull().default(0),
+    isActive: integer("isActive", { mode: "boolean" }).notNull().default(true),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("acctFinancialAccount_type_active_idx").on(table.accountType, table.isActive),
+    uniqueIndex("acctFinancialAccount_providerKey_unique").on(table.providerKey),
+  ],
+);
+
 /** BNM (or manual) monthly average: 1 unit of currency → MYR */
 export const fxMonthlyRate = sqliteTable(
   "fxMonthlyRate",
@@ -32,6 +53,9 @@ export const acctSale = sqliteTable(
       .default("Success"),
     gatewayProvider: text("gatewayProvider"),
     gatewayRef: text("gatewayRef"),
+    /** Actual customer-paid amount after coupon; originalAmount is net, not list price. */
+    discountAmountOriginal: real("discountAmountOriginal").notNull().default(0),
+    discountMyr: real("discountMyr").notNull().default(0),
     refundedAt: integer("refundedAt", { mode: "timestamp_ms" }),
     refundMyr: real("refundMyr").default(0),
     refundNote: text("refundNote"),
@@ -50,6 +74,9 @@ export const acctSettlement = sqliteTable(
   {
     settlementId: text("settlementId").primaryKey(),
     settlementDate: integer("settlementDate", { mode: "timestamp_ms" }).notNull(),
+    gatewayAccountId: text("gatewayAccountId").references(() => acctFinancialAccount.accountId, { onDelete: "restrict" }),
+    bankAccountId: text("bankAccountId").references(() => acctFinancialAccount.accountId, { onDelete: "restrict" }),
+    payoutReference: text("payoutReference"),
     grossOrdersMyrTotal: real("grossOrdersMyrTotal").notNull().default(0),
     gatewayFeeMyr: real("gatewayFeeMyr").notNull().default(0),
     bankReceivedMyr: real("bankReceivedMyr").notNull(),
@@ -130,6 +157,14 @@ export const acctGeneralLedger = sqliteTable(
       ],
     }).notNull(),
     description: text("description").notNull(),
+    /** Optional order link for personal purchases and owner-current-account matching. */
+    relatedOrderPk: integer("relatedOrderPk"),
+    externalRef: text("externalRef"),
+    originalCurrency: text("originalCurrency"),
+    originalAmount: real("originalAmount"),
+    exchangeRate: real("exchangeRate"),
+    paymentChannel: text("paymentChannel"),
+    cashAccountId: text("cashAccountId").references(() => acctFinancialAccount.accountId, { onDelete: "restrict" }),
     /** Positive = inflow, negative = outflow */
     amountMyr: real("amountMyr").notNull(),
     isTaxDeductible: integer("isTaxDeductible", { mode: "boolean" }).notNull().default(false),
@@ -140,6 +175,30 @@ export const acctGeneralLedger = sqliteTable(
   (table) => [
     index("acctGeneralLedger_entryDate_idx").on(table.entryDate),
     index("acctGeneralLedger_type_entryDate_idx").on(table.type, table.entryDate),
+    index("acctGeneralLedger_relatedOrderPk_idx").on(table.relatedOrderPk),
+    index("acctGeneralLedger_cashAccountId_entryDate_idx").on(table.cashAccountId, table.entryDate),
+  ],
+);
+
+
+/** Explicit bank-to-bank / account-to-account transfers; no P&L effect. */
+export const acctAccountTransfer = sqliteTable(
+  "acctAccountTransfer",
+  {
+    transferId: text("transferId").primaryKey(),
+    transferDate: integer("transferDate", { mode: "timestamp_ms" }).notNull(),
+    fromAccountId: text("fromAccountId").notNull().references(() => acctFinancialAccount.accountId, { onDelete: "restrict" }),
+    toAccountId: text("toAccountId").notNull().references(() => acctFinancialAccount.accountId, { onDelete: "restrict" }),
+    amountMyr: real("amountMyr").notNull(),
+    reference: text("reference"),
+    notes: text("notes"),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+    createdBy: text("createdBy"),
+  },
+  (table) => [
+    index("acctAccountTransfer_date_idx").on(table.transferDate),
+    index("acctAccountTransfer_from_idx").on(table.fromAccountId, table.transferDate),
+    index("acctAccountTransfer_to_idx").on(table.toAccountId, table.transferDate),
   ],
 );
 
