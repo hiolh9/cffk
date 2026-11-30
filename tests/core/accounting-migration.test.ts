@@ -50,8 +50,9 @@ describe("accounting accounts migration", () => {
     sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, currency, createdAt, updatedAt) VALUES ('BANK-MBB', 'BANK', 'Maybank Business', 'MYR', ?, ?)").run(now, now);
     expect(() => sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, providerKey, currency, createdAt, updatedAt) VALUES ('GW-FIUU-2', 'GATEWAY_CLEARING', 'Fiuu Duplicate', 'FIUU', 'MYR', ?, ?)").run(now, now)).toThrow();
     sqlite.query('INSERT INTO "order" (orderNo, depositBankAccountId) VALUES (?, ?)').run("ORD-1", "BANK-MBB");
-    sqlite.query("INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, updatedAt) VALUES ('GL-1', ?, 'Expense', 'Test expense', 'BANK-MBB', 'JRN-GL-1', -1, 1, ?, ?)").run(now, now, now);
+    sqlite.query("INSERT INTO acctAccount (accountId, accountType, accountName, currency, createdAt, updatedAt) VALUES ('SYS-COGS', 'COGS', 'Cost of Goods Sold', 'MYR', ?, ?)").run(now, now);
     sqlite.query("INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt) VALUES ('JRN-GL-1', ?, 'GENERAL_LEDGER', 'GL-1', 'Test', ?)").run(now, now);
+    sqlite.query("INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, updatedAt) VALUES ('GL-1', ?, 'Expense', 'Test expense', 'BANK-MBB', 'JRN-GL-1', -1, 1, ?, ?)").run(now, now, now);
     sqlite.query("INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr) VALUES ('JRN-GL-1', 'SYS-COGS', 1, 0)").run();
     sqlite.query("INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr) VALUES ('JRN-GL-1', 'BANK-MBB', 0, 1)").run();
     sqlite.query("INSERT INTO acctSettlement (settlementId, settlementDate, bankReceivedMyr, createdAt, updatedAt, gatewayAccountId, bankAccountId, payoutReference) VALUES ('SET-1', ?, 98.5, ?, ?, 'GW-FIUU', 'BANK-MBB', 'PAYOUT-1')").run(now, now, now);
