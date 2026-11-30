@@ -39,3 +39,62 @@ export const accountingArchive = sqliteTable(
   },
   (table) => [uniqueIndex("accountingArchive_period_unique").on(table.period)],
 );
+
+
+export const receiptSequence = sqliteTable("receiptSequence", {
+  id: integer("id").primaryKey().default(1),
+  year: integer("year").notNull(),
+  nextValue: integer("nextValue").notNull().default(1),
+});
+
+export const acctDocument = sqliteTable(
+  "acctDocument",
+  {
+    documentId: text("documentId").primaryKey(),
+    documentType: text("documentType", { enum: ["INVOICE", "RECEIPT"] }).notNull(),
+    documentNo: text("documentNo").notNull(),
+    sourceOrderPk: integer("sourceOrderPk").notNull(),
+    orderNo: text("orderNo").notNull(),
+    issuedAt: integer("issuedAt", { mode: "timestamp_ms" }).notNull(),
+    currency: text("currency").notNull().default("MYR"),
+    totalAmountMinor: integer("totalAmountMinor").notNull(),
+    paymentReference: text("paymentReference"),
+    contentJson: text("contentJson").notNull(),
+    status: text("status", { enum: ["ISSUED", "VOIDED"] }).notNull().default("ISSUED"),
+    voidedAt: integer("voidedAt", { mode: "timestamp_ms" }),
+    voidReason: text("voidReason"),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("acctDocument_documentNo_unique").on(table.documentNo),
+    uniqueIndex("acctDocument_type_order_unique").on(table.documentType, table.sourceOrderPk),
+    index("acctDocument_issuedAt_idx").on(table.issuedAt),
+    index("acctDocument_orderNo_idx").on(table.orderNo),
+  ],
+);
+
+export const acctBusinessProfile = sqliteTable("acctBusinessProfile", {
+  id: integer("id").primaryKey().default(1),
+  businessName: text("businessName").notNull().default(""),
+  registrationNumber: text("registrationNumber"),
+  tin: text("tin"),
+  sstRegistrationNumber: text("sstRegistrationNumber"),
+  businessAddress: text("businessAddress"),
+  businessEmail: text("businessEmail"),
+  businessPhone: text("businessPhone"),
+  website: text("website"),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  updatedBy: text("updatedBy"),
+});
+
+export const acctDocumentArchive = sqliteTable(
+  "acctDocumentArchive",
+  {
+    period: text("period").primaryKey(),
+    rowCount: integer("rowCount").notNull().default(0),
+    jsonObjectKey: text("jsonObjectKey"),
+    csvObjectKey: text("csvObjectKey"),
+    htmlObjectKey: text("htmlObjectKey"),
+    createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  },
+);

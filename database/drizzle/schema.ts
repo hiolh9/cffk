@@ -1,4 +1,4 @@
-export { auditLog, invoiceSequence, accountingArchive } from "./schema-accounting";
+export { auditLog, invoiceSequence, receiptSequence, acctDocument, acctBusinessProfile, acctDocumentArchive, accountingArchive } from "./schema-accounting";
 export * from "./schema-tables-a";
 export * from "./schema-tables-b1";
 export * from "./schema-tables-b2";
@@ -39,7 +39,7 @@ import {
 import {
   scheduledTaskRun, supplierAccount, supplierBinding, supplierOrder, supplierSyncSettings, s3Config, media,
 } from "./schema-tables-b2";
-import { auditLog, invoiceSequence, accountingArchive } from "./schema-accounting";
+import { auditLog, invoiceSequence, receiptSequence, acctDocument, acctBusinessProfile, acctDocumentArchive, accountingArchive } from "./schema-accounting";
 import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk";
 import { blogPost } from "./schema-blog";
 import {
@@ -60,7 +60,7 @@ export const schema = {
   paymentProvider, paymentLog, pushChannelConfig, orderRequestRateLimit, guestOrderRecoveryChallenge,
   emailTemplate, pushPolicy, pushLog, pushRetry, orderIdempotency, paymentWebhookEvent, scheduledTaskRun,
   supplierAccount, supplierBinding, supplierOrder, supplierSyncSettings, s3Config, media,
-  auditLog, invoiceSequence, accountingArchive,
+  auditLog, invoiceSequence, receiptSequence, acctDocument, acctBusinessProfile, acctDocumentArchive, accountingArchive,
   blogPost,
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,

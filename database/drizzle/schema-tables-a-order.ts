@@ -54,6 +54,10 @@ export const order = sqliteTable(
     invoiceNo: text("invoiceNo"),
     paymentFeeCents: integer("paymentFeeCents").notNull().default(0),
     paymentMethodKind: text("paymentMethodKind", { enum: ["GATEWAY", "DIRECT_TRANSFER"] }).notNull().default("GATEWAY"),
+    orderOrigin: text("orderOrigin", { enum: ["ONLINE_CHECKOUT", "MANUAL_ADMIN"] }).notNull().default("ONLINE_CHECKOUT"),
+    paymentReference: text("paymentReference"),
+    receiptNo: text("receiptNo"),
+    receiptIssuedAt: integer("receiptIssuedAt", { mode: "timestamp_ms" }),
     cogsSource: text("cogsSource", {
       enum: ["LOCAL_PREPAID", "CROSS_BORDER", "LOCAL_STOCK"],
     }),
