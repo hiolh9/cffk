@@ -200,7 +200,7 @@ export async function recordSupplierWalletManualDeduction(
   const db = createDrizzleDb(database);
   const amount = round2(Number(input.amountMyr));
   const supplierKey = input.supplierKey.trim().toLowerCase();
-  const supplierOrderRef = input.supplierOrderRef.trim().replace(/[\\[\\]]/g, "").slice(0, 160);
+  const supplierOrderRef = input.supplierOrderRef.trim().replaceAll("[", "").replaceAll("]", "").slice(0, 160);
   if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(input.orderId) || input.orderId <= 0) {
     throw new Error("SUPPLIER_MANUAL_DEDUCTION_INVALID");
   }
