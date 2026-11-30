@@ -440,6 +440,7 @@ export type AnnualPnL = {
   year: number;
   months: MonthlyPnL[];
   grossSalesRevenueMyr: number;
+  salesDiscountsMyr: number;
   salesReturnsMyr: number;
   salesRevenueMyr: number;
   cogsMyr: number;
