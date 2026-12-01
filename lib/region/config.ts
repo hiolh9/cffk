@@ -150,7 +150,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       chargeCurrency: "MYR",
       pricingMode: "PASS_THROUGH",
       feeBearer: "CUSTOMER",
-      enabled: false,
+      enabled: true,
       regionCodes: ["MY"],
     },
     {
@@ -159,7 +159,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       chargeCurrency: "MYR",
       pricingMode: "PASS_THROUGH",
       feeBearer: "CUSTOMER",
-      enabled: false,
+      enabled: true,
       regionCodes: ["MY"],
     },
     {
@@ -168,7 +168,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       chargeCurrency: "MYR",
       pricingMode: "PASS_THROUGH",
       feeBearer: "CUSTOMER",
-      enabled: false,
+      enabled: true,
       regionCodes: ["MY"],
     },
     {
