@@ -56,7 +56,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "MYR",
       allowedCurrencies: ["MYR"],
       allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng"],
+      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng", "hitpay_fpx", "hitpay_duitnow", "hitpay_touch_n_go"],
       priceFallback: "MYR",
       sort: 10,
     },
@@ -143,6 +143,60 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       percentBps: 350,
       feeBearer: "CUSTOMER",
       enabled: false,
+    },
+    {
+      key: "hitpay_fpx",
+      label: "FPX (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_duitnow",
+      label: "DuitNow (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_touch_n_go",
+      label: "Touch 'n Go (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_card",
+      label: "Card (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "MERCHANT",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_grabpay",
+      label: "GrabPay (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_shopee_pay",
+      label: "ShopeePay (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
     },
   ],
 };
@@ -324,6 +378,13 @@ export function listPaymentQuotesForRegion(input: {
 export function assertValidRegionsConfig(config: RegionsCheckoutConfig): void {
   for (const r of config.regions) {
     if (!STORE_CURRENCIES.includes(r.displayCurrency)) throw new Error("REGION_CURRENCY_INVALID");
+  }
+  // Malaysia's card-network/acquirer rules prohibit passing card surcharges to customers.
+  for (const method of config.paymentMethods) {
+    if (method.key === "hitpay_card" && method.feeBearer === "CUSTOMER"
+      && (!method.regionCodes?.length || method.regionCodes.includes("MY"))) {
+      throw new Error("REGION_CARD_SURCHARGE_NOT_ALLOWED");
+    }
   }
 }
 
