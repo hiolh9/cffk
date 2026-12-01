@@ -327,9 +327,11 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   try {
     const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
     const switches = await getOpsKillSwitches(database);
-    if (!switches.autoFulfillEnabled) {
+    if (!switches.autoFulfillEnabled && task.state === "pending") {
+      // The kill switch blocks new purchases. It must not block read-only
+      // reconciliation of a request that may already have reached a supplier.
       await db.update(supplierOrder).set({
-        ...(task.state === "pending" ? { lastErrorCode: "auto_fulfill_paused" } : {}),
+        lastErrorCode: "auto_fulfill_paused",
         nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
         updatedAt: new Date(),
       }).where(and(eq(supplierOrder.id, task.id), ne(supplierOrder.state, "supplied")));
@@ -528,27 +530,42 @@ try {
     let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
     let purchaseContext = fallbackPurchaseContext;
 
-    // Once the supplier has acknowledged an upstream order ID, retries must
-    // query that order. Never submit it again: that can create duplicate top-ups.
+    // Once a supplier submission may have started, never submit it again.
+    // MooGold supports lookup by the partnerOrderId persisted as providerRequestNo,
+    // so it can be safely reconciled even when its own order_id was lost.
     if (task.upstreamOrderId || ["processing", "submitting", "uncertain"].includes(task.state)) {
       if (!task.upstreamOrderId) {
-        await db.update(supplierOrder).set({
-          state: "uncertain",
-          lastErrorCode: "supplier_submission_uncertain_no_order_id",
-          nextRetryAt: new Date(Date.now() + 30 * 60_000),
-          updatedAt: new Date(),
-        }).where(eq(supplierOrder.id, task.id));
-        return { status: "uncertain" as const, errorCode: "supplier_submission_uncertain_no_order_id" };
+        if (sourceBinding.provider === "moogold" && task.providerRequestNo) {
+          result = await adapter.reconcileOrder({
+            upstreamOrderId: null,
+            skuId: sourceBinding.upstreamSkuId,
+            quantity: task.quantity,
+            requestNo: task.providerRequestNo,
+            callbackUrl: "",
+            traceId: task.providerRequestNo,
+            purchaseContext,
+          });
+        } else {
+          const errorCode = task.lastErrorCode || "supplier_submission_uncertain_no_order_id";
+          await db.update(supplierOrder).set({
+            state: "uncertain",
+            lastErrorCode: errorCode,
+            nextRetryAt: new Date(Date.now() + 30 * 60_000),
+            updatedAt: new Date(),
+          }).where(eq(supplierOrder.id, task.id));
+          return { status: "uncertain" as const, errorCode };
+        }
+      } else {
+        result = await adapter.reconcileOrder({
+          upstreamOrderId: task.upstreamOrderId,
+          skuId: sourceBinding.upstreamSkuId,
+          quantity: task.quantity,
+          requestNo,
+          callbackUrl: "",
+          traceId: requestNo,
+          purchaseContext,
+        });
       }
-      result = await adapter.reconcileOrder({
-        upstreamOrderId: task.upstreamOrderId,
-        skuId: sourceBinding.upstreamSkuId,
-        quantity: task.quantity,
-        requestNo,
-        callbackUrl: "",
-        traceId: requestNo,
-        purchaseContext,
-      });
     } else {
       const [connection, remoteSku] = await Promise.all([
         adapter.testConnection(),
@@ -648,7 +665,9 @@ try {
       state: nextState,
       upstreamOrderId: result.upstreamOrderId,
       lastErrorCode: result.status === "uncertain" ? result.errorCode : null,
-      nextRetryAt: new Date(Date.now() + RETRY_DELAY_MS),
+      nextRetryAt: new Date(Date.now() + (
+        result.status === "uncertain" && !result.upstreamOrderId ? 30 * 60_000 : RETRY_DELAY_MS
+      )),
       updatedAt: new Date(),
     }).where(and(
       eq(supplierOrder.id, task.id),
