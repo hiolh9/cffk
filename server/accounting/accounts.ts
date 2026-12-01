@@ -460,6 +460,41 @@ export async function recordPaidSaleJournal(
 }
 
 
+export function derivePersonalPurchaseAmounts(input: {
+  currency: string;
+  originalAmount: number;
+  amountMyr: number;
+  paymentFeeMyr?: number;
+}) {
+  const currency = input.currency.trim().toUpperCase();
+  const originalAmount = round2(Number(input.originalAmount));
+  const amountMyr = round2(Number(input.amountMyr));
+  const paymentFeeMyr = round2(Number(input.paymentFeeMyr ?? 0));
+  const productAmountMyr = round2(amountMyr - paymentFeeMyr);
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("PERSONAL_PURCHASE_CURRENCY_INVALID");
+  if (
+    ![originalAmount, amountMyr, paymentFeeMyr, productAmountMyr].every(Number.isFinite)
+    || originalAmount <= 0
+    || amountMyr <= 0
+    || paymentFeeMyr < 0
+    || productAmountMyr <= 0
+  ) {
+    throw new Error("PERSONAL_PURCHASE_AMOUNT_INVALID");
+  }
+  // The supplier goods amount is the MYR debit less the separate MYR payment fee.
+  // For an MYR-denominated purchase, the source amount must equal that goods value.
+  if (currency === "MYR" && Math.abs(originalAmount - productAmountMyr) > 0.01) {
+    throw new Error("PERSONAL_PURCHASE_MYR_AMOUNT_MISMATCH");
+  }
+  const exchangeRateToMyr = currency === "MYR"
+    ? 1
+    : Number((productAmountMyr / originalAmount).toFixed(6));
+  if (!Number.isFinite(exchangeRateToMyr) || exchangeRateToMyr <= 0) {
+    throw new Error("PERSONAL_PURCHASE_FX_INVALID");
+  }
+  return { currency, originalAmount, exchangeRateToMyr, productAmountMyr, paymentFeeMyr, amountMyr };
+}
+
 export async function createPersonalPurchase(
   database: D1Database,
   input: {
@@ -491,33 +526,15 @@ export async function createPersonalPurchase(
   if (!source) throw new Error("PERSONAL_PURCHASE_ORDER_NOT_FOUND");
   if (source.paymentStatus !== "PAID") throw new Error("PERSONAL_PURCHASE_ORDER_NOT_PAID");
   const supplierName = input.supplierName.trim();
-  const currency = input.currency.trim().toUpperCase();
-  const originalAmount = round2(Number(input.originalAmount));
-  const amountMyr = round2(Number(input.amountMyr));
-  const paymentFeeMyr = round2(Number(input.paymentFeeMyr ?? 0));
-  const productAmountMyr = round2(amountMyr - paymentFeeMyr);
+  const {
+    currency,
+    originalAmount,
+    exchangeRateToMyr,
+    productAmountMyr,
+    paymentFeeMyr,
+    amountMyr,
+  } = derivePersonalPurchaseAmounts(input);
   if (!supplierName || supplierName.length > 100) throw new Error("PERSONAL_PURCHASE_SUPPLIER_INVALID");
-  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("PERSONAL_PURCHASE_CURRENCY_INVALID");
-  if (
-    ![originalAmount, amountMyr, paymentFeeMyr, productAmountMyr].every(Number.isFinite)
-    || originalAmount <= 0
-    || amountMyr <= 0
-    || paymentFeeMyr < 0
-    || productAmountMyr <= 0
-  ) {
-    throw new Error("PERSONAL_PURCHASE_AMOUNT_INVALID");
-  }
-  // The supplier goods amount is the MYR debit less the separate MYR payment fee.
-  // For an MYR-denominated purchase, the source amount must equal that goods value.
-  if (currency === "MYR" && Math.abs(originalAmount - productAmountMyr) > 0.01) {
-    throw new Error("PERSONAL_PURCHASE_MYR_AMOUNT_MISMATCH");
-  }
-  const exchangeRateToMyr = currency === "MYR"
-    ? 1
-    : Number((productAmountMyr / originalAmount).toFixed(6));
-  if (!Number.isFinite(exchangeRateToMyr) || exchangeRateToMyr <= 0) {
-    throw new Error("PERSONAL_PURCHASE_FX_INVALID");
-  }
 
   const purchaseId = makeId("PP");
   const now = new Date();
