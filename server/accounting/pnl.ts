@@ -282,9 +282,10 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
 
   const structuredPurchaseCosts = await db
     .select({
-      totalCogs: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr}), 0)`,
-      ownerPaidCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.paidBy} = 'OWNER' then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
-      nonDeductibleCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.isTaxDeductible} = 0 then ${acctPersonalPurchase.amountMyr} else 0 end), 0)`,
+      // amountMyr is the actual cash paid (goods + MYR fee); only the goods portion is COGS.
+      totalCogs: sql<number>`coalesce(sum(${acctPersonalPurchase.amountMyr} - coalesce(${acctPersonalPurchase.paymentFeeMyr}, 0)), 0)`,
+      ownerPaidCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.paidBy} = 'OWNER' then ${acctPersonalPurchase.amountMyr} - coalesce(${acctPersonalPurchase.paymentFeeMyr}, 0) else 0 end), 0)`,
+      nonDeductibleCogs: sql<number>`coalesce(sum(case when ${acctPersonalPurchase.isTaxDeductible} = 0 then ${acctPersonalPurchase.amountMyr} - coalesce(${acctPersonalPurchase.paymentFeeMyr}, 0) else 0 end), 0)`,
     })
     .from(acctPersonalPurchase)
     .innerJoin(acctSale, eq(acctSale.sourceOrderPk, acctPersonalPurchase.sourceOrderPk))
