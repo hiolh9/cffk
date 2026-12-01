@@ -154,6 +154,7 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
 
     if (existingAttempt?.status === "SUCCESS") {
       deliveryRecordId = existingAttempt.id;
+      createdDelivery = true;
     } else if (existingAttempt) {
       await db.update(orderDelivery).set({
         contentSnapshot: deliveryContent,
