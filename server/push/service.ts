@@ -760,7 +760,7 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
       "Quantity: " + record.quantity,
       "Unit Price: " + unitPriceFormatted,
       "Line Subtotal: " + formatMoneyMinor(subtotalMinor, currency),
-      ...(paymentFeeMinor > 0 ? ["Payment method fee: " + paymentFeeFormatted] : []),
+      ...(paymentFeeMinor > 0 ? ["Payment method fee / 支付方式手续费: " + paymentFeeFormatted] : []),
     ].join("\n"),
     subtotal: formatMoneyMinor(subtotalMinor, currency),
     discountTotal: formatMoneyMinor(discountMinor, currency),
