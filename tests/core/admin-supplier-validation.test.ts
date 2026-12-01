@@ -94,6 +94,31 @@ describe("admin manual-order MooGold validation", () => {
     }
   });
 
+  test("a SKU with automatic validation disabled skips without sending a supplier request", async () => {
+    const { database, sqlite, close } = seedManualOrderSupplierDatabase();
+    let adapterFactoryCalls = 0;
+    try {
+      sqlite.query("UPDATE productSku SET supplierValidationEnabled = 0 WHERE id = 1").run();
+
+      await expect(assertAdminSupplierValidate(
+        database,
+        1,
+        { player_id: "123456" },
+        async () => {
+          adapterFactoryCalls += 1;
+          return makeAdapter({ status: "true", message: "Unexpected request" });
+        },
+      )).resolves.toMatchObject({
+        skipped: true,
+        reason: "validation_disabled",
+      });
+
+      expect(adapterFactoryCalls).toBe(0);
+    } finally {
+      close();
+    }
+  });
+
   test("an unsupported SKU skips validation and allows manual order creation to continue", async () => {
     const { database, close } = seedManualOrderSupplierDatabase();
     try {
