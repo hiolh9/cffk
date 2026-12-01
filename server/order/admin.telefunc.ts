@@ -135,6 +135,7 @@ async function internalOnSetOrderFulfillmentMode(input: { orderId: number; mode:
       state: supplierOrder.state,
       upstreamOrderId: supplierOrder.upstreamOrderId,
       submittedAt: supplierOrder.submittedAt,
+      lastErrorCode: supplierOrder.lastErrorCode,
     }).from(supplierOrder).where(eq(supplierOrder.orderId, input.orderId)).limit(1);
 
     if (task && !canSafelyStopSupplierOrderForManualFulfilment(task)) {
