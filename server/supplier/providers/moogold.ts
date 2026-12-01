@@ -967,9 +967,13 @@ export class MoogoldAdapter implements SupplierAdapter {
         };
       }
       if (isFail(status)) {
+        const upstreamReason = pick(r, ["error_code", "code", "message"]) ?? "moogold_order_failed";
         return {
           status: "definitively_failed",
-          errorCode: pick(r, ["error_code", "code", "message"]) ?? "moogold_order_failed",
+          // Explicit marker: this failure came from MooGold's order-detail
+          // endpoint for an existing upstream order ID. Only this terminal
+          // confirmation makes it safe to replace the API fulfilment with manual.
+          errorCode: "supplier_upstream_order_terminal:" + upstreamReason.slice(0, 140),
         };
       }
       if (isDone(status)) {
