@@ -605,6 +605,12 @@ function paymentMethodLabel(provider: string, channel: string | null, methodKind
     STRIPE: "Card payment (Stripe)",
     HASHPAY: "HashPay",
     PERPAY: "PerPay",
+    HITPAY: channelValue === "fpx" ? "FPX (HitPay)"
+      : channelValue === "duitnow" ? "DuitNow (HitPay)"
+        : channelValue === "touch_n_go" ? "Touch 'n Go (HitPay)"
+          : channelValue === "card" ? "Card (HitPay)"
+            : channelValue === "grabpay_direct" ? "GrabPay (HitPay)"
+              : channelValue === "shopee_pay" ? "ShopeePay (HitPay)" : "HitPay",
   };
   return labels[provider] ?? (provider || "Not recorded");
 }
@@ -659,6 +665,7 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
         unitPrice: order.unitPrice,
         quantity: order.quantity,
         amount: order.amount,
+        paymentFeeCents: order.paymentFeeCents,
         originalAmount: order.originalAmount,
         discountAmount: order.discountAmount,
         currency: order.currency,
@@ -707,6 +714,8 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
   const amountFormatted = formatMoneyMinor(record.amount, currency);
   const subtotalMinor = record.originalAmount ?? record.unitPrice * record.quantity;
   const discountMinor = record.discountAmount ?? 0;
+  const paymentFeeMinor = record.paymentFeeCents ?? 0;
+  const paymentFeeFormatted = formatMoneyMinor(paymentFeeMinor, currency);
   const snapshots = deliveries.flatMap((item) =>
     item.contentSnapshot ? [item.contentSnapshot] : [],
   );
@@ -751,9 +760,11 @@ export async function orderPushVariables(database: D1Database, orderId: number) 
       "Quantity: " + record.quantity,
       "Unit Price: " + unitPriceFormatted,
       "Line Subtotal: " + formatMoneyMinor(subtotalMinor, currency),
+      ...(paymentFeeMinor > 0 ? ["Payment method fee: " + paymentFeeFormatted] : []),
     ].join("\n"),
     subtotal: formatMoneyMinor(subtotalMinor, currency),
     discountTotal: formatMoneyMinor(discountMinor, currency),
+    paymentFee: paymentFeeFormatted,
     taxSummary,
     totalAmount: amountFormatted,
     amount: amountFormatted,
