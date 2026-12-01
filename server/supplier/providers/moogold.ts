@@ -944,7 +944,7 @@ export class MoogoldAdapter implements SupplierAdapter {
       // endpoint using the exact ID already sent in the original request.
       const body = input.upstreamOrderId
         ? await this.reqFlat("order/order_detail", {
-            order_id: /^\\d+$/.test(input.upstreamOrderId)
+            order_id: /^\d+$/.test(input.upstreamOrderId)
               ? Number(input.upstreamOrderId)
               : input.upstreamOrderId,
           })
