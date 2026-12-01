@@ -1,0 +1,6 @@
+# Replace relay.example.com with the dedicated DNS name whose AAAA record
+# points to the VM's static external IPv6 address.
+relay.example.com {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8080
+}
