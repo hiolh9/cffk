@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { confirmUncertainSupplierOrderManualFulfilment } from "../../server/supplier/manual-fulfilment.ts";
+import { processPendingSupplierOrders } from "../../server/supplier/process.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
 function createAccountingTables(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
@@ -95,6 +96,8 @@ test("manual supplier confirmation closes uncertain task without submitting anot
 
     const retry = await confirmUncertainSupplierOrderManualFulfilment(database, input);
     assert.equal(retry.alreadyCompleted, true);
+    const queueResult = await processPendingSupplierOrders(database, {});
+    assert.equal(queueResult.processed, 0);
     assert.equal(sqlite.query("SELECT COUNT(*) AS total FROM orderDelivery WHERE orderId = 1").get()?.total, 1);
     assert.equal(sqlite.query("SELECT COUNT(*) AS total FROM acctGeneralLedger").get()?.total, 1);
   } finally {
