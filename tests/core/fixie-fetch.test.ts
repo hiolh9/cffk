@@ -18,7 +18,7 @@ function axiosResponse(
 }
 
 describe("Fixie fetch transport", () => {
-  test("routes HTTPS requests through the configured TLS proxy and returns a Fetch Response", async () => {
+  test("routes HTTPS requests through the configured TLS proxy using the Node HTTP adapter", async () => {
     let captured: AxiosRequestConfig<ArrayBuffer> | undefined;
     const payload = new TextEncoder().encode('{"balance":"12.34"}');
     const bytes = new ArrayBuffer(payload.byteLength);
@@ -37,6 +37,9 @@ describe("Fixie fetch transport", () => {
       body: JSON.stringify({ path: "user/balance" }),
     });
 
+    expect(captured?.adapter).toBe("http");
+    expect(captured?.signal).toBeUndefined();
+    expect(captured?.cancelToken).toBeDefined();
     expect(captured?.proxy).toEqual({
       protocol: "https",
       host: "proxy.example.usefixie.com",
@@ -62,6 +65,7 @@ describe("Fixie fetch transport", () => {
     );
 
     const response = await fetcher("https://moogold.example/health");
+    expect(captured?.adapter).toBe("http");
     expect(captured?.proxy).toMatchObject({
       protocol: "http",
       host: "proxy.example.usefixie.com",
@@ -69,6 +73,13 @@ describe("Fixie fetch transport", () => {
     });
     expect(response.status).toBe(204);
     expect(response.body).toBeNull();
+  });
+
+  test("rejects an HTTPS proxy configured with an IP instead of its TLS hostname", () => {
+    expect(() => createFixieFetch("https://proxy-user:proxy-pass@203.0.113.10:443"))
+      .toThrow("fixie_https_proxy_requires_hostname");
+    expect(() => createFixieFetch("https://proxy-user:proxy-pass@[2001:db8::10]:443"))
+      .toThrow("fixie_https_proxy_requires_hostname");
   });
 
   test("rejects malformed or credential-free proxy URLs before sending a request", () => {
