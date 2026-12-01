@@ -59,7 +59,18 @@ export type PerpayConfig = {
   returnUrl: string;
 };
 
-export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig;
+export type HitpayMethod = "fpx" | "duitnow" | "touch_n_go" | "card" | "grabpay_direct" | "shopee_pay";
+export type HitpayConfig = {
+  schemaVersion: 1;
+  environment: "sandbox" | "production";
+  apiKey: string;
+  webhookSalt: string;
+  paymentMethods: HitpayMethod[];
+  notifyUrl: string;
+  returnUrl: string;
+};
+
+export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig | HitpayConfig;
 
 export type EmailProviderConfig =
   | { kind: "smtp"; host: string; port: number; secure: boolean; username: string; password: string; authType?: "plain" | "login" | "cram-md5"; from: string; fromName?: string; replyTo?: string }
@@ -245,6 +256,29 @@ export function parsePerpayConfig(json: string): PerpayConfig {
     baseUrl: parsed.origin,
     apiSecret: requirePerpaySecret(value.apiSecret, "apiSecret"),
     webhookSecret: requirePerpaySecret(value.webhookSecret, "webhookSecret"),
+    notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
+    returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
+  };
+}
+
+export function parseHitpayConfig(json: string): HitpayConfig {
+  const value = parseJsonObject(json, "HitPay");
+  requireSchemaVersion(value, "schemaVersion");
+  if (value.environment !== "sandbox" && value.environment !== "production") {
+    throw new Error("Invalid configuration: environment must be sandbox or production");
+  }
+  const paymentMethods = requireStringArray(
+    value.paymentMethods,
+    "paymentMethods",
+    ["fpx", "duitnow", "touch_n_go", "card", "grabpay_direct", "shopee_pay"],
+    1,
+  ) as HitpayMethod[];
+  return {
+    schemaVersion: 1,
+    environment: value.environment,
+    apiKey: requireString(value.apiKey, "apiKey"),
+    webhookSalt: requireString(value.webhookSalt, "webhookSalt"),
+    paymentMethods,
     notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
     returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
   };
