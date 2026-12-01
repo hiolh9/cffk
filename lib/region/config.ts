@@ -392,11 +392,14 @@ export function assertValidRegionsConfig(config: RegionsCheckoutConfig): void {
   for (const r of config.regions) {
     if (!STORE_CURRENCIES.includes(r.displayCurrency)) throw new Error("REGION_CURRENCY_INVALID");
   }
-  // Malaysia's card-network/acquirer rules prohibit passing card surcharges to customers.
+  // Malaysia's card-network/acquirer rules prohibit passing card surcharges
+  // only for card methods actually offered in the MY region.
+  const malaysia = config.regions.find((region) => region.code === "MY");
+  const malaysiaMethodKeys = new Set(malaysia?.paymentMethodKeys ?? []);
   for (const method of config.paymentMethods) {
     const isCardMethod = method.key.toLowerCase().includes("card");
-    if (isCardMethod && method.feeBearer === "CUSTOMER"
-      && (!method.regionCodes?.length || method.regionCodes.includes("MY"))) {
+    const availableInMalaysia = !method.regionCodes?.length || method.regionCodes.includes("MY");
+    if (isCardMethod && availableInMalaysia && malaysiaMethodKeys.has(method.key) && method.feeBearer === "CUSTOMER") {
       throw new Error("REGION_CARD_SURCHARGE_NOT_ALLOWED");
     }
   }
