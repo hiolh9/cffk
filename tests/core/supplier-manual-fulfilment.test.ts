@@ -58,7 +58,7 @@ test("manual supplier confirmation closes uncertain task without submitting anot
     assert.equal(result.createdDelivery, true);
     assert.equal(result.actualSupplierDebitMyr, 8.28);
 
-    const [task] = sqlite.query("SELECT state, upstreamOrderId, nextRetryAt, lastErrorCode, deliveryRecordId FROM supplierOrder WHERE id = 1").get() as {
+    const task = sqlite.query("SELECT state, upstreamOrderId, nextRetryAt, lastErrorCode, deliveryRecordId FROM supplierOrder WHERE id = 1").get() as {
       state: string;
       upstreamOrderId: string | null;
       nextRetryAt: number | null;
@@ -71,7 +71,7 @@ test("manual supplier confirmation closes uncertain task without submitting anot
     assert.equal(task.lastErrorCode, "manual_supplier_fulfilled_no_api_order_id");
     assert.ok(task.deliveryRecordId);
 
-    const [localOrder] = sqlite.query("SELECT fulfillmentModeSnapshot, status, deliveryStatus, cogsSource, cogsAmountMyrCents, manualFulfillmentReference FROM `order` WHERE id = 1").get() as {
+    const localOrder = sqlite.query("SELECT fulfillmentModeSnapshot, status, deliveryStatus, cogsSource, cogsAmountMyrCents, manualFulfillmentReference FROM `order` WHERE id = 1").get() as {
       fulfillmentModeSnapshot: string;
       status: string;
       deliveryStatus: string;
