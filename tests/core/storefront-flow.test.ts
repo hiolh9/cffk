@@ -141,11 +141,11 @@ test("customer-borne payment fee is added to the amount and stored separately", 
     },
   }, "fee-user");
 
-  assert.equal(created.amount, 1015);
+  expect(created.amount).toBe(1015);
   const stored = context.sqlite.query("SELECT amount, paymentFeeCents, currency FROM `order` WHERE id = ?").get(created.id) as {
     amount: number;
     paymentFeeCents: number;
     currency: string;
   };
-  assert.deepEqual(stored, { amount: 1015, paymentFeeCents: 15, currency: "MYR" });
+  expect(stored).toEqual({ amount: 1015, paymentFeeCents: 15, currency: "MYR" });
 });
