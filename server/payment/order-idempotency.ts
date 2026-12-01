@@ -20,6 +20,46 @@ async function hashKey(userId: string, key: string): Promise<string> {
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+/** Detect only the schema-missing case; transient D1 failures must still surface. */
+export function isMissingOrderIdempotencyTableError(error: unknown): boolean {
+  const pending: unknown[] = [error];
+  const seen = new Set<object>();
+  const missingTable = /no such table:\s*(?:main\.)?[`"']?orderIdempotency[`"']?(?:\b|$)/i;
+
+  while (pending.length && seen.size < 8) {
+    const current = pending.shift();
+    if (typeof current === "string") {
+      if (missingTable.test(current)) return true;
+      continue;
+    }
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+
+    const record = current as { message?: unknown; cause?: unknown };
+    if (typeof record.message === "string" && missingTable.test(record.message)) return true;
+    if (record.cause !== undefined) pending.push(record.cause);
+  }
+  return false;
+}
+
+async function selectIdempotencyByHash(
+  db: ReturnType<typeof createDrizzleDb>,
+  keyHash: string,
+) {
+  const [row] = await db
+    .select({
+      userId: orderIdempotency.userId,
+      orderNo: orderIdempotency.orderNo,
+      orderId: orderIdempotency.orderId,
+      status: orderIdempotency.status,
+      expiresAt: orderIdempotency.expiresAt,
+    })
+    .from(orderIdempotency)
+    .where(eq(orderIdempotency.keyHash, keyHash))
+    .limit(1);
+  return row ?? null;
+}
+
 export type OrderIdempotencyHit = {
   keyHash: string;
   orderNo: string;
@@ -48,17 +88,13 @@ export async function claimOrderIdempotency(
   const now = Date.now();
   const db = createDrizzleDb(database);
 
-  const [existing] = await db
-    .select({
-      userId: orderIdempotency.userId,
-      orderNo: orderIdempotency.orderNo,
-      orderId: orderIdempotency.orderId,
-      status: orderIdempotency.status,
-      expiresAt: orderIdempotency.expiresAt,
-    })
-    .from(orderIdempotency)
-    .where(eq(orderIdempotency.keyHash, keyHash))
-    .limit(1);
+  let existing: Awaited<ReturnType<typeof selectIdempotencyByHash>> = null;
+  try {
+    existing = await selectIdempotencyByHash(db, keyHash);
+  } catch (cause) {
+    if (isMissingOrderIdempotencyTableError(cause)) return null;
+    throw cause;
+  }
 
   if (existing) {
     const expiresAt = existing.expiresAt instanceof Date ? existing.expiresAt.getTime() : Number(existing.expiresAt);
@@ -88,22 +124,20 @@ export async function claimOrderIdempotency(
       )
       .bind(keyHash, input.userId, expiresAt, now, now)
       .run();
-  } catch {
-    // Table missing before migration: skip rather than break checkout.
-    return null;
+  } catch (cause) {
+    // A deployment with a missing legacy table must not block all checkouts.
+    // Other D1 failures are re-thrown so they are not silently hidden.
+    if (isMissingOrderIdempotencyTableError(cause)) return null;
+    throw cause;
   }
 
-  const [again] = await db
-    .select({
-      userId: orderIdempotency.userId,
-      orderNo: orderIdempotency.orderNo,
-      orderId: orderIdempotency.orderId,
-      status: orderIdempotency.status,
-      expiresAt: orderIdempotency.expiresAt,
-    })
-    .from(orderIdempotency)
-    .where(eq(orderIdempotency.keyHash, keyHash))
-    .limit(1);
+  let again: Awaited<ReturnType<typeof selectIdempotencyByHash>> = null;
+  try {
+    again = await selectIdempotencyByHash(db, keyHash);
+  } catch (cause) {
+    if (isMissingOrderIdempotencyTableError(cause)) return null;
+    throw cause;
+  }
 
   if (again?.status === "COMPLETE" && again.orderNo && again.orderId != null) {
     const expiresAtMs = again.expiresAt instanceof Date ? again.expiresAt.getTime() : Number(again.expiresAt);

@@ -643,10 +643,10 @@ async function submit() {
       currency: priceCurrency.value,
       idempotencyKey: crypto.randomUUID().replace(/-/g, "").slice(0, 32),
     };
+    // This endpoint accepts the estimated payable amount only. The authoritative
+    // order amount and risk limits are checked again on the server during creation.
     const eligibilityPayload = {
-      skuId: payload.productSkuId,
-      quantity: payload.quantity,
-      deviceId,
+      amountCents: minorAmountFromDisplay(payableAmount.value),
     };
     const elig = await runTelefunc(() => onGetCheckoutEligibility(eligibilityPayload), { notifyError: false }).catch(() => null);
     if (elig && ((elig as { ok?: boolean }).ok === false || (elig as { blockers?: unknown[] }).blockers?.length)) {
