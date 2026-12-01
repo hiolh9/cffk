@@ -116,3 +116,36 @@ describe("core storefront flows", () => {
     expect(await getOrderForQuery(context.database, created.orderNo, "another-user")).toBeNull();
   });
 });
+
+
+test("customer-borne payment fee is added to the amount and stored separately", async () => {
+  const context = createTestDatabase();
+  databases.push(context);
+  insertFixtures(context.sqlite, { name: "Fee User", ownerUserId: "fee-user", email: "fee@example.com" });
+  const product = context.sqlite.query("SELECT id FROM product_v2 LIMIT 1").get() as { id: number };
+  const sku = context.sqlite.query("SELECT id FROM productSku WHERE productId = ?").get(product.id) as { id: number };
+
+  const created = await createOrder(context.database, {
+    productId: product.id,
+    productSkuId: sku.id,
+    quantity: 1,
+    paymentProvider: "HITPAY",
+    paymentChannel: "fpx",
+    contactType: "EMAIL",
+    contactValue: "fee@example.com",
+    currency: "MYR",
+    paymentFeeQuote: {
+      pricingMode: "ADD_PERCENT",
+      percentBps: 150,
+      feeBearer: "CUSTOMER",
+    },
+  }, "fee-user");
+
+  expect(created.amount).toBe(1015);
+  const stored = context.sqlite.query("SELECT amount, paymentFeeCents, currency FROM `order` WHERE id = ?").get(created.id) as {
+    amount: number;
+    paymentFeeCents: number;
+    currency: string;
+  };
+  expect(stored).toEqual({ amount: 1015, paymentFeeCents: 15, currency: "MYR" });
+});

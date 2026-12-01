@@ -4,6 +4,7 @@ import type { StoreCurrency } from "@/lib/currency";
 import { listPaymentQuotesForRegion, listStorefrontCurrencies, parseRegionsCheckoutConfig } from "@/lib/region/config";
 import { resolveCheckoutContext } from "@/server/currency/resolve";
 import { telefuncAction } from "@/server/telefunc-action";
+import { getContext } from "telefunc";
 import { requireDatabase } from "@/server/telefunc-context";
 
 async function loadRegionsJson() {
@@ -26,12 +27,13 @@ async function internalOnGetCheckoutRegionContext(input?: {
   country?: string | null;
 }) {
   const regionsConfigJson = await loadRegionsJson();
+  const requestContext = getContext() as { request?: Request & { cf?: { country?: string } } };
   const { config, region, currency } = resolveCheckoutContext({
-    cookieHeader: null,
-    cfCountry: input?.country ?? null,
+    cookieHeader: requestContext.request?.headers.get("cookie") ?? null,
+    cfCountry: requestContext.request?.cf?.country ?? input?.country ?? null,
     regionsConfigJson,
   });
-  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, input?.country);
+  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, requestContext.request?.cf?.country ?? input?.country);
 
   const listAmountMinor = Math.max(0, Math.floor(Number(input?.listAmountMinor) || 0));
   const listCurrency = (input?.listCurrency || currency) as StoreCurrency;
@@ -60,7 +62,8 @@ async function internalOnGetCheckoutRegionContext(input?: {
 async function internalOnGetStorefrontCurrencies(input?: { country?: string | null }) {
   const regionsConfigJson = await loadRegionsJson();
   const config = parseRegionsCheckoutConfig(regionsConfigJson);
-  const { enabledCurrencies, region, allowedInRegion } = listStorefrontCurrencies(config, input?.country);
+  const requestContext = getContext() as { request?: Request & { cf?: { country?: string } } };
+  const { enabledCurrencies, region, allowedInRegion } = listStorefrontCurrencies(config, requestContext.request?.cf?.country ?? input?.country);
   return {
     enabledCurrencies,
     regionCode: region.code,

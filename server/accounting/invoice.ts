@@ -81,6 +81,7 @@ export async function ensureOrderInvoiceSnapshot(
     orderNo: order.orderNo,
     paymentStatus: order.paymentStatus,
     amount: order.amount,
+    paymentFeeCents: order.paymentFeeCents,
     currency: order.currency,
     contactType: order.contactType,
     contactValue: order.contactValue,
@@ -134,6 +135,7 @@ export async function ensureOrderInvoiceSnapshot(
     }],
     subtotalMinor,
     discountMinor: record.discountAmount ?? 0,
+    paymentFeeMinor: record.paymentFeeCents ?? 0,
     totalMinor: record.amount,
     currency: record.currency || "MYR",
     tax: {

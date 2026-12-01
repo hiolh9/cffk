@@ -196,6 +196,12 @@ def build_document(
         [paragraph("Subtotal", body), paragraph(money(snapshot.get("subtotalMinor"), currency), right)],
         [paragraph("Discount", body), paragraph(money(snapshot.get("discountMinor"), currency), right)],
     ]
+    payment_fee_minor = int(snapshot.get("paymentFeeMinor") or 0)
+    if payment_fee_minor > 0:
+        summary_rows.append([
+            paragraph("Payment method fee", body),
+            paragraph(money(payment_fee_minor, currency), right),
+        ])
     tax = snapshot.get("tax") or {}
     if tax.get("sstApplicable") or tax.get("sstAmountMyrCents"):
         summary_rows.append([paragraph("SST", body), paragraph(money(tax.get("sstAmountMyrCents"), "MYR"), right)])

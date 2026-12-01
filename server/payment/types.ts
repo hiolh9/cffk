@@ -74,6 +74,7 @@ export type PaymentAdapter = {
     orderNo: string;
     amount: number;
     subject: string;
+    email?: string;
     notifyUrl: string;
     returnUrl: string;
     channel?: PaymentChannel;

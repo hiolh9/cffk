@@ -56,7 +56,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "MYR",
       allowedCurrencies: ["MYR"],
       allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng"],
+      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng", "hitpay_fpx", "hitpay_duitnow", "hitpay_touch_n_go"],
       priceFallback: "MYR",
       sort: 10,
     },
@@ -144,6 +144,60 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       feeBearer: "CUSTOMER",
       enabled: false,
     },
+    {
+      key: "hitpay_fpx",
+      label: "FPX (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: true,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_duitnow",
+      label: "DuitNow (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: true,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_touch_n_go",
+      label: "Touch 'n Go (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: true,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_card",
+      label: "Card (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "MERCHANT",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_grabpay",
+      label: "GrabPay (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
+    {
+      key: "hitpay_shopee_pay",
+      label: "ShopeePay (HitPay)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "CUSTOMER",
+      enabled: false,
+      regionCodes: ["MY"],
+    },
   ],
 };
 
@@ -229,12 +283,24 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
       enabledCurrencies = [DEFAULT_STORE_CURRENCY, ...enabledCurrencies];
     }
 
+    // Backfill HitPay defaults into existing saved v1 configuration. Existing
+    // region edits and explicit fee choices remain authoritative.
+    const hitpayDefaults = DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods.filter((method) => method.key.startsWith("hitpay_"));
+    const mergedPaymentMethods = [
+      ...paymentMethods,
+      ...hitpayDefaults.filter((method) => !paymentMethods.some((existing) => existing.key === method.key)),
+    ];
+    const defaultHitpayKeys = DEFAULT_REGIONS_CHECKOUT_CONFIG.regions.find((region) => region.code === "MY")?.paymentMethodKeys.filter((key) => key.startsWith("hitpay_")) ?? [];
+    const mergedRegions = regions.map((region) => region.code === "MY"
+      ? { ...region, paymentMethodKeys: [...region.paymentMethodKeys, ...defaultHitpayKeys.filter((key) => !region.paymentMethodKeys.includes(key))] }
+      : region);
+
     return {
       schemaVersion: 1,
       enabledCurrencies,
-      regions,
-      paymentMethods: paymentMethods.length
-        ? paymentMethods
+      regions: mergedRegions,
+      paymentMethods: mergedPaymentMethods.length
+        ? mergedPaymentMethods
         : structuredClone(DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods),
     };
   } catch {
@@ -324,6 +390,14 @@ export function listPaymentQuotesForRegion(input: {
 export function assertValidRegionsConfig(config: RegionsCheckoutConfig): void {
   for (const r of config.regions) {
     if (!STORE_CURRENCIES.includes(r.displayCurrency)) throw new Error("REGION_CURRENCY_INVALID");
+  }
+  // Malaysia's card-network/acquirer rules prohibit passing card surcharges to customers.
+  for (const method of config.paymentMethods) {
+    const isCardMethod = method.key.toLowerCase().includes("card");
+    if (isCardMethod && method.feeBearer === "CUSTOMER"
+      && (!method.regionCodes?.length || method.regionCodes.includes("MY"))) {
+      throw new Error("REGION_CARD_SURCHARGE_NOT_ALLOWED");
+    }
   }
 }
 
