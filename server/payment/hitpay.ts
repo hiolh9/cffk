@@ -90,18 +90,25 @@ export function createHitpayAdapter(config: HitpayConfig): PaymentAdapter {
       body.set("redirect_url", input.returnUrl);
       body.set("allow_repeated_payments", "false");
 
-      const response = await fetch(`${apiBase}/v1/payment-requests`, {
-        method: "POST",
-        headers: {
-          "X-BUSINESS-API-KEY": config.apiKey,
-          "Content-Type": "application/x-www-form-urlencoded",
-          "X-Requested-With": "XMLHttpRequest",
-          Accept: "application/json",
-        },
-        body,
-        redirect: "manual",
-        signal: AbortSignal.timeout(15_000),
-      });
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15_000);
+      let response: Response;
+      try {
+        response = await fetch(`${apiBase}/v1/payment-requests`, {
+          method: "POST",
+          headers: {
+            "X-BUSINESS-API-KEY": config.apiKey,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-Requested-With": "XMLHttpRequest",
+            Accept: "application/json",
+          },
+          body,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
       const responseText = await response.text();
       let payload: { id?: unknown; url?: unknown; amount?: unknown; currency?: unknown; status?: unknown };
       try {
