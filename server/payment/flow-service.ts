@@ -103,6 +103,7 @@ export class PaymentFlowService {
     if (!provider) appError("PAYMENT_PROVIDER_NOT_AVAILABLE");
     const channel = input.paymentChannel ?? provider.channels[0];
     if (provider.channels.length > 0 && (!channel || !provider.channels.includes(channel))) appError("PAYMENT_CHANNEL_INVALID");
+    const paymentFeeQuote = await resolveHitpayFeeQuote(this.database, { ...input, paymentChannel: channel });
     {
       const { createDrizzleDb } = await import("@/database/drizzle");
       const { eq } = await import("drizzle-orm");
@@ -114,14 +115,21 @@ export class PaymentFlowService {
       if (Number.isFinite(skuId) && skuId > 0) {
         const [sku] = await db.select({ price: productSku.price }).from(productSku).where(eq(productSku.id, skuId)).limit(1);
         if (sku) {
+          const baseAmount = Math.max(0, Number(sku.price) * qty);
+          const customerFee = paymentFeeQuote?.feeBearer === "CUSTOMER"
+            ? paymentFeeQuote.pricingMode === "ADD_PERCENT"
+              ? Math.ceil((baseAmount * Math.max(0, Math.floor(paymentFeeQuote.percentBps ?? 0))) / 10_000)
+              : paymentFeeQuote.pricingMode === "ADD_FIXED"
+                ? Math.max(0, Math.floor(paymentFeeQuote.fixedMinor ?? 0))
+                : 0
+            : 0;
           await enforceOrderRiskLimits(this.database, {
             ownerUserId,
-            amountCents: Math.max(0, Number(sku.price) * qty),
+            amountCents: baseAmount + customerFee,
           });
         }
       }
     }
-    const paymentFeeQuote = await resolveHitpayFeeQuote(this.database, input);
     const created = await createOrder(this.database, { ...input, paymentChannel: channel, paymentFeeQuote, allowPendingPayment: true } as CreateOrderInput, ownerUserId);
     if (input.formValues && typeof input.formValues === "object" && Object.keys(input.formValues).length) {
   try {
