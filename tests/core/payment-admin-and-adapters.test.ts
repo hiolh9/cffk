@@ -671,3 +671,99 @@ test("PerPay create surfaces a redacted provider error code", async () => {
     await assert.rejects(() => adapter.create({ orderNo: "ORD-PP-ERR", amount: 100, subject: "Order", notifyUrl: "https://shop.example/api/payments/perpay/notify", returnUrl: "https://shop.example/payment-result" }), /PERPAY_API_422_RETURN_URL_NOT_ALLOWED/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+const hitpayConfig = {
+  schemaVersion: 1,
+  environment: "sandbox",
+  apiKey: "hitpay-test-api-key",
+  webhookSalt: "hitpay-test-webhook-salt",
+  paymentMethods: ["fpx"],
+  notifyUrl: "https://shop.example/api/payments/hitpay/notify",
+  returnUrl: "https://shop.example/payment-result",
+};
+
+test("HitPay creates a hosted MYR payment request restricted to the selected method", async () => {
+  const originalFetch = globalThis.fetch;
+  let request: Request | null = null;
+  globalThis.fetch = async (input, init) => {
+    request = new Request(input, init);
+    return new Response(JSON.stringify({
+      id: "hitpay-request-1",
+      amount: "12.34",
+      currency: "MYR",
+      status: "pending",
+      url: "https://securecheckout.sandbox.hit-pay.com/payment-request/checkout",
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const adapter = createProviderAdapter("HITPAY", hitpayConfig);
+    const payment = await adapter.create({
+      orderNo: "ORD-HITPAY-1",
+      amount: 1234,
+      subject: "Test order",
+      channel: "fpx",
+      notifyUrl: hitpayConfig.notifyUrl,
+      returnUrl: hitpayConfig.returnUrl,
+    });
+    assert.equal(payment.mode, "redirect");
+    assert.equal(payment.paymentOrderNo, "hitpay-request-1");
+    assert.equal(payment.url, "https://securecheckout.sandbox.hit-pay.com/payment-request/checkout");
+    assert.ok(request);
+    assert.equal(request!.url, "https://api.sandbox.hit-pay.com/v1/payment-requests");
+    assert.equal(request!.headers.get("X-BUSINESS-API-KEY"), hitpayConfig.apiKey);
+    const body = new URLSearchParams(await request!.text());
+    assert.equal(body.get("amount"), "12.34");
+    assert.equal(body.get("currency"), "MYR");
+    assert.equal(body.get("payment_methods[]"), "fpx");
+    assert.equal(body.get("reference_number"), "ORD-HITPAY-1");
+    assert.equal(body.get("allow_repeated_payments"), "false");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("HitPay verifies the raw-body HMAC and completed payment details", async () => {
+  const adapter = createProviderAdapter("HITPAY", hitpayConfig);
+  const rawBody = JSON.stringify({
+    id: "hitpay-request-2",
+    amount: "45.67",
+    currency: "MYR",
+    status: "completed",
+    reference_number: "ORD-HITPAY-2",
+    payments: [{ id: "hitpay-payment-2", status: "succeeded", currency: "myr", amount: "45.67", payment_type: "fpx" }],
+  });
+  const signature = createHmac("sha256", hitpayConfig.webhookSalt).update(rawBody).digest("hex");
+  const headers = new Headers({
+    "Hitpay-Signature": signature,
+    "Hitpay-Event-Type": "completed",
+    "Hitpay-Event-Object": "payment_request",
+  });
+  const verified = await adapter.verify({ payload: {}, rawBody, headers });
+  assert.deepEqual(verified, {
+    provider: "HITPAY",
+    verified: true,
+    orderNo: "ORD-HITPAY-2",
+    paymentOrderNo: "hitpay-request-2",
+    amount: 4567,
+    currency: "MYR",
+    status: "PAID",
+    message: "HITPAY_WEBHOOK",
+  });
+
+  const tampered = await adapter.verify({ payload: {}, rawBody: rawBody.replace("45.67", "45.68"), headers });
+  assert.equal(tampered.verified, false);
+  assert.equal(tampered.message, "HITPAY_SIGNATURE_INVALID");
+});
+
+test("HitPay webhook JSON parsing preserves raw body but ignores nested values", () => {
+  const rawBody = JSON.stringify({
+    id: "hitpay-request-3",
+    reference_number: "ORD-HITPAY-3",
+    payments: [{ id: "nested-payment", status: "succeeded" }],
+  });
+  assert.deepEqual(
+    normalizePaymentCallbackPayload("POST", "https://shop.example/api/payments/hitpay/notify", rawBody, "HITPAY"),
+    { id: "hitpay-request-3", reference_number: "ORD-HITPAY-3", __raw_body: rawBody },
+  );
+});
