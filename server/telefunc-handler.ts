@@ -34,7 +34,11 @@ export const telefuncHandler: UniversalHandler = enhance(
         context: {
           ...(context as object),
           ...(runtime as { runtime: "workerd"; env?: { DB: D1Database } }),
-          // Cloudflare writes this header at the edge. Do not trust arbitrary
+          // Telefunc does not automatically expose the active HTTP request
+          // on its context. Pass it explicitly so server actions can resolve
+          // the same region/currency that Vike used to render the page.
+          request,
+          // Cloudflare writes these headers at the edge. Do not trust arbitrary
           // forwarding headers for abuse-prevention identity.
           clientIp: request.headers.get("CF-Connecting-IP"),
         },
