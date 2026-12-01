@@ -47,10 +47,8 @@ export function validateFixieProxyUrl(proxyUrl) {
 
 export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map(), logger = console }) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
-  if (!fetchImpl && !proxyAgent) throw new Error("Fixie proxy agent is required; refusing direct MooGold egress");
-  const upstreamFetch = fetchImpl || ((url, options) => {
-    throw new Error("A fetch implementation bound to the Fixie proxy agent is required");
-  });
+  if (typeof fetchImpl !== "function") throw new Error("A configured MooGold upstream fetch implementation is required");
+  const upstreamFetch = fetchImpl;
 
   return async request => {
     const url = new URL(request.url);
@@ -112,16 +110,30 @@ export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => 
   };
 }
 
-export async function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET, proxyUrl = process.env.FIXIE_URL } = {}) {
-  // Construct once and reuse connections. Missing/invalid FIXIE_URL prevents startup.
-  const parsedProxyUrl = validateFixieProxyUrl(proxyUrl);
-  const [{ ProxyAgent, fetch: undiciFetch }] = await Promise.all([import("undici")]);
-  const proxyAgent = new ProxyAgent(parsedProxyUrl);
-  const handler = createRelayHandler({
-    secret,
-    proxyAgent,
-    fetchImpl: (url, options) => undiciFetch(url, { ...options, dispatcher: proxyAgent }),
-  });
+export async function startServer({
+  port = Number(process.env.PORT || 8080),
+  host = process.env.HOST || "0.0.0.0",
+  secret = process.env.RELAY_SECRET,
+  proxyUrl = process.env.FIXIE_URL,
+  egressMode = process.env.EGRESS_MODE || "fixie",
+} = {}) {
+  // Egress is explicit: legacy Fixie mode or GCP direct IPv6. Never silently
+  // fall back from a failed proxy to an unproxied request.
+  const { Agent, ProxyAgent, fetch: undiciFetch } = await import("undici");
+  let dispatcher;
+  let fetchImpl;
+  if (egressMode === "fixie") {
+    const parsedProxyUrl = validateFixieProxyUrl(proxyUrl);
+    dispatcher = new ProxyAgent(parsedProxyUrl);
+    fetchImpl = (url, options) => undiciFetch(url, { ...options, dispatcher });
+  } else if (egressMode === "direct-ipv6") {
+    if (proxyUrl) throw new Error("FIXIE_URL must not be set in direct-ipv6 mode");
+    dispatcher = new Agent({ connect: { family: 6 } });
+    fetchImpl = (url, options) => undiciFetch(url, { ...options, dispatcher });
+  } else {
+    throw new Error("EGRESS_MODE must be either fixie or direct-ipv6");
+  }
+  const handler = createRelayHandler({ secret, fetchImpl });
   const server = createServer(async (incoming, outgoing) => {
     let stage = "read_request";
     const method = incoming.method || "GET";
@@ -162,8 +174,8 @@ export async function startServer({ port = Number(process.env.PORT || 8080), sec
       outgoing.end('{"error":"internal_error"}');
     }
   });
-  server.on("close", () => { void proxyAgent.close(); });
-  server.listen(port, "0.0.0.0"); return server;
+  server.on("close", () => { void dispatcher.close(); });
+  server.listen(port, host); return server;
 }
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
   startServer().catch(error => {
