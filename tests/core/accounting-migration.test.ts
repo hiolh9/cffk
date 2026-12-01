@@ -61,6 +61,11 @@ describe("accounting accounts migration", () => {
     sqlite.query("INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr) VALUES ('JRN-1', 'BANK-MBB', 98.5, 0)").run();
     sqlite.query("INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr) VALUES ('JRN-1', 'GW-FIUU', 0, 98.5)").run();
 
+    sqlite.query("INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, amountMyr, paidBy, createdAt, updatedAt) VALUES ('PUR-LEGACY', 8, 'INV-8', 'Taobao', 'TB-LEGACY', ?, 'CNY', 50, 32.5, 'OWNER', ?, ?)").run(now, now, now);
+    const purchaseFeeMigrationPath = fileURLToPath(new URL("../../database/migrations/0033_personal_purchase_myr_fee.sql", import.meta.url));
+    sqlite.exec(readFileSync(purchaseFeeMigrationPath, "utf8"));
+    expect(sqlite.query("SELECT paymentFeeMyr FROM acctPersonalPurchase WHERE purchaseId = 'PUR-LEGACY'").get()).toEqual({ paymentFeeMyr: 0 });
+
     sqlite.query("INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, amountMyr, paidBy, createdAt, updatedAt) VALUES ('PUR-1', 10, 'INV-10', 'Taobao', 'TB-ORDER-1', ?, 'CNY', 50, 32.5, 'OWNER', ?, ?)").run(now, now, now);
     expect(() => sqlite.query("INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, amountMyr, paidBy, createdAt, updatedAt) VALUES ('PUR-2', 11, 'INV-11', 'Taobao', 'TB-ORDER-1', ?, 'CNY', 50, 32.5, 'OWNER', ?, ?)").run(now, now, now)).toThrow();
 
