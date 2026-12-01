@@ -6,13 +6,14 @@ import {
   parseBepusdtConfig,
   parseEpayConfig,
   parseHashpayConfig,
+  parseHitpayConfig,
   parsePerpayConfig,
   parseStripeConfig,
   type PaymentProviderConfig,
 } from "@/lib/config-schemas";
 
-export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY";
-export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay";
+export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "HITPAY";
+export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay" | "fpx" | "duitnow" | "touch_n_go" | "card" | "grabpay_direct" | "shopee_pay";
 
 
 export type ProviderDefinition = {
@@ -115,6 +116,24 @@ export const paymentProviderDefinitions: Record<PaymentProviderKind, ProviderDef
     defaults: { schemaVersion: 1, baseUrl: "", apiSecret: "", webhookSecret: "", notifyUrl: "", returnUrl: "" },
     parseConfig: parsePerpayConfig, getChannels: () => [], createAdapter: (config) => createProviderAdapter("PERPAY", config), callbackResponse: "json",
   },
+  HITPAY: {
+    provider: "HITPAY",
+    title: "HitPay",
+    schemaVersion: 1,
+    fields: [
+      { key: "environment", label: "环境", type: "select", required: true, options: [{ label: "Sandbox（测试）", value: "sandbox" }, { label: "Production（正式）", value: "production" }] },
+      { key: "apiKey", label: "Business API Key", type: "password", required: true, secret: true },
+      { key: "webhookSalt", label: "Webhook Salt", type: "password", required: true, secret: true },
+      { key: "paymentMethods", label: "启用的支付方式", type: "multi_select", required: true, min: 1, options: [{ label: "FPX", value: "fpx" }, { label: "DuitNow", value: "duitnow" }, { label: "Touch ’n Go", value: "touch_n_go" }, { label: "Cards", value: "card" }, { label: "GrabPay", value: "grabpay_direct" }, { label: "ShopeePay", value: "shopee_pay" }] },
+      common.notifyUrl,
+      common.returnUrl,
+    ],
+    defaults: { schemaVersion: 1, environment: "sandbox", apiKey: "", webhookSalt: "", paymentMethods: ["fpx", "duitnow", "touch_n_go"], notifyUrl: "", returnUrl: "" },
+    parseConfig: parseHitpayConfig,
+    getChannels: (config) => "paymentMethods" in config ? config.paymentMethods : [],
+    createAdapter: (config) => createProviderAdapter("HITPAY", config),
+    callbackResponse: "text",
+  },
 };
 
 const paymentNotifyPaths: Partial<Record<PaymentProviderKind, string>> = {
@@ -124,6 +143,7 @@ const paymentNotifyPaths: Partial<Record<PaymentProviderKind, string>> = {
   STRIPE: "/api/payments/stripe/notify",
   HASHPAY: "/api/payments/hashpay/notify",
   PERPAY: "/api/payments/perpay/notify",
+  HITPAY: "/api/payments/hitpay/notify",
 };
 
 export function getProviderDefinition(provider: string) {
