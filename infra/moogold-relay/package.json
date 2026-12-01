@@ -1,1 +1,14 @@
-{"name":"cffk-moogold-relay","private":true,"type":"module","engines":{"node":">=22"},"scripts":{"start":"node server.mjs"}}
+{
+  "name": "cffk-moogold-relay",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "undici": "6.29.1"
+  }
+}

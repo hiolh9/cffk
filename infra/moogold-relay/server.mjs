@@ -1,16 +1,35 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
+import { fetch as undiciFetch, ProxyAgent } from "undici";
+
 const ORIGIN = "https://moogold.com", PREFIX = "/wp-json/v1/api/";
 const PATH_RE = /^(?:product|order|user)\/[a-z0-9_]+$/i;
 const MAX_BODY = 256 * 1024, MAX_NONCES = 10000, NONCE_TTL = 120000;
+
 const json = (status, value) => new Response(JSON.stringify(value), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
 });
 const validHex = value => /^[a-f0-9]{64}$/i.test(value);
 const equalHex = (a, b) => validHex(a) && validHex(b) && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
-export function createRelayHandler({ secret, fetchImpl = fetch, now = () => Date.now(), nonces = new Map() }) {
+export function createFixieProxyAgent(proxyUrl) {
+  if (typeof proxyUrl !== "string" || !proxyUrl.trim()) {
+    throw new Error("FIXIE_URL is required; refusing direct MooGold egress");
+  }
+  let parsed;
+  try { parsed = new URL(proxyUrl); } catch { throw new Error("FIXIE_URL must be a valid HTTPS proxy URL"); }
+  if (parsed.protocol !== "https:" || (parsed.port && parsed.port !== "443") ||
+      !parsed.hostname || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+    throw new Error("FIXIE_URL must be an HTTPS proxy URL on port 443");
+  }
+  return new ProxyAgent(parsed);
+}
+
+export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map() }) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
+  if (!fetchImpl && !proxyAgent) throw new Error("Fixie proxy agent is required; refusing direct MooGold egress");
+  const upstreamFetch = fetchImpl || ((url, options) => undiciFetch(url, { ...options, dispatcher: proxyAgent }));
+
   return async request => {
     const url = new URL(request.url);
     if (url.pathname === "/health" && request.method === "GET") return new Response("ok", { headers: { "cache-control": "no-store" } });
@@ -44,7 +63,7 @@ export function createRelayHandler({ secret, fetchImpl = fetch, now = () => Date
     nonces.set(nonce, time + NONCE_TTL);
     let upstream;
     try {
-      upstream = await fetchImpl(ORIGIN + PREFIX + path, {
+      upstream = await upstreamFetch(ORIGIN + PREFIX + path, {
         method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(28000),
       });
     } catch { return json(502, { error: "moogold_upstream_unavailable" }); }
@@ -54,8 +73,11 @@ export function createRelayHandler({ secret, fetchImpl = fetch, now = () => Date
   };
 }
 
-export function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET } = {}) {
-  const handler = createRelayHandler({ secret });
+export function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET, proxyUrl = process.env.FIXIE_URL } = {}) {
+  // Construct once and reuse connections. Missing/invalid FIXIE_URL prevents startup:
+  // the service must never silently fall back to Fly's direct egress IP.
+  const proxyAgent = createFixieProxyAgent(proxyUrl);
+  const handler = createRelayHandler({ secret, proxyAgent });
   const server = createServer(async (incoming, outgoing) => {
     try {
       const chunks = []; let size = 0;
@@ -79,6 +101,7 @@ export function startServer({ port = Number(process.env.PORT || 8080), secret = 
       outgoing.end('{"error":"internal_error"}');
     }
   });
+  server.on("close", () => { void proxyAgent.close(); });
   server.listen(port, "0.0.0.0"); return server;
 }
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) startServer();
