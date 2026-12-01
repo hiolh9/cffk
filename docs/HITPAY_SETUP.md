@@ -62,7 +62,7 @@ HitPay 当前这版适配器只创建 MYR Payment Request；非 MYR 交易会被
 - fixedMinor: 固定附加金额的最小货币单位，例如 MYR 0.50 = 50
 - feeBearer: CUSTOMER 或 MERCHANT
 
-默认 HitPay 本地方式为零附加费（PASS_THROUGH）。如确认商户协议、当地规则和对应渠道规则允许，再由管理员给具体方式设置费率。前台会分别显示各方式最终应付价，所选方式的费用会在下单时由服务器重新计算并保存到订单 paymentFeeCents，不会信任浏览器传入的费率。
+默认 HitPay 本地方式为零附加费（PASS_THROUGH）。如确认商户协议、当地规则和对应渠道规则允许，再由管理员给具体方式设置费率。若你同时在 HitPay Dashboard 开启了 Pass-the-Fees，请不要再在 cffk 对同一方式重复加价，否则顾客会被重复收取附加费。前台会分别显示各方式最终应付价，所选方式的费用会在下单时由服务器重新计算并保存到订单 paymentFeeCents，不会信任浏览器传入的费率。
 
 不要将银行卡手续费转嫁给顾客。马来西亚卡支付默认由商户承担；区域设置校验也会拒绝 HitPay 卡支付的顾客附加费。不要通过改 JSON 绕过此限制。
 
