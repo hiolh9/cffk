@@ -283,12 +283,24 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
       enabledCurrencies = [DEFAULT_STORE_CURRENCY, ...enabledCurrencies];
     }
 
+    // Backfill HitPay defaults into existing saved v1 configuration. Existing
+    // region edits and explicit fee choices remain authoritative.
+    const hitpayDefaults = DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods.filter((method) => method.key.startsWith("hitpay_"));
+    const mergedPaymentMethods = [
+      ...paymentMethods,
+      ...hitpayDefaults.filter((method) => !paymentMethods.some((existing) => existing.key === method.key)),
+    ];
+    const defaultHitpayKeys = DEFAULT_REGIONS_CHECKOUT_CONFIG.regions.find((region) => region.code === "MY")?.paymentMethodKeys.filter((key) => key.startsWith("hitpay_")) ?? [];
+    const mergedRegions = regions.map((region) => region.code === "MY"
+      ? { ...region, paymentMethodKeys: [...region.paymentMethodKeys, ...defaultHitpayKeys.filter((key) => !region.paymentMethodKeys.includes(key))] }
+      : region);
+
     return {
       schemaVersion: 1,
       enabledCurrencies,
-      regions,
-      paymentMethods: paymentMethods.length
-        ? paymentMethods
+      regions: mergedRegions,
+      paymentMethods: mergedPaymentMethods.length
+        ? mergedPaymentMethods
         : structuredClone(DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods),
     };
   } catch {
