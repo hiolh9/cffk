@@ -81,7 +81,10 @@ export const acctPersonalPurchase = sqliteTable(
     currency: text("currency").notNull().default("CNY"),
     originalAmount: real("originalAmount").notNull(),
     exchangeRateToMyr: real("exchangeRateToMyr"),
+    /** Actual MYR amount paid, including any separately tracked payment fee. */
     amountMyr: real("amountMyr").notNull(),
+    /** MYR-only payment / conversion fee included in amountMyr; defaults to zero for legacy rows. */
+    paymentFeeMyr: real("paymentFeeMyr").notNull().default(0),
     paidBy: text("paidBy", { enum: ["OWNER", "BUSINESS"] }).notNull(),
     paymentChannel: text("paymentChannel"),
     bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
