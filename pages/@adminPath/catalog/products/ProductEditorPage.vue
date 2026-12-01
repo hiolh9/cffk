@@ -347,6 +347,30 @@
       </DialogDescription>
     </DialogHeader>
 
+    <div
+      v-if="activeSkuBuyerForm?.fulfillmentSource === 'SUPPLIER'"
+      class="flex items-center justify-between gap-4 rounded-lg border p-3"
+    >
+      <div class="min-w-0">
+        <p class="text-sm font-medium">下单前自动验证供应商账号</p>
+        <p class="mt-1 text-xs leading-5 text-muted-foreground">
+          开启时，每次客户下单前会调用供应商 Validate API。关闭后跳过这次请求，但实际充值/履约请求仍会正常发送。
+          适用于供应商不支持验证或不需要预先验证的商品。
+        </p>
+        <p
+          v-if="!activeSkuBuyerForm.supplierValidationEnabled"
+          class="mt-1 text-xs font-medium text-amber-600"
+        >
+          已关闭自动验证；请确认供应商会在履约时检查账号资料。
+        </p>
+      </div>
+      <Switch
+        :model-value="activeSkuBuyerForm.supplierValidationEnabled"
+        aria-label="下单前自动验证供应商账号"
+        @update:model-value="setSupplierValidationEnabled"
+      />
+    </div>
+
     <div class="flex items-center justify-between gap-3 rounded-lg border p-3">
       <div>
         <p class="text-sm font-medium">
@@ -446,7 +470,7 @@
       <Button
         v-if="activeSkuBuyerForm?.fulfillmentSource === 'SUPPLIER'"
         type="button"
-        :disabled="skuBuyerFormSaving || skuValidationLoading || !skuBuyerFormFields.length"
+        :disabled="skuBuyerFormSaving || skuValidationLoading || !skuBuyerFormFields.length || !activeSkuBuyerForm.supplierValidationEnabled"
         @click="testSkuBuyerForm"
       >
         {{ skuValidationLoading ? "验证中..." : "测试验证" }}
@@ -475,6 +499,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 import { runTelefunc } from "@/lib/telefunc-client";
 import {
@@ -557,6 +582,7 @@ type SkuDraft = Omit<ProductSkuSaveInput, "deliveryType"> & {
   clientKey: string;
   fixedDeliveryContent: string;
   buyerFormJson?: string | null;
+  supplierValidationEnabled: boolean;
   regionalPrices: RegionalPriceForm;
 };
 
@@ -608,6 +634,7 @@ function openSkuBuyerForm(sku: SkuDraft) {
     return;
   }
 
+  sku.supplierValidationEnabled = sku.supplierValidationEnabled !== false;
   activeSkuBuyerForm.value = sku;
 
   skuBuyerFormInherit.value = !sku.buyerFormJson?.trim();
@@ -615,6 +642,12 @@ function openSkuBuyerForm(sku: SkuDraft) {
 
   skuTestValues.value = {};
   skuBuyerFormDialogOpen.value = true;
+}
+
+function setSupplierValidationEnabled(enabled: boolean) {
+  if (activeSkuBuyerForm.value) {
+    activeSkuBuyerForm.value.supplierValidationEnabled = enabled;
+  }
 }
 
 function enableSkuBuyerFormOverride() {
@@ -650,6 +683,7 @@ async function saveSkuBuyerForm() {
       () => onSaveProductSkuBuyerForm({
         skuId: sku.id!,
         buyerFormJson,
+        supplierValidationEnabled: sku.supplierValidationEnabled,
       }),
       {
         successMessage: "SKU 资料字段已保存。",
@@ -657,6 +691,7 @@ async function saveSkuBuyerForm() {
     );
 
     sku.buyerFormJson = saved.buyerFormJson;
+    sku.supplierValidationEnabled = saved.supplierValidationEnabled;
 
     return true;
   } catch {
@@ -745,6 +780,7 @@ function addSku() {
     minBuy: 1,
     maxBuy: 1,
     sort: skuDrafts.value.length,
+    supplierValidationEnabled: true,
     regionalPrices: emptyRegionalPrices(),
   });
 }
@@ -865,6 +901,7 @@ async function load() {
       }
       skuDrafts.value = detail.skus.map((sku: any) => ({
         ...sku,
+        supplierValidationEnabled: sku.supplierValidationEnabled !== false,
         productId: props.productId!,
         clientKey: `sku-${sku.id}`,
         fixedDeliveryContent: sku.fixedDeliveryContent ?? "",

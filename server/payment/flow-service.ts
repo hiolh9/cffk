@@ -1,5 +1,4 @@
 import { and, count, eq, isNull } from "drizzle-orm";
-import { getContext } from "telefunc";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, order, productSku, siteSetting } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
@@ -17,9 +16,8 @@ import { paymentRepository } from "./repository";
 import type { PaymentCreateInput, PaymentCreateResult } from "./types";
 import type { PaymentChannel, PaymentProviderKind } from "./registry";
 
-type RuntimeContext = {
-  env?: Record<string, unknown> & { DB?: D1Database };
-  user?: { id: string } | null;
+type CheckoutRequestContext = {
+  request?: Request & { cf?: { country?: string } };
 };
 
 function safePaymentCreateError(cause: unknown) {
@@ -40,7 +38,11 @@ function paymentReturnUrl(value: unknown, orderNo: string) {
   return url.toString();
 }
 
-async function resolveHitpayFeeQuote(database: D1Database, input: PaymentCreateInput) {
+async function resolveHitpayFeeQuote(
+  database: D1Database,
+  input: PaymentCreateInput,
+  requestContext: CheckoutRequestContext,
+) {
   if (input.paymentProvider !== "HITPAY") return undefined;
   const channel = String(input.paymentChannel ?? "");
   const hitpayMethod = getHitpayRegionMethodByChannel(channel);
@@ -53,12 +55,10 @@ async function resolveHitpayFeeQuote(database: D1Database, input: PaymentCreateI
     .where(eq(siteSetting.id, 1))
     .limit(1);
 
-  const context = getContext() as {
-    request?: Request & { cf?: { country?: string } };
-  };
+  const request = requestContext.request;
   const checkout = resolveCheckoutContext({
-    cookieHeader: context.request?.headers.get("cookie") ?? null,
-    cfCountry: context.request?.cf?.country ?? null,
+    cookieHeader: request?.headers.get("cookie") ?? null,
+    cfCountry: request?.cf?.country ?? null,
     regionsConfigJson: settings?.regionsConfigJson ?? null,
   });
   const currency = String(input.currency || checkout.currency).toUpperCase();
@@ -103,7 +103,11 @@ export class PaymentFlowService {
     if (!provider) appError("PAYMENT_PROVIDER_NOT_AVAILABLE");
     const channel = input.paymentChannel ?? provider.channels[0];
     if (provider.channels.length > 0 && (!channel || !provider.channels.includes(channel))) appError("PAYMENT_CHANNEL_INVALID");
-    const paymentFeeQuote = await resolveHitpayFeeQuote(this.database, { ...input, paymentChannel: channel });
+    const paymentFeeQuote = await resolveHitpayFeeQuote(
+      this.database,
+      { ...input, paymentChannel: channel },
+      this.runtime as CheckoutRequestContext,
+    );
     {
       const { createDrizzleDb } = await import("@/database/drizzle");
       const { eq } = await import("drizzle-orm");
@@ -284,8 +288,3 @@ export class PaymentFlowService {
   }
 }
 
-export function requirePaymentFlowService() {
-  const context = getContext<RuntimeContext>();
-  if (!context.env?.DB) appError("DATABASE_UNAVAILABLE");
-  return new PaymentFlowService(context.env.DB, context.env);
-}

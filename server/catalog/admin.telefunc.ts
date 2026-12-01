@@ -120,7 +120,7 @@ async function internalOnGetProductAdminDetail(input: { id: number }) {
   const [record] = await db.select().from(productV2).where(eq(productV2.id, input.id)).limit(1);
   if (!record) appError("PRODUCT_NOT_FOUND");
   const [sku] = await db.select({ id: productSku.id, name: productSku.name, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType }).from(productSku).where(and(eq(productSku.productId, record.id), eq(productSku.status, "ACTIVE"))).orderBy(asc(productSku.sort), asc(productSku.id)).limit(1);
-  const skus = await db.select({ id: productSku.id, name: productSku.name, price: productSku.price, buyerFormJson: productSku.buyerFormJson, status: productSku.status, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType, fixedDeliveryContent: productSku.fixedDeliveryContent, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy, sort: productSku.sort, regionalPricesJson: productSku.regionalPricesJson }).from(productSku).where(eq(productSku.productId, record.id)).orderBy(asc(productSku.sort), asc(productSku.id));
+  const skus = await db.select({ id: productSku.id, name: productSku.name, price: productSku.price, buyerFormJson: productSku.buyerFormJson, supplierValidationEnabled: productSku.supplierValidationEnabled, status: productSku.status, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType, fixedDeliveryContent: productSku.fixedDeliveryContent, physicalStock: productSku.physicalStock, minBuy: productSku.minBuy, maxBuy: productSku.maxBuy, sort: productSku.sort, regionalPricesJson: productSku.regionalPricesJson }).from(productSku).where(eq(productSku.productId, record.id)).orderBy(asc(productSku.sort), asc(productSku.id));
   const [inventory] = sku?.fulfillmentSource === "LOCAL" && sku.deliveryType === "CARD_AUTO"
     ? await db.select({ available: count() }).from(card).where(and(eq(card.productSkuId, sku.id), eq(card.status, "UNUSED")))
     : [];
@@ -589,6 +589,7 @@ export const onDeleteProductSku = telefuncAction(internalOnDeleteProductSku);
 async function internalOnSaveProductSkuBuyerForm(input: {
   skuId: number;
   buyerFormJson: string | null;
+  supplierValidationEnabled?: boolean;
 }) {
   const { db } = getAdminDb();
 
@@ -605,6 +606,12 @@ async function internalOnSaveProductSkuBuyerForm(input: {
     typeof input.buyerFormJson !== "string"
   ) {
     appError("BUYER_FORM_JSON_INVALID");
+  }
+  if (
+    input.supplierValidationEnabled !== undefined &&
+    typeof input.supplierValidationEnabled !== "boolean"
+  ) {
+    appError("SUPPLIER_VALIDATION_SETTING_INVALID");
   }
 
   const raw = input.buyerFormJson?.trim() ?? "";
@@ -627,12 +634,16 @@ async function internalOnSaveProductSkuBuyerForm(input: {
     .update(productSku)
     .set({
       buyerFormJson,
+      ...(input.supplierValidationEnabled === undefined
+        ? {}
+        : { supplierValidationEnabled: input.supplierValidationEnabled }),
       updatedAt: new Date(),
     })
     .where(eq(productSku.id, input.skuId))
     .returning({
       id: productSku.id,
       buyerFormJson: productSku.buyerFormJson,
+      supplierValidationEnabled: productSku.supplierValidationEnabled,
     });
 
   if (!saved) {

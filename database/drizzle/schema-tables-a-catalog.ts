@@ -70,6 +70,7 @@ export const productSku = sqliteTable(
     price: integer("price").notNull(),
     regionalPricesJson: text("regionalPricesJson"),
     buyerFormJson: text("buyerFormJson"),
+    supplierValidationEnabled: integer("supplierValidationEnabled", { mode: "boolean" }).notNull().default(true),
     status: text("status", { enum: ["ACTIVE", "INACTIVE"] }).notNull().default("ACTIVE"),
     fulfillmentSource: text("fulfillmentSource", { enum: ["LOCAL", "SUPPLIER"] }).notNull().default("LOCAL"),
     deliveryType: text("deliveryType", {

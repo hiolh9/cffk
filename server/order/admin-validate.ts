@@ -29,12 +29,15 @@ export async function assertAdminSupplierValidate(
 ) {
   const db = createDrizzleDb(database);
   const [sku] = await db
-    .select({ id: productSku.id, productId: productSku.productId, fulfillmentSource: productSku.fulfillmentSource, skuBuyerFormJson: productSku.buyerFormJson })
+    .select({ id: productSku.id, productId: productSku.productId, fulfillmentSource: productSku.fulfillmentSource, skuBuyerFormJson: productSku.buyerFormJson, supplierValidationEnabled: productSku.supplierValidationEnabled })
     .from(productSku)
     .where(eq(productSku.id, productSkuId))
     .limit(1);
   if (!sku) appError("PRODUCT_SKU_NOT_FOUND");
   if ((sku.fulfillmentSource ?? "LOCAL") !== "SUPPLIER") return { skipped: true as const };
+  if (!sku.supplierValidationEnabled) {
+    return { skipped: true as const, reason: "validation_disabled" as const };
+  }
 
   const filled = Object.fromEntries(
     Object.entries(fields || {}).map(([k, v]) => [k, String(v ?? "").trim()]).filter(([, v]) => v),

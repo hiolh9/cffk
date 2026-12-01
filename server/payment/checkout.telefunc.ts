@@ -9,7 +9,7 @@ import { enforceBehaviorScore } from "@/server/ops/behavior-score";
 import { getOpsKillSwitches } from "@/server/ops/kill-switch";
 import { assertCheckoutAccount } from "@/server/ops/risk-limits";
 import { appError } from "@/lib/app-error";
-import { requirePaymentFlowService } from "./flow-service";
+import { PaymentFlowService } from "./flow-service";
 import type { PaymentCreateInput } from "./types";
 import { claimOrderIdempotency, completeOrderIdempotency, normalizeOrderIdempotencyKey } from "./order-idempotency";
 import { paymentRepository } from "./repository";
@@ -32,7 +32,13 @@ function normalizeFpHash(value: unknown): string | null {
 }
 
 async function internalOnCreatePayment(input: PaymentCreateInput) {
+  // Capture Telefunc request context synchronously, before the first await.
+  // getContext() is not available after an await in Telefunc 0.2.x.
   const { user, database, context } = requireUser();
+  const paymentFlow = new PaymentFlowService(database, {
+    ...(context.env ?? {}),
+    request: context.request,
+  });
 
   const switches = await getOpsKillSwitches(database);
   if (!switches.checkoutEnabled) {
@@ -104,7 +110,7 @@ async function internalOnCreatePayment(input: PaymentCreateInput) {
       if (existing.paymentStatus === "PAID") {
         return { orderNo: existing.orderNo, amount: existing.amount, paymentStatus: "PAID" as const, payment: null };
       }
-      return requirePaymentFlowService().resume(claim.orderNo, user.id);
+      return paymentFlow.resume(claim.orderNo, user.id);
     }
   }
   // Validate product custom fields before creating order
@@ -154,7 +160,7 @@ const def = parseBuyerFormJson(buyerFormJson);
   } catch (cause) {
     if (cause && typeof cause === "object" && "code" in (cause as object)) throw cause;
   }
-  const result = await requirePaymentFlowService().create(input, user.id);
+  const result = await paymentFlow.create(input, user.id);
   if (claim && "isNew" in claim && "keyHash" in claim) {
     const created = await paymentRepository(database).findOrder(result.orderNo);
     if (created) {
