@@ -72,11 +72,10 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
     };
   }
 
-  if (
-    task.state !== "uncertain" ||
-    task.upstreamOrderId ||
-    task.lastErrorCode !== "supplier_submission_uncertain_no_order_id"
-  ) {
+  // A manual completion is safe for any unresolved no-ID supplier task:
+  // the admin explicitly verifies the supplier portal result and enters the
+  // actual debit/reference. No supplier API call is made by this path.
+  if (task.state !== "uncertain" || task.upstreamOrderId) {
     throw new Error("SUPPLIER_MANUAL_TASK_NOT_RESOLVABLE");
   }
 
