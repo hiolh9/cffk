@@ -86,6 +86,35 @@ describe("MooGold Partner Order ID reconciliation", () => {
     expect(requestedPaths).not.toContain("/wp-json/v1/api/order/create_order");
   });
 
+  test("marks an explicitly cancelled known MooGold upstream order as terminal", async () => {
+    const adapter = new MoogoldAdapter({
+      baseUrl: "https://moogold.example",
+      partnerId: "partner-reconcile-cancelled",
+      secretKey: "secret-key",
+      currency: "USD",
+      currencyDecimals: 2,
+      fetcher: async () => jsonResponse({
+        order_id: 952274,
+        order_status: "cancelled",
+        message: "Order cancelled by supplier support",
+      }),
+    });
+
+    const result = await adapter.reconcileOrder({
+      upstreamOrderId: "952274",
+      skuId: "sku-60",
+      quantity: 1,
+      requestNo: "cffk-815",
+      callbackUrl: "",
+      traceId: "cffk-815",
+    });
+
+    expect(result).toEqual({
+      status: "definitively_failed",
+      errorCode: "supplier_upstream_order_terminal:Order cancelled by supplier support",
+    });
+  });
+
   test("continues to use order_detail when a MooGold order ID is already known", async () => {
     let requestedPath = "";
     const adapter = new MoogoldAdapter({
