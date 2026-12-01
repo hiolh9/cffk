@@ -937,17 +937,35 @@ export class MoogoldAdapter implements SupplierAdapter {
     traceId: string;
     purchaseContext?: SupplierPurchaseContext;
   }): Promise<SupplierPurchaseResult> {
-    if (!input.upstreamOrderId) {
-      return { status: "uncertain", upstreamOrderId: null, errorCode: "supplier_order_id_missing" };
-    }
     try {
-      const orderIdNum = /^\d+$/.test(input.upstreamOrderId)
-        ? Number(input.upstreamOrderId)
-        : input.upstreamOrderId;
-      const body = await this.reqFlat("order/order_detail", { order_id: orderIdNum });
+      // When create_order timed out or its response was lost, MooGold's
+      // partnerOrderId is the only durable lookup key available to us.
+      // Never resubmit create_order: query the documented Partner Order ID
+      // endpoint using the exact ID already sent in the original request.
+      const body = input.upstreamOrderId
+        ? await this.reqFlat("order/order_detail", {
+            order_id: /^\\d+$/.test(input.upstreamOrderId)
+              ? Number(input.upstreamOrderId)
+              : input.upstreamOrderId,
+          })
+        : await this.reqFlat("order/order_detail_partner_id", {
+            partner_order_id: input.requestNo,
+          });
       const r = unwrap(body);
-      const status = (pick(r, ["status", "order_status", "state"]) ?? "processing").toLowerCase();
-      const orderId = pick(r, ["order_id", "orderId", "id"]) ?? input.upstreamOrderId;
+      const orderId =
+        pick(r, ["order_id", "orderId", "id", "order_number", "order_no"]) ??
+        (input.upstreamOrderId ?? null);
+      const status = (pick(r, ["order_status", "status", "state"]) ?? "processing").toLowerCase();
+
+      // A successful-looking lookup without a MooGold order ID is not proof
+      // that we can safely mark the delivery complete.
+      if (!orderId) {
+        return {
+          status: "uncertain",
+          upstreamOrderId: null,
+          errorCode: "moogold_partner_order_id_missing",
+        };
+      }
       if (isFail(status)) {
         return {
           status: "definitively_failed",
@@ -967,6 +985,8 @@ export class MoogoldAdapter implements SupplierAdapter {
       return {
         status: "uncertain",
         upstreamOrderId: input.upstreamOrderId,
+        // e.g. MooGold error 421 means this Partner Order ID was not found.
+        // Keep it uncertain: a missing lookup result is not permission to submit again.
         errorCode: cause instanceof SupplierDomainError ? cause.code : "moogold_reconcile_uncertain",
       };
     }
