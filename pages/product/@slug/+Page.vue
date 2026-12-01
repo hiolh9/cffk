@@ -154,7 +154,12 @@
                 <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
                 <div v-if="methods.length">
                   <div class="grid grid-cols-2 gap-2" role="group" :aria-label="messages.productCheckout.paymentMethod">
-                    <Button v-for="item in methods" :key="item.key" type="button" :variant="selectedMethod === item.key ? 'default' : 'outline'" class="h-auto min-h-10 justify-start whitespace-normal rounded-lg px-3 py-1.5 text-left text-sm leading-5 shadow-none" :aria-pressed="selectedMethod === item.key" @click="selectedMethod = item.key">{{ item.name }}{{ item.channel ? ` (${channelLabel(item.channel)})` : '' }}</Button>
+                    <Button v-for="item in methods" :key="item.key" type="button" :variant="selectedMethod === item.key ? 'default' : 'outline'" class="h-auto min-h-10 justify-start whitespace-normal rounded-lg px-3 py-1.5 text-left text-sm leading-5 shadow-none" :aria-pressed="selectedMethod === item.key" @click="selectedMethod = item.key">
+                      <span class="flex w-full items-center justify-between gap-2">
+                        <span>{{ item.name }}{{ item.channel ? ` (${channelLabel(item.channel)})` : '' }}</span>
+                        <span class="shrink-0 font-bold tabular-nums">{{ priceSymbol }}{{ methodPayableAmount(item) }}</span>
+                      </span>
+                    </Button>
                   </div>
                 </div>
                 <div class="grid gap-2 text-sm font-medium">
@@ -173,7 +178,11 @@
                       <div class="flex justify-between gap-4 text-sm"><span class="text-white/70">{{ messages.productCheckout.originalAmount }}</span><span class="tabular-nums text-white/90">{{ priceSymbol }}{{ discountPreview.originalAmount }}</span></div>
                       <div class="flex justify-between gap-4 text-sm"><span class="text-white/70">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-amber-300">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
                     </template>
-                    <div class="flex items-end justify-between gap-4" :class="discountPreview ? 'mt-1 border-t border-white/15 pt-2.5' : ''">
+                    <div v-if="selectedPaymentFeeMinor > 0" class="flex justify-between gap-4 text-sm">
+                      <span class="text-white/70">{{ preferEn ? "Payment method fee" : "支付方式手续费" }}</span>
+                      <span class="tabular-nums text-white/90">{{ priceSymbol }}{{ selectedPaymentFeeAmount }}</span>
+                    </div>
+                    <div class="flex items-end justify-between gap-4" :class="discountPreview || selectedPaymentFeeMinor > 0 ? 'mt-1 border-t border-white/15 pt-2.5' : ''">
                       <span class="text-sm font-medium text-white/80">{{ messages.productCheckout.amountDue }}</span>
                       <span class="text-3xl font-extrabold tabular-nums leading-none"><span class="mr-0.5 text-base font-semibold text-amber-300">{{ priceSymbol }}</span>{{ payableAmount }}</span>
                     </div>
@@ -413,8 +422,8 @@ const buyerFormFields = computed(() => {
 });
 
 const loading = ref(false);
-const methods = ref<{ key: string; name: string; channel?: string }[]>([]);
-const selectedMethod = ref("");
+const methods = ref(data.paymentMethods ?? []);
+const selectedMethod = ref(data.paymentMethods?.[0]?.key ?? "");
 const requiresPayment = computed(() => Number(selectedSku.value?.price ?? 0) > 0);
 const availableStock = computed(() => selectedSku.value?.availableStock ?? null);
 const isStockLimited = computed(() => availableStock.value !== null);
@@ -439,7 +448,38 @@ const submitLabel = computed(() => {
   return requiresPayment.value ? m.submitAndPay : m.createFreeOrder;
 });
 // 应付金额：有优惠预览时用优惠后金额，否则用当前 SKU 价格（总计卡片和手机端按钮共用）
-const payableAmount = computed(() => discountPreview.value?.finalAmount ?? selectedSku.value?.price);
+const selectedPaymentMethod = computed(() => methods.value.find((item) => item.key === selectedMethod.value) ?? null);
+function minorAmountFromDisplay(value: unknown) {
+  const decimals = CURRENCY_META[priceCurrency.value].decimals;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) return 0;
+  return Math.round(amount * (10 ** decimals));
+}
+function feeForPaymentMethod(item: (typeof methods.value)[number], baseMinor: number) {
+  if (item.feeBearer !== "CUSTOMER") return 0;
+  if (item.pricingMode === "ADD_PERCENT") return Math.ceil((baseMinor * Math.max(0, item.percentBps ?? 0)) / 10_000);
+  if (item.pricingMode === "ADD_FIXED") return Math.max(0, item.fixedMinor ?? 0);
+  return 0;
+}
+function formatMinorAmount(value: number) {
+  const decimals = CURRENCY_META[priceCurrency.value].decimals;
+  return (value / (10 ** decimals)).toFixed(decimals);
+}
+function methodPayableAmount(item: (typeof methods.value)[number]) {
+  const baseMinor = minorAmountFromDisplay(discountPreview.value?.finalAmount ?? selectedSku.value?.price);
+  return formatMinorAmount(baseMinor + feeForPaymentMethod(item, baseMinor));
+}
+const selectedPaymentFeeMinor = computed(() => {
+  const method = selectedPaymentMethod.value;
+  if (!method) return 0;
+  const baseMinor = minorAmountFromDisplay(discountPreview.value?.finalAmount ?? selectedSku.value?.price);
+  return feeForPaymentMethod(method, baseMinor);
+});
+const selectedPaymentFeeAmount = computed(() => formatMinorAmount(selectedPaymentFeeMinor.value));
+const payableAmount = computed(() => {
+  const baseMinor = minorAmountFromDisplay(discountPreview.value?.finalAmount ?? selectedSku.value?.price);
+  return formatMinorAmount(baseMinor + selectedPaymentFeeMinor.value);
+});
 const orderInfoTitle = computed(() => (preferEn.value ? "Order details" : "订单信息"));
 // 订单信息较长（要填收货地址，或有买家表单字段）时，右栏不吸顶、不限高，避免卡片里再套一层很小的滚动窗口
 const heavyForm = computed(() => selectedSku.value?.deliveryType === "EXPRESS" || buyerFormFields.value.length > 0);
@@ -584,18 +624,28 @@ async function submit() {
   eligibilityMessage.value = "";
   try {
     const deviceId = getOrCreateDeviceId();
+    const chosenMethod = methods.value.find((item) => item.key === selectedMethod.value);
     const payload = {
-      skuId: Number(selectedSku.value.id),
+      productId: Number(data.id),
+      productSkuId: Number(selectedSku.value.id),
       quantity: 1,
-      contactEmail: contactValue.value,
+      paymentProvider: (chosenMethod?.provider ?? "HITPAY") as PaymentProviderKind,
+      paymentChannel: chosenMethod?.channel as PaymentChannel | undefined,
+      contactType: "EMAIL" as const,
+      contactValue: contactValue.value,
       buyerNote: buyerNote.value,
       formValues: formValues.value,
       discountCode: discountCode.value.trim() || undefined,
-      paymentMethodKey: selectedMethod.value || undefined,
       deviceId,
       currency: priceCurrency.value,
+      idempotencyKey: crypto.randomUUID().replace(/-/g, "").slice(0, 32),
     };
-    const elig = await runTelefunc(() => onGetCheckoutEligibility({ skuId: payload.skuId, quantity: payload.quantity, deviceId }), { notifyError: false }).catch(() => null);
+    const eligibilityPayload = {
+      skuId: payload.productSkuId,
+      quantity: payload.quantity,
+      deviceId,
+    };
+    const elig = await runTelefunc(() => onGetCheckoutEligibility(eligibilityPayload), { notifyError: false }).catch(() => null);
     if (elig && ((elig as { ok?: boolean }).ok === false || (elig as { blockers?: unknown[] }).blockers?.length)) {
       const msg = (elig as { blockers?: { message?: string }[] }).blockers?.[0]?.message || (elig as { message?: string }).message || messages.value.productCheckout.cannotCheckout || "Checkout unavailable";
       eligibilityMessage.value = String(msg);
@@ -629,9 +679,10 @@ async function submit() {
       if (!user) {
         saveGuestOrder({ orderNo: String((result as { orderNo: string }).orderNo), email: contactValue.value });
       }
-      if ((result as { payUrl?: string }).payUrl) window.location.assign(String((result as { payUrl: string }).payUrl));
-      else if ((result as { qrContent?: string }).qrContent) {
-        cacheQrPayment(result as never);
+      const payment = (result as { payment?: { mode?: string; url?: string; qrCode?: string } | null }).payment;
+      if (payment?.url) window.location.assign(payment.url);
+      else if (payment?.qrCode) {
+        cacheQrPayment({ orderNo: String((result as { orderNo: string }).orderNo), qrContent: payment.qrCode } as never);
         window.location.assign(`/checkout/qr?order=${encodeURIComponent(String((result as { orderNo: string }).orderNo))}`);
       } else window.location.assign(`/account/order`);
     }
@@ -693,9 +744,9 @@ function addressSummary(address: SavedAddress) {
 onMounted(() => {
   enableDescriptionImageLazy();
   void loadAddresses();
-  const m = (data as { paymentMethods?: typeof methods.value }).paymentMethods;
-  if (m?.length) {
-    methods.value = m;
+  const m = data.paymentMethods ?? [];
+  methods.value = m;
+  if (!m.some((item) => item.key === selectedMethod.value)) {
     selectedMethod.value = m[0]?.key ?? "";
   }
 });
