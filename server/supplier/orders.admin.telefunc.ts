@@ -5,6 +5,10 @@ import { appError } from "@/lib/app-error";
 import { supplierBinding, supplierOrder, order } from "@/database/drizzle/schema";
 import { processSupplierOrder } from "./process";
 import { supplierOrderActionSchema, supplierOrderListQuerySchema } from "./schema";
+import { assertStepUp } from "@/server/security/step-up";
+import { writeAuditLog } from "@/server/accounting/audit";
+import { enqueueOrderEvent, notifyOrderEmailEvents } from "@/server/email/order-events";
+import { confirmUncertainSupplierOrderManualFulfilment } from "./manual-fulfilment";
 
 export const onListSupplierOrders = telefuncAction(async (input: unknown = {}) => {
   const { db } = await requireAdminSecure();
@@ -86,4 +90,72 @@ export const onReselectSupplierOrderAccount = telefuncAction(async (input: unkno
   if (["supplied", "refunded"].includes(task.state)) appError("SUPPLIER_ORDER_ALREADY_FINISHED");
   await db.update(supplierOrder).set({ selectedAccountId: null, selectedCredentialsRevision: null, accountLockedAt: null, nextRetryAt: new Date(), state: "pending", updatedAt: new Date() }).where(eq(supplierOrder.id, task.id));
   return { id: task.id, state: "pending" as const };
+});
+
+
+/**
+ * Explicitly close an uncertain supplier task after the operator has already
+ * verified and completed the top-up in the supplier portal. This action never
+ * calls processSupplierOrder or any supplier API adapter.
+ */
+export const onConfirmManualSupplierFulfilment = telefuncAction(async (input: unknown) => {
+  if (!input || typeof input !== "object") appError("SUPPLIER_ORDER_INPUT_INVALID");
+  const value = input as Record<string, unknown>;
+  const id = Number(value.id);
+  const actualSupplierDebitMyr = Number(value.actualSupplierDebitMyr);
+  const supplierOrderReference = String(value.supplierOrderReference ?? "").trim();
+  const deliveryContent = String(value.deliveryContent ?? "").trim();
+  const purchaseDateText = String(value.supplierPurchaseDate ?? "").trim();
+  const note = String(value.note ?? "").trim();
+  if (
+    !Number.isInteger(id) || id <= 0 ||
+    !supplierOrderReference || supplierOrderReference.length > 160 ||
+    !Number.isFinite(actualSupplierDebitMyr) || actualSupplierDebitMyr <= 0 ||
+    !deliveryContent || deliveryContent.length > 10_000 ||
+    note.length > 2_000 ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(purchaseDateText)
+  ) appError("VALIDATION_FAILED");
+
+  const supplierPurchaseDate = new Date(purchaseDateText + "T12:00:00.000Z");
+  if (
+    Number.isNaN(supplierPurchaseDate.getTime()) ||
+    supplierPurchaseDate.toISOString().slice(0, 10) !== purchaseDateText
+  ) appError("DATE_INVALID");
+
+  const { database, adminUserId, runtime } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+
+  const result = await confirmUncertainSupplierOrderManualFulfilment(database, {
+    supplierOrderId: id,
+    supplierOrderReference,
+    actualSupplierDebitMyr,
+    supplierPurchaseDate,
+    deliveryContent,
+    note: note || undefined,
+    createdBy: adminUserId,
+  });
+
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SUPPLIER_ORDER_MANUAL_FULFILMENT_CONFIRMED",
+    entityType: "supplierOrder",
+    entityId: String(id),
+    after: result,
+    note: note || "Confirmed manually fulfilled in supplier portal; API resubmission disabled.",
+  });
+
+  if (result.createdDelivery) {
+    try {
+      await enqueueOrderEvent(database, {
+        eventKey: "supplier-manual-delivery:" + id,
+        orderId: result.orderId,
+        scene: "DELIVERY_SUCCESS",
+      });
+      await notifyOrderEmailEvents(database, runtime);
+    } catch (cause) {
+      console.error("supplier-manual-delivery-notification", cause);
+    }
+  }
+
+  return result;
 });
