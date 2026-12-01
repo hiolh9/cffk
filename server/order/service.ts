@@ -25,7 +25,14 @@ import { applyProductTaxCategoryToPaidOrder } from "@/server/tax/apply-tax-categ
 const DELIVERY_LEASE_MS = 5 * 60 * 1000;
 
 type ContactType = "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
-type PaymentProvider = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY";
+type PaymentProvider = PaymentProviderKind;
+
+type PaymentFeeQuote = {
+  pricingMode: "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED";
+  percentBps?: number;
+  fixedMinor?: number;
+  feeBearer: "CUSTOMER" | "MERCHANT";
+};
 
 export type CreateOrderInput = {
   productId: number;
@@ -42,6 +49,8 @@ export type CreateOrderInput = {
   allowPendingPayment?: boolean;
   /** 结账展示/收款币种，如 MYR、USD；默认 MYR */
   currency?: string;
+  /** Server-resolved fee policy; never accept this value directly from the browser. */
+  paymentFeeQuote?: PaymentFeeQuote;
 };
 
 export type CreatedOrder = {
@@ -148,7 +157,15 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
 
   const reservePhysical = !isSupplier && (sku.deliveryType === "MANUAL" || sku.deliveryType === "EXPRESS") && sku.physicalStock !== null;
   const now = Date.now();
-  const amount = Math.max(0, originalAmount - discountAmount);
+  const discountedAmount = Math.max(0, originalAmount - discountAmount);
+  const feeQuote = input.paymentFeeQuote;
+  let paymentFeeCents = 0;
+  if (feeQuote?.pricingMode === "ADD_PERCENT") {
+    paymentFeeCents = Math.ceil((discountedAmount * Math.max(0, Math.floor(feeQuote.percentBps ?? 0))) / 10_000);
+  } else if (feeQuote?.pricingMode === "ADD_FIXED") {
+    paymentFeeCents = Math.max(0, Math.floor(feeQuote.fixedMinor ?? 0));
+  }
+  const amount = discountedAmount + (feeQuote?.feeBearer === "CUSTOMER" ? paymentFeeCents : 0);
   if (amount > 0 && input.allowPendingPayment === false) fail("PAYMENT_ADAPTER_NOT_AVAILABLE");
     const orderCurrency = (input.currency || "MYR")
     .toUpperCase()
@@ -165,7 +182,7 @@ try {
 }
   const statements: D1PreparedStatement[] = [
     database.prepare(
-  "INSERT INTO `order` (orderNo, ownerUserId, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, contactType, contactValue, contactEmailNormalized, buyerNote, addressSnapshotJson, paymentProvider, paymentChannel, fulfillmentSourceSnapshot, deliveryTypeSnapshot, fixedDeliveryContentSnapshot, physicalStockReserved, discountCodeId, discountCodeStr, originalAmount, discountAmount, productTaxCategory, customerIpCountry, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  "INSERT INTO `order` (orderNo, ownerUserId, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, paymentFeeCents, currency, contactType, contactValue, contactEmailNormalized, buyerNote, addressSnapshotJson, paymentProvider, paymentChannel, fulfillmentSourceSnapshot, deliveryTypeSnapshot, fixedDeliveryContentSnapshot, physicalStockReserved, discountCodeId, discountCodeStr, originalAmount, discountAmount, productTaxCategory, customerIpCountry, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 ).bind(
   orderNo,
   ownerUserId,
@@ -176,6 +193,7 @@ try {
   sku.price,
   quantity,
   amount,
+  paymentFeeCents,
   orderCurrency,
   input.contactType,
   contactValue,
