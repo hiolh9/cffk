@@ -36,6 +36,9 @@ export const onValidateSupplierAccount = telefuncAction(
     if (!sku || sku.fulfillmentSource !== "SUPPLIER") {
       return { ok: true as const, skip: true as const, message: "not_supplier" };
     }
+    if (!sku.supplierValidationEnabled) {
+      return { ok: true as const, skip: true as const, message: "validation_disabled" };
+    }
 
     const [binding] = await db
       .select()
