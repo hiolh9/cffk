@@ -571,6 +571,19 @@ export async function createPersonalPurchase(
     database.prepare(
       "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
     ).bind(journalEntryId, ownerAccountId, amountMyr, "Owner personally paid supplier including MYR payment fee"),
+    ...(paymentFeeMyr > 0 ? [database.prepare(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense_Personal_Advance', ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      makeId("GL"),
+      input.purchaseDate.getTime(),
+      `MYR payment / currency conversion fee for ${supplierName} / ${source.invoiceNo || source.orderNo}`,
+      journalEntryId,
+      -paymentFeeMyr,
+      input.isTaxDeductible ? 1 : 0,
+      now.getTime(),
+      input.createdBy ?? null,
+      now.getTime(),
+    )] : []),
     database.prepare(
       "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
