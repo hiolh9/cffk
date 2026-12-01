@@ -1,6 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { fetch as undiciFetch, ProxyAgent } from "undici";
 
 const ORIGIN = "https://moogold.com", PREFIX = "/wp-json/v1/api/";
 const PATH_RE = /^(?:product|order|user)\/[a-z0-9_]+$/i;
@@ -12,7 +11,7 @@ const json = (status, value) => new Response(JSON.stringify(value), {
 const validHex = value => /^[a-f0-9]{64}$/i.test(value);
 const equalHex = (a, b) => validHex(a) && validHex(b) && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
-export function createFixieProxyAgent(proxyUrl) {
+export function validateFixieProxyUrl(proxyUrl) {
   if (typeof proxyUrl !== "string" || !proxyUrl.trim()) {
     throw new Error("FIXIE_URL is required; refusing direct MooGold egress");
   }
@@ -22,13 +21,15 @@ export function createFixieProxyAgent(proxyUrl) {
       !parsed.hostname || parsed.pathname !== "/" || parsed.search || parsed.hash) {
     throw new Error("FIXIE_URL must be an HTTPS proxy URL on port 443");
   }
-  return new ProxyAgent(parsed);
+  return parsed;
 }
 
 export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map() }) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
   if (!fetchImpl && !proxyAgent) throw new Error("Fixie proxy agent is required; refusing direct MooGold egress");
-  const upstreamFetch = fetchImpl || ((url, options) => undiciFetch(url, { ...options, dispatcher: proxyAgent }));
+  const upstreamFetch = fetchImpl || ((url, options) => {
+    throw new Error("A fetch implementation bound to the Fixie proxy agent is required");
+  });
 
   return async request => {
     const url = new URL(request.url);
@@ -73,11 +74,16 @@ export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => 
   };
 }
 
-export function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET, proxyUrl = process.env.FIXIE_URL } = {}) {
-  // Construct once and reuse connections. Missing/invalid FIXIE_URL prevents startup:
-  // the service must never silently fall back to Fly's direct egress IP.
-  const proxyAgent = createFixieProxyAgent(proxyUrl);
-  const handler = createRelayHandler({ secret, proxyAgent });
+export async function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET, proxyUrl = process.env.FIXIE_URL } = {}) {
+  // Construct once and reuse connections. Missing/invalid FIXIE_URL prevents startup.
+  const parsedProxyUrl = validateFixieProxyUrl(proxyUrl);
+  const [{ ProxyAgent, fetch: undiciFetch }] = await Promise.all([import("undici")]);
+  const proxyAgent = new ProxyAgent(parsedProxyUrl);
+  const handler = createRelayHandler({
+    secret,
+    proxyAgent,
+    fetchImpl: (url, options) => undiciFetch(url, { ...options, dispatcher: proxyAgent }),
+  });
   const server = createServer(async (incoming, outgoing) => {
     try {
       const chunks = []; let size = 0;
@@ -104,4 +110,6 @@ export function startServer({ port = Number(process.env.PORT || 8080), secret = 
   server.on("close", () => { void proxyAgent.close(); });
   server.listen(port, "0.0.0.0"); return server;
 }
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) startServer();
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+  startServer().catch(() => { process.exitCode = 1; });
+}

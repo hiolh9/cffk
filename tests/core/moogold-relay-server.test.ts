@@ -1,16 +1,17 @@
 // @ts-expect-error Bun globals are intentionally omitted from project types.
 import { describe, expect, test } from "bun:test";
-import { createFixieProxyAgent, createRelayHandler } from "../../infra/moogold-relay/server.mjs";
+import { createRelayHandler, validateFixieProxyUrl } from "../../infra/moogold-relay/server.mjs";
 const secret = "test-secret-with-at-least-32-characters";
 
 describe("MooGold relay server", () => {
   test("requires an HTTPS Fixie proxy on port 443", () => {
-    expect(() => createFixieProxyAgent(undefined)).toThrow("FIXIE_URL is required");
-    expect(() => createFixieProxyAgent("http://proxy.example:443")).toThrow("HTTPS proxy URL");
-    expect(() => createFixieProxyAgent("https://proxy.example:8443")).toThrow("port 443");
-    const agent = createFixieProxyAgent("https://fixie-user:fixie-pass@proxy.example:443");
-    expect(agent).toBeDefined();
-    void agent.close();
+    expect(() => validateFixieProxyUrl(undefined)).toThrow("FIXIE_URL is required");
+    expect(() => validateFixieProxyUrl("http://proxy.example:443")).toThrow("HTTPS proxy URL");
+    expect(() => validateFixieProxyUrl("https://proxy.example:8443")).toThrow("port 443");
+    const parsed = validateFixieProxyUrl("https://fixie-user:fixie-pass@proxy.example:443");
+    expect(parsed.protocol).toBe("https:");
+    expect(parsed.hostname).toBe("proxy.example");
+    expect(parsed.username).toBe("fixie-user");
   });
 
   test("refuses to create a production handler without a proxy", () => {
