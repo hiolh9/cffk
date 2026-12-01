@@ -87,6 +87,7 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
     paymentStatus: order.paymentStatus,
     status: order.status,
     deliveryStatus: order.deliveryStatus,
+    deliveredAt: order.deliveredAt,
     fulfillmentSourceSnapshot: order.fulfillmentSourceSnapshot,
     manualFulfillmentReference: order.manualFulfillmentReference,
   }).from(order).where(eq(order.id, task.orderId)).limit(1);
@@ -105,6 +106,7 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
   const [existingManualDelivery] = await db.select({
     id: orderDelivery.id,
     contentSnapshot: orderDelivery.contentSnapshot,
+    createdAt: orderDelivery.createdAt,
   }).from(orderDelivery).where(and(
     eq(orderDelivery.orderId, localOrder.id),
     eq(orderDelivery.deliveryType, "MANUAL"),
@@ -180,7 +182,7 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
     fulfillmentModeSnapshot: "MANUAL",
     status: "DELIVERED",
     deliveryStatus: "DELIVERED",
-    deliveredAt: localOrder.deliveryStatus === "DELIVERED" ? undefined : now,
+    deliveredAt: localOrder.deliveredAt ?? existingManualDelivery?.createdAt ?? now,
     manualFulfillmentReference: reference,
     manualFulfillmentNote: input.note?.trim().slice(0, 2000) || "Confirmed completed manually in supplier portal; no API retry.",
     updatedAt: now,
