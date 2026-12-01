@@ -33,7 +33,7 @@ async function internalOnGetCheckoutRegionContext(input?: {
     cfCountry: requestContext.request?.cf?.country ?? input?.country ?? null,
     regionsConfigJson,
   });
-  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, input?.country);
+  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, requestContext.request?.cf?.country ?? input?.country);
 
   const listAmountMinor = Math.max(0, Math.floor(Number(input?.listAmountMinor) || 0));
   const listCurrency = (input?.listCurrency || currency) as StoreCurrency;
