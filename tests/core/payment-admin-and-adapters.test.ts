@@ -702,6 +702,7 @@ test("HitPay creates a hosted MYR payment request restricted to the selected met
       orderNo: "ORD-HITPAY-1",
       amount: 1234,
       subject: "Test order",
+      email: "buyer@example.com",
       channel: "fpx",
       notifyUrl: hitpayConfig.notifyUrl,
       returnUrl: hitpayConfig.returnUrl,
@@ -717,6 +718,7 @@ test("HitPay creates a hosted MYR payment request restricted to the selected met
     assert.equal(body.get("currency"), "MYR");
     assert.equal(body.get("payment_methods[]"), "fpx");
     assert.equal(body.get("reference_number"), "ORD-HITPAY-1");
+    assert.equal(body.get("email"), "buyer@example.com");
     assert.equal(body.get("allow_repeated_payments"), "false");
   } finally {
     globalThis.fetch = originalFetch;
