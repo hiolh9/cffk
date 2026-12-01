@@ -629,8 +629,8 @@ async function submit() {
       productId: Number(data.id),
       productSkuId: Number(selectedSku.value.id),
       quantity: 1,
-      paymentProvider: (chosenMethod?.provider ?? "HITPAY") as PaymentProviderKind,
-      paymentChannel: chosenMethod?.channel as PaymentChannel | undefined,
+      paymentProvider: (chosenMethod?.provider ?? data.paymentProviders?.[0]?.provider ?? "HITPAY") as PaymentProviderKind,
+      paymentChannel: (chosenMethod?.channel ?? data.paymentProviders?.[0]?.channels?.[0]) as PaymentChannel | undefined,
       contactType: "EMAIL" as const,
       contactValue: contactValue.value,
       buyerNote: buyerNote.value,
@@ -661,7 +661,7 @@ async function submit() {
     if (Object.keys(fields).length) {
       const res = await runTelefunc(() =>
         onValidateSupplierAccount({
-          productSkuId: payload.skuId,
+          productSkuId: payload.productSkuId,
           fields,
         }),
       );
