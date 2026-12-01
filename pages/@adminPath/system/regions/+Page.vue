@@ -194,8 +194,14 @@ function setFixedAmount(method: PaymentMethodQuoteConfig, event: Event) {
 }
 
 function isMalaysiaCardMethod(method: PaymentMethodQuoteConfig) {
-  return method.key.toLowerCase().includes("card")
-    && (!method.regionCodes?.length || method.regionCodes.includes("MY"));
+  if (!method.key.toLowerCase().includes("card")) return false;
+  try {
+    const malaysia = parseRegionsCheckoutConfig(jsonText.value).regions.find((region) => region.code === "MY");
+    return Boolean(malaysia?.paymentMethodKeys.includes(method.key))
+      && (!method.regionCodes?.length || method.regionCodes.includes("MY"));
+  } catch {
+    return false;
+  }
 }
 
 function onFeeBearerChange(method: PaymentMethodQuoteConfig) {
