@@ -28,7 +28,7 @@ type ContactType = "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
 type PaymentProvider = PaymentProviderKind;
 
 type PaymentFeeQuote = {
-  pricingMode: "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED";
+  pricingMode: "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED" | "ADD_PERCENT_FIXED";
   percentBps?: number;
   fixedMinor?: number;
   feeBearer: "CUSTOMER" | "MERCHANT";
