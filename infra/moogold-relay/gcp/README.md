@@ -37,6 +37,7 @@ sudo chown "$USER":"$USER" /opt/cffk
 git clone https://github.com/Hiolh9/cffk.git /opt/cffk
 cd /opt/cffk/infra/moogold-relay
 npm install --omit=dev --ignore-scripts --no-audit --no-fund
+sudo chown -R www-data:www-data /opt/cffk/infra/moogold-relay
 ```
 
 For a private repository, use your normal secure GitHub deployment method; never put a personal access token in the clone URL or shell history.
