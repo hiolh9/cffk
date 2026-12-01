@@ -665,6 +665,7 @@ try {
       state: nextState,
       upstreamOrderId: result.upstreamOrderId,
       lastErrorCode: result.status === "uncertain" ? result.errorCode : null,
+      lastErrorMessage: result.status === "uncertain" ? result.errorCode : null,
       nextRetryAt: new Date(Date.now() + (
         result.status === "uncertain" && !result.upstreamOrderId ? 30 * 60_000 : RETRY_DELAY_MS
       )),
