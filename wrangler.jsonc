@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "cffk",
-  "compatibility_date": "2026-03-12",
+  "compatibility_date": "2026-08-04",
   "main": "vike:server-entry",
   "vars": {
     "TURNSTILE_SITE_KEY": "0x4AAAAAAGQOIFkFNgAlU78O"
