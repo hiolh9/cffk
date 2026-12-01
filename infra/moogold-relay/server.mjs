@@ -45,7 +45,7 @@ export function validateFixieProxyUrl(proxyUrl) {
   return parsed;
 }
 
-export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map(), logger = console }) {
+export function createRelayHandler({ secret, fetchImpl, now = () => Date.now(), nonces = new Map(), logger = console }) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
   if (typeof fetchImpl !== "function") throw new Error("A configured MooGold upstream fetch implementation is required");
   const upstreamFetch = fetchImpl;
