@@ -6,8 +6,29 @@ const PATH_RE = /^(?:product|order|user)\/[a-z0-9_]+$/i;
 const MAX_BODY = 256 * 1024, MAX_NONCES = 10000, NONCE_TTL = 120000;
 
 const json = (status, value) => new Response(JSON.stringify(value), {
-  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+  status, headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-relay-response-source": "relay",
+  },
 });
+const logEvent = (logger, level, event, fields = {}) => {
+  try {
+    const write = logger?.[level];
+    if (typeof write === "function") write.call(logger, JSON.stringify({ event, ...fields }));
+  } catch {
+    // Diagnostics must never change request handling.
+  }
+};
+const errorMetadata = error => ({
+  errorName: typeof error?.name === "string" ? error.name.slice(0, 64) : "Error",
+  ...(typeof error?.code === "string" ? { errorCode: error.code.slice(0, 64) } : {}),
+  ...(typeof error?.cause?.code === "string" ? { causeCode: error.cause.code.slice(0, 64) } : {}),
+});
+const safeHeader = (headers, name) => {
+  const value = headers?.get?.(name);
+  return typeof value === "string" ? value.slice(0, 160) : undefined;
+};
 const validHex = value => /^[a-f0-9]{64}$/i.test(value);
 const equalHex = (a, b) => validHex(a) && validHex(b) && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
@@ -24,7 +45,7 @@ export function validateFixieProxyUrl(proxyUrl) {
   return parsed;
 }
 
-export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map() }) {
+export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => Date.now(), nonces = new Map(), logger = console }) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
   if (!fetchImpl && !proxyAgent) throw new Error("Fixie proxy agent is required; refusing direct MooGold egress");
   const upstreamFetch = fetchImpl || ((url, options) => {
@@ -61,15 +82,32 @@ export function createRelayHandler({ secret, fetchImpl, proxyAgent, now = () => 
       const value = request.headers.get(name); if (value) headers.set(name, value);
     }
     if (!headers.has("authorization") || !headers.has("auth") || !headers.has("timestamp")) return json(400, { error: "moogold_auth_headers_missing" });
+    logEvent(logger, "info", "relay_auth_passed", { path });
     nonces.set(nonce, time + NONCE_TTL);
     let upstream;
+    logEvent(logger, "info", "moogold_upstream_request_started", { path, method: "POST" });
     try {
       upstream = await upstreamFetch(ORIGIN + PREFIX + path, {
         method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(28000),
       });
-    } catch { return json(502, { error: "moogold_upstream_unavailable" }); }
-    const responseHeaders = new Headers({ "cache-control": "no-store" });
-    const contentType = upstream.headers.get("content-type"); if (contentType) responseHeaders.set("content-type", contentType);
+    } catch (error) {
+      logEvent(logger, "error", "moogold_upstream_fetch_error", { path, ...errorMetadata(error) });
+      return json(502, { error: "moogold_upstream_unavailable" });
+    }
+    const contentType = safeHeader(upstream.headers, "content-type");
+    logEvent(logger, "info", "moogold_upstream_response", {
+      path,
+      status: upstream.status,
+      ...(contentType ? { contentType } : {}),
+      ...(safeHeader(upstream.headers, "server") ? { upstreamServer: safeHeader(upstream.headers, "server") } : {}),
+      ...(safeHeader(upstream.headers, "cf-ray") ? { cfRay: safeHeader(upstream.headers, "cf-ray") } : {}),
+      ...(safeHeader(upstream.headers, "via") ? { via: safeHeader(upstream.headers, "via") } : {}),
+    });
+    const responseHeaders = new Headers({
+      "cache-control": "no-store",
+      "x-relay-response-source": "moogold-upstream",
+    });
+    if (contentType) responseHeaders.set("content-type", contentType);
     return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: responseHeaders });
   };
 }
@@ -85,25 +123,42 @@ export async function startServer({ port = Number(process.env.PORT || 8080), sec
     fetchImpl: (url, options) => undiciFetch(url, { ...options, dispatcher: proxyAgent }),
   });
   const server = createServer(async (incoming, outgoing) => {
+    let stage = "read_request";
+    const method = incoming.method || "GET";
+    let requestPath = "/";
     try {
+      requestPath = new URL(incoming.url || "/", "http://localhost").pathname;
       const chunks = []; let size = 0;
       for await (const chunk of incoming) {
         size += chunk.length;
         if (size > MAX_BODY) { outgoing.writeHead(413, { "content-type": "application/json" }); outgoing.end('{"error":"request_too_large"}'); return; }
         chunks.push(chunk);
       }
-      const method = incoming.method || "GET", headers = new Headers();
+      stage = "build_request";
+      const headers = new Headers();
       for (const name of ["content-type", "x-moogold-path", "x-relay-timestamp", "x-relay-nonce", "x-relay-signature", "authorization", "auth", "timestamp"]) {
         const value = incoming.headers[name]; if (typeof value === "string") headers.set(name, value);
       }
       const init = { method, headers };
       if (method !== "GET" && method !== "HEAD") init.body = Buffer.concat(chunks);
       const request = new Request(new URL(incoming.url || "/", `http://${incoming.headers.host || "localhost"}`), init);
+      stage = "handle_request";
       const response = await handler(request);
+      stage = "write_response";
       outgoing.writeHead(response.status, Object.fromEntries(response.headers.entries()));
       outgoing.end(Buffer.from(await response.arrayBuffer()));
-    } catch {
-      outgoing.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+    } catch (error) {
+      logEvent(console, "error", "relay_http_server_error", {
+        stage,
+        method,
+        path: requestPath,
+        ...errorMetadata(error),
+      });
+      outgoing.writeHead(500, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "x-relay-response-source": "relay",
+      });
       outgoing.end('{"error":"internal_error"}');
     }
   });
@@ -111,5 +166,8 @@ export async function startServer({ port = Number(process.env.PORT || 8080), sec
   server.listen(port, "0.0.0.0"); return server;
 }
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
-  startServer().catch(() => { process.exitCode = 1; });
+  startServer().catch(error => {
+    logEvent(console, "error", "relay_startup_error", errorMetadata(error));
+    process.exitCode = 1;
+  });
 }
