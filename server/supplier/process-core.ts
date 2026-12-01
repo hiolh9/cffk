@@ -81,7 +81,10 @@ async function failTask(database: D1Database, db: ReturnType<typeof createDrizzl
     .where(eq(supplierOrder.id, id)).limit(1);
   if (latest?.state === "supplied") return { status: "supplied" as const };
   if (terminal && latest?.orderId != null) {
-    await db.update(order).set({
+    // A supplier API task may fail or be cancelled after the customer order
+    // has already been delivered manually. Never overwrite that successful
+    // customer fulfilment or send a contradictory DELIVERY_FAILED event.
+    const failedOrder = await db.update(order).set({
       status: "FAILED",
       deliveryStatus: "FAILED",
       updatedAt: new Date(),
@@ -90,13 +93,17 @@ async function failTask(database: D1Database, db: ReturnType<typeof createDrizzl
       eq(order.paymentStatus, "PAID"),
       eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
       ne(order.status, "CLOSED"),
-    ));
-    await enqueueOrderEvent(database, {
-      eventKey: `supplier-delivery-failed:${id}:${code}` ,
-      orderId: latest.orderId,
-      scene: "DELIVERY_FAILED",
-      errorMessage: code,
-    });
+      ne(order.status, "DELIVERED"),
+      ne(order.deliveryStatus, "DELIVERED"),
+    )).returning({ id: order.id });
+    if (failedOrder.length) {
+      await enqueueOrderEvent(database, {
+        eventKey: `supplier-delivery-failed:${id}:${code}`,
+        orderId: latest.orderId,
+        scene: "DELIVERY_FAILED",
+        errorMessage: code,
+      });
+    }
   }
   return { status: terminal ? "failed" as const : "uncertain" as const, errorCode: code };
 }
