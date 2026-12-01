@@ -1,8 +1,10 @@
 import { and, count, eq, isNull } from "drizzle-orm";
 import { getContext } from "telefunc";
 import { createDrizzleDb } from "@/database/drizzle";
-import { card, order, productSku } from "@/database/drizzle/schema";
+import { card, order, productSku, siteSetting } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
+import { resolveCheckoutContext } from "@/server/currency/resolve";
+import { getHitpayRegionMethodByChannel } from "@/lib/region/hitpay";
 import { normalizeOrderEmail } from "@/lib/local-orders";
 import { reportUnexpectedServerError } from "@/server/error-handling";
 import { enqueueOrderEvent } from "@/server/email/order-events";
@@ -36,6 +38,45 @@ function paymentReturnUrl(value: unknown, orderNo: string) {
   url.hash = "";
   url.searchParams.set("orderNo", orderNo);
   return url.toString();
+}
+
+async function resolveHitpayFeeQuote(database: D1Database, input: PaymentCreateInput) {
+  if (input.paymentProvider !== "HITPAY") return undefined;
+  const channel = String(input.paymentChannel ?? "");
+  const hitpayMethod = getHitpayRegionMethodByChannel(channel);
+  if (!hitpayMethod) appError("PAYMENT_CHANNEL_INVALID");
+
+  const db = createDrizzleDb(database);
+  const [settings] = await db
+    .select({ regionsConfigJson: siteSetting.regionsConfigJson })
+    .from(siteSetting)
+    .where(eq(siteSetting.id, 1))
+    .limit(1);
+
+  const context = getContext() as {
+    request?: Request & { cf?: { country?: string } };
+  };
+  const checkout = resolveCheckoutContext({
+    cookieHeader: context.request?.headers.get("cookie") ?? null,
+    cfCountry: context.request?.cf?.country ?? null,
+    regionsConfigJson: settings?.regionsConfigJson ?? null,
+  });
+  const currency = String(input.currency || checkout.currency).toUpperCase();
+  if (currency !== checkout.currency) appError("PAYMENT_CURRENCY_NOT_AVAILABLE");
+  if (currency !== "MYR" || hitpayMethod.currency !== currency) appError("HITPAY_CURRENCY_NOT_SUPPORTED");
+  if (!checkout.region.paymentMethodKeys.includes(hitpayMethod.key)) appError("PAYMENT_METHOD_NOT_AVAILABLE");
+
+  const method = checkout.config.paymentMethods.find((candidate) =>
+    candidate.key === hitpayMethod.key
+    && candidate.enabled
+    && candidate.chargeCurrency === currency
+    && (!candidate.regionCodes?.length || candidate.regionCodes.includes(checkout.region.code)),
+  );
+  if (!method) appError("PAYMENT_METHOD_NOT_AVAILABLE");
+  // BNM/card-scheme restrictions: do not let a JSON edit turn a Malaysian card
+  // payment into a customer surcharge. Keep card costs merchant-borne.
+  if (channel === "card" && method.feeBearer === "CUSTOMER") appError("REGION_CARD_SURCHARGE_NOT_ALLOWED");
+  return method;
 }
 
 function orderAccess(ownerUserId: string | null, email?: string) {
@@ -78,7 +119,8 @@ export class PaymentFlowService {
         }
       }
     }
-    const created = await createOrder(this.database, { ...input, paymentChannel: channel, allowPendingPayment: true } as CreateOrderInput, ownerUserId);
+    const paymentFeeQuote = await resolveHitpayFeeQuote(this.database, input);
+    const created = await createOrder(this.database, { ...input, paymentChannel: channel, paymentFeeQuote, allowPendingPayment: true } as CreateOrderInput, ownerUserId);
     if (input.formValues && typeof input.formValues === "object" && Object.keys(input.formValues).length) {
   try {
     await this.database
