@@ -6,7 +6,11 @@ import { loadSupplierCredentials } from "./credentials";
 import { normalizeLegacyProtocolVersion } from "./schema";
 
 
-export async function runSupplierMaintenance(database: D1Database, now = new Date()) {
+export async function runSupplierMaintenance(
+  database: D1Database,
+  now = new Date(),
+  runtime: Record<string, unknown> = {},
+) {
   const db = createDrizzleDb(database);
   const [settings] = await db.select().from(supplierSyncSettings).where(eq(supplierSyncSettings.id, 1)).limit(1);
   if (settings?.enabled === false) return { skipped: true, reason: "disabled" as const, sources: 0, updated: 0, failed: 0 };
@@ -31,7 +35,7 @@ export async function runSupplierMaintenance(database: D1Database, now = new Dat
     try {
       const sourceAccounts = accounts.filter((account) => account.provider === source.provider && account.normalizedApiOrigin === source.normalizedApiOrigin && normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) === source.protocolVersion);
       const account = sourceAccounts[0]!;
-      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: source.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals });
+      const adapter = createSupplierAdapter({ provider: account.provider, protocolVersion: source.protocolVersion, baseUrl: account.baseUrl, credentials: await loadSupplierCredentials(account.credentialsJson), currency: account.currency, currencyDecimals: account.currencyDecimals, fixieUrl: typeof runtime.FIXIE_URL === "string" ? runtime.FIXIE_URL : undefined });
       const bindings = await db.select().from(supplierBinding).where(and(eq(supplierBinding.provider, source.provider), eq(supplierBinding.normalizedApiOrigin, source.normalizedApiOrigin), eq(supplierBinding.protocolVersion, source.protocolVersion), eq(supplierBinding.enabled, true)));
       for (const binding of bindings) {
         const remote = await adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId);

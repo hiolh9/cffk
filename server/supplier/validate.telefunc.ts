@@ -15,7 +15,8 @@ import { requireUser } from "@/server/telefunc-context";
  */
 export const onValidateSupplierAccount = telefuncAction(
   async (input: { productSkuId: number; fields: Record<string, string> }) => {
-    const { database } = requireUser();
+    const { database, context } = requireUser();
+    const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
     const db = createDrizzleDb(database);
 
     const skuId = Number(input.productSkuId);
@@ -97,7 +98,7 @@ export const onValidateSupplierAccount = telefuncAction(
 
     for (const account of accounts) {
       try {
-        const adapter = await createSupplierAdapterFromAccount(account);
+        const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
         if (!(adapter instanceof MoogoldAdapter)) {
           return { ok: true as const, skip: true as const, message: "not_moogold_adapter" };
         }

@@ -452,6 +452,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       credentials: await loadSupplierCredentials(account.credentialsJson),
       currency: account.currency,
       currencyDecimals: account.currencyDecimals,
+      fixieUrl: typeof runtime.FIXIE_URL === "string" ? runtime.FIXIE_URL : undefined,
     });
   } catch (cause) {
     await markAccountFailure(db, account.id, errorCode(cause));

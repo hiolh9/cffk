@@ -87,6 +87,7 @@ export async function fetchSupplierCatalog(
   page = 1,
   pageSize = DEFAULT_PAGE_SIZE,
   forceRefresh = false,
+  fixieUrl?: string,
 ) {
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
   const safePage = Math.max(1, page);
@@ -104,7 +105,7 @@ export async function fetchSupplierCatalog(
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
-  const adapter = await createSupplierAdapterFromAccount(account);
+  const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
   const q = search.trim().toLowerCase();
 
   // When searching, pull a larger window so matches across items aren't missed on page 1 alone.
@@ -213,6 +214,7 @@ function getMooGoldCategoryIdHint(purchaseContextJson: string | null | undefined
 export async function syncSupplierSource(
   db: SupplierDb,
   source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
+  fixieUrl?: string,
 ) {
   await ensureSyncSettings(db, { lastStartedAt: new Date(), lastStatus: "running", lastError: null });
   try {
@@ -253,7 +255,7 @@ export async function syncSupplierSource(
       )
       .limit(500);
 
-    const adapter = await createSupplierAdapterFromAccount(account);
+    const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
     let updated = 0;
     let buyerProductsChecked = 0;
     let buyerFormsUpdated = 0;
