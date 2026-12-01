@@ -11,7 +11,7 @@ describe("safe manual fulfilment override", () => {
     })).toBe(true);
   });
 
-  test("allows a terminal failed task only when it has no upstream order", () => {
+  test("allows a terminal failed task with an upstream order only after explicit supplier terminal confirmation", () => {
     expect(canSafelyStopSupplierOrderForManualFulfilment({
       state: "failed",
       upstreamOrderId: null,
@@ -21,6 +21,19 @@ describe("safe manual fulfilment override", () => {
       state: "failed",
       upstreamOrderId: "up-123",
       submittedAt: 1,
+      lastErrorCode: "supplier_upstream_order_terminal:Cancelled",
+    })).toBe(true);
+    expect(canSafelyStopSupplierOrderForManualFulfilment({
+      state: "failed",
+      upstreamOrderId: "up-123",
+      submittedAt: 1,
+      lastErrorCode: "supplier_account_source_mismatch",
+    })).toBe(false);
+    expect(canSafelyStopSupplierOrderForManualFulfilment({
+      state: "failed",
+      upstreamOrderId: "up-123",
+      submittedAt: 1,
+      lastErrorCode: "moogold_api_421",
     })).toBe(false);
   });
 
