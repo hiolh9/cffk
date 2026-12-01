@@ -12,8 +12,6 @@ type AppEnv = typeof cloudflareEnv & {
   GOOGLE_CLIENT_SECRET?: string;
   /** Fixie HTTP/S proxy URL. Configure as a Cloudflare Worker Secret, never a plain var. */
   FIXIE_URL?: string;
-  /** Fixie HTTP/S proxy URL. Configure as a Cloudflare Worker Secret, never a plain var. */
-  FIXIE_URL?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
