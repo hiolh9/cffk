@@ -457,7 +457,10 @@ function minorAmountFromDisplay(value: unknown) {
 }
 function feeForPaymentMethod(item: (typeof methods.value)[number], baseMinor: number) {
   if (item.feeBearer !== "CUSTOMER") return 0;
-  if (item.pricingMode === "ADD_PERCENT") return Math.ceil((baseMinor * Math.max(0, item.percentBps ?? 0)) / 10_000);
+  if (item.pricingMode === "ADD_PERCENT" || item.pricingMode === "ADD_PERCENT_FIXED") {
+    return Math.ceil((baseMinor * Math.max(0, item.percentBps ?? 0)) / 10_000)
+      + (item.pricingMode === "ADD_PERCENT_FIXED" ? Math.max(0, item.fixedMinor ?? 0) : 0);
+  }
   if (item.pricingMode === "ADD_FIXED") return Math.max(0, item.fixedMinor ?? 0);
   return 0;
 }
