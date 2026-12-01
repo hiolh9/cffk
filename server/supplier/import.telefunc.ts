@@ -21,7 +21,8 @@ function readSourceInput(input: unknown) {
 
 export const onImportSupplierProduct = telefuncAction(async (input: unknown) => {
   // Capture db once — after await, telefunc getContext() is unavailable on Workers.
-  const { db } = await requireAdminSecure();
+  const { db, context } = await requireAdminSecure();
+  const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
   const { value, provider, normalizedApiOrigin, protocolVersion } = readSourceInput(input);
   const productId = typeof value.productId === "string" ? value.productId : "";
   const skuIds =
@@ -49,7 +50,7 @@ export const onImportSupplierProduct = telefuncAction(async (input: unknown) => 
     .limit(1);
   if (!account) appError("SUPPLIER_SOURCE_NO_ACCOUNT");
 
-  const adapter = await createSupplierAdapterFromAccount(account);
+  const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
   let product: SupplierProduct | undefined;
   if (adapter.getProduct && categoryId !== undefined) {
     // MooGold's product-detail endpoint accepts a single product ID. The

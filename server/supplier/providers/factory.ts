@@ -11,6 +11,7 @@ import { AcgV311Adapter } from "./acg-v3.1.1";
 import { DujiaoNextAdapter } from "./dujiao-next";
 import { MoogoldAdapter } from "./moogold";
 import type { SupplierAdapter } from "./types";
+import { createFixieFetch } from "./fixie-fetch";
 
 export function createSupplierAdapter(input: {
   provider: SupplierProvider;
@@ -20,6 +21,8 @@ export function createSupplierAdapter(input: {
   currency: string;
   currencyDecimals: number;
   fetcher?: typeof fetch;
+  /** Fixie proxy URL from the Cloudflare Worker Secret FIXIE_URL. */
+  fixieUrl?: string;
   now?: () => number;
 }): SupplierAdapter {
   if (input.provider === "acg") {
@@ -33,6 +36,9 @@ export function createSupplierAdapter(input: {
     const credentials = moogoldCredentialsSchema.parse(input.credentials);
     return new MoogoldAdapter({
       ...input,
+      // A configured Fixie proxy always takes precedence over direct/custom fetch.
+      // There is intentionally no direct-fetch fallback when the proxy fails.
+      fetcher: input.fixieUrl ? createFixieFetch(input.fixieUrl) : input.fetcher,
       baseUrl: input.baseUrl || "https://moogold.com",
       partnerId: credentials.partnerId,
       secretKey: credentials.secretKey,
@@ -52,7 +58,7 @@ export async function createSupplierAdapterFromAccount(account: {
   credentialsJson: string;
   currency: string;
   currencyDecimals: number;
-}, options?: { fetcher?: typeof fetch; now?: () => number }) {
+}, options?: { fetcher?: typeof fetch; fixieUrl?: string; now?: () => number }) {
   return createSupplierAdapter({
     provider: account.provider,
     protocolVersion: normalizeLegacyProtocolVersion(account.provider, account.protocolVersion),
@@ -61,6 +67,7 @@ export async function createSupplierAdapterFromAccount(account: {
     currency: account.currency,
     currencyDecimals: account.currencyDecimals,
     fetcher: options?.fetcher,
+    fixieUrl: options?.fixieUrl,
     now: options?.now,
   });
 }

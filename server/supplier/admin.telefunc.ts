@@ -224,6 +224,7 @@ export const onTestSupplierAccount = telefuncAction(async (input: unknown) => {
     credentials: await loadSupplierCredentials(account.credentialsJson),
     currency: account.currency,
     currencyDecimals: account.currencyDecimals,
+    fixieUrl: typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined,
   });
   const result = await adapter.testConnection();
   await db

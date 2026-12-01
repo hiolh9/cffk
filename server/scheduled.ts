@@ -92,7 +92,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
   if (runFiveMinuteMaintenance) {
     attemptedTasks += 1;
     try {
-      supplierMaintenance = await runSupplierMaintenance(database, now);
+      supplierMaintenance = await runSupplierMaintenance(database, now, runtime);
       if (supplierMaintenance.failed > 0) failures.push(`供应商同步失败: ${supplierMaintenance.failed}`);
     } catch (cause) {
       failedTasks += 1;

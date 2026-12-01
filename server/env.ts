@@ -10,6 +10,10 @@ type AppEnv = typeof cloudflareEnv & {
   TURNSTILE_SECRET_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Fixie HTTP/S proxy URL. Configure as a Cloudflare Worker Secret, never a plain var. */
+  FIXIE_URL?: string;
+  /** Fixie HTTP/S proxy URL. Configure as a Cloudflare Worker Secret, never a plain var. */
+  FIXIE_URL?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
