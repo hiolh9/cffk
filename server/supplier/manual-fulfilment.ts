@@ -1,8 +1,8 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, orderDelivery, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
+import { acctSale } from "@/database/drizzle/schema-settlement";
 import { recordSupplierWalletManualDeduction } from "@/server/accounting/supplier-wallet";
-import { setOrderCogs } from "@/server/order/cogs";
 
 const SUPPLIER_PROVIDERS = new Set(["acg", "dujiao_next", "moogold"]);
 
@@ -138,13 +138,26 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
     orderId: localOrder.id,
     createdBy: input.createdBy,
   });
-  await setOrderCogs(database, {
-    orderId: localOrder.id,
-    cogsAmountMyr: deduction.totalMyrForOrder,
+  // The debit is already rounded to MYR cents by the wallet helper.
+  // Update the order directly here to keep this safe manual-resolution path
+  // independent of the FX / Cloudflare worker modules used by the generic COGS service.
+  const cogsAmountMyrCents = Math.round(deduction.totalMyrForOrder * 100);
+  await db.update(order).set({
     cogsSource: "LOCAL_PREPAID",
-    note: "Manual supplier portal fulfilment: " + provider + " / " + reference,
-    actorUserId: input.createdBy ?? null,
-  });
+    cogsAmountMyrCents,
+    cogsOriginalCurrency: null,
+    cogsOriginalAmountMinor: null,
+    exchangeRateUsed: null,
+    fxDifferenceCents: 0,
+    updatedAt: new Date(),
+  }).where(eq(order.id, localOrder.id));
+  const orderIdKey = (localOrder.invoiceNo || localOrder.orderNo || "").trim();
+  if (orderIdKey) {
+    await db.update(acctSale).set({
+      cogsMyr: cogsAmountMyrCents / 100,
+      updatedAt: new Date(),
+    }).where(eq(acctSale.orderId, orderIdKey));
+  }
 
   let deliveryRecordId = existingManualDelivery?.id ?? null;
   let createdDelivery = false;
