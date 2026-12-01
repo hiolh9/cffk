@@ -2,7 +2,7 @@ import { and, count, eq, isNull } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, order, productSku, siteSetting } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
-import { resolveCheckoutContext } from "@/server/currency/resolve";
+import { resolveCheckoutContextFromRequest } from "@/server/currency/resolve";
 import { getHitpayRegionMethodByChannel } from "@/lib/region/hitpay";
 import { normalizeOrderEmail } from "@/lib/local-orders";
 import { reportUnexpectedServerError } from "@/server/error-handling";
@@ -55,10 +55,8 @@ async function resolveHitpayFeeQuote(
     .where(eq(siteSetting.id, 1))
     .limit(1);
 
-  const request = requestContext.request;
-  const checkout = resolveCheckoutContext({
-    cookieHeader: request?.headers.get("cookie") ?? null,
-    cfCountry: request?.cf?.country ?? null,
+  const checkout = resolveCheckoutContextFromRequest({
+    request: requestContext.request,
     regionsConfigJson: settings?.regionsConfigJson ?? null,
   });
   const currency = String(input.currency || checkout.currency).toUpperCase();
