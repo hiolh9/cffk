@@ -81,7 +81,8 @@ export const onListMooGoldCategories = telefuncAction(async (input: unknown) => 
 });
 
 export const onListSupplierProductDirectory = telefuncAction(async (input: unknown) => {
-  const { db } = requireAdmin();
+  const { db, context } = requireAdmin();
+  const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
   const source = parseSupplierSourceInput(input);
   const value = input as Record<string, unknown>;
   const categoryId =
@@ -104,13 +105,14 @@ export const onListSupplierProductDirectory = telefuncAction(async (input: unkno
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
-  const adapter = await createSupplierAdapterFromAccount(account);
+  const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
   if (!adapter.listProductDirectory) appError("SUPPLIER_PRODUCT_DIRECTORY_UNAVAILABLE");
   return adapter.listProductDirectory({ categoryId, forceRefresh: source.forceRefresh });
 });
 
 export const onGetSupplierProductDetail = telefuncAction(async (input: unknown) => {
-  const { db } = requireAdmin();
+  const { db, context } = requireAdmin();
+  const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
   const source = parseSupplierSourceInput(input);
   const value = input as Record<string, unknown>;
   const productId = typeof value.productId === "string" ? value.productId.trim() : "";
@@ -137,7 +139,7 @@ export const onGetSupplierProductDetail = telefuncAction(async (input: unknown) 
     .limit(1);
   if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
 
-  const adapter = await createSupplierAdapterFromAccount(account);
+  const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
   if (!adapter.getProduct) appError("SUPPLIER_PRODUCT_DETAIL_UNAVAILABLE");
   const product = await adapter.getProduct(productId, categoryId);
 
@@ -201,7 +203,8 @@ export const onListSupplierBindings = telefuncAction(
 );
 
 export const onSwitchSupplierBinding = telefuncAction(async (input: unknown) => {
-  const { db } = await requireAdminSecure();
+  const { db, context } = await requireAdminSecure();
+  const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
   if (!input || typeof input !== "object") appError("SUPPLIER_SOURCE_INPUT_INVALID");
   const value = input as Record<string, unknown>;
   const provider = supplierProviderSchema.safeParse(value.provider);
@@ -225,6 +228,9 @@ export const onSwitchSupplierBinding = telefuncAction(async (input: unknown) => 
     { provider: provider.data, normalizedApiOrigin, protocolVersion: protocolVersion.data },
     "",
     1,
+    50,
+    false,
+    fixieUrl,
   );
   const product = result.products.find((item) => item.id === productId);
   if (!product) appError("SUPPLIER_PRODUCT_NOT_FOUND");

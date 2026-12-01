@@ -82,7 +82,8 @@ export const onImportSupplierProduct = telefuncAction(async (input: unknown) => 
 });
 
 export const onSwitchSupplierBinding = telefuncAction(async (input: unknown) => {
-  const { db } = await requireAdminSecure();
+  const { db, context } = await requireAdminSecure();
+  const fixieUrl = typeof context.env?.FIXIE_URL === "string" ? context.env.FIXIE_URL : undefined;
   const { value, provider, normalizedApiOrigin, protocolVersion } = readSourceInput(input);
   const productSkuId = typeof value.productSkuId === "number" ? value.productSkuId : 0;
   const productId = typeof value.productId === "string" ? value.productId : "";
@@ -95,6 +96,8 @@ export const onSwitchSupplierBinding = telefuncAction(async (input: unknown) => 
     "",
     1,
     100,
+    false,
+    fixieUrl,
   );
   const product = result.products.find((item) => item.id === productId);
   if (!product) appError("SUPPLIER_PRODUCT_NOT_FOUND");

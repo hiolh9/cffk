@@ -255,7 +255,7 @@ export async function syncSupplierSource(
       )
       .limit(500);
 
-    const adapter = await createSupplierAdapterFromAccount(account);
+    const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
     let updated = 0;
     let buyerProductsChecked = 0;
     let buyerFormsUpdated = 0;
