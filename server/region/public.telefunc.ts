@@ -2,13 +2,12 @@ import { eq } from "drizzle-orm";
 import { siteSetting } from "@/database/drizzle/schema";
 import type { StoreCurrency } from "@/lib/currency";
 import { listPaymentQuotesForRegion, listStorefrontCurrencies, parseRegionsCheckoutConfig } from "@/lib/region/config";
-import { resolveCheckoutContext } from "@/server/currency/resolve";
+import { countryFromCheckoutRequest, resolveCheckoutContextFromRequest } from "@/server/currency/resolve";
 import { telefuncAction } from "@/server/telefunc-action";
 import { getContext } from "telefunc";
 import { requireDatabase } from "@/server/telefunc-context";
 
-async function loadRegionsJson() {
-  const { db } = requireDatabase();
+async function loadRegionsJson(db: ReturnType<typeof requireDatabase>["db"]) {
   try {
     const [row] = await db
       .select({ regionsConfigJson: siteSetting.regionsConfigJson })
@@ -26,14 +25,18 @@ async function internalOnGetCheckoutRegionContext(input?: {
   listCurrency?: string;
   country?: string | null;
 }) {
-  const regionsConfigJson = await loadRegionsJson();
+  // Capture Telefunc context before the first await (required by Telefunc 0.2.x).
   const requestContext = getContext() as { request?: Request & { cf?: { country?: string } } };
-  const { config, region, currency } = resolveCheckoutContext({
-    cookieHeader: requestContext.request?.headers.get("cookie") ?? null,
-    cfCountry: requestContext.request?.cf?.country ?? input?.country ?? null,
+  const { db } = requireDatabase();
+  const regionsConfigJson = await loadRegionsJson(db);
+  const checkout = resolveCheckoutContextFromRequest({
+    request: requestContext.request,
+    country: input?.country,
     regionsConfigJson,
   });
-  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, requestContext.request?.cf?.country ?? input?.country);
+  const { config, region, currency } = checkout;
+  const country = countryFromCheckoutRequest(requestContext.request) ?? input?.country ?? null;
+  const { enabledCurrencies, allowedInRegion } = listStorefrontCurrencies(config, country);
 
   const listAmountMinor = Math.max(0, Math.floor(Number(input?.listAmountMinor) || 0));
   const listCurrency = (input?.listCurrency || currency) as StoreCurrency;
@@ -60,10 +63,13 @@ async function internalOnGetCheckoutRegionContext(input?: {
 }
 
 async function internalOnGetStorefrontCurrencies(input?: { country?: string | null }) {
-  const regionsConfigJson = await loadRegionsJson();
-  const config = parseRegionsCheckoutConfig(regionsConfigJson);
+  // Capture Telefunc context before the first await (required by Telefunc 0.2.x).
   const requestContext = getContext() as { request?: Request & { cf?: { country?: string } } };
-  const { enabledCurrencies, region, allowedInRegion } = listStorefrontCurrencies(config, requestContext.request?.cf?.country ?? input?.country);
+  const { db } = requireDatabase();
+  const regionsConfigJson = await loadRegionsJson(db);
+  const config = parseRegionsCheckoutConfig(regionsConfigJson);
+  const country = countryFromCheckoutRequest(requestContext.request) ?? input?.country ?? null;
+  const { enabledCurrencies, region, allowedInRegion } = listStorefrontCurrencies(config, country);
   return {
     enabledCurrencies,
     regionCode: region.code,
