@@ -117,8 +117,9 @@ export class PaymentFlowService {
         if (sku) {
           const baseAmount = Math.max(0, Number(sku.price) * qty);
           const customerFee = paymentFeeQuote?.feeBearer === "CUSTOMER"
-            ? paymentFeeQuote.pricingMode === "ADD_PERCENT"
+            ? paymentFeeQuote.pricingMode === "ADD_PERCENT" || paymentFeeQuote.pricingMode === "ADD_PERCENT_FIXED"
               ? Math.ceil((baseAmount * Math.max(0, Math.floor(paymentFeeQuote.percentBps ?? 0))) / 10_000)
+                + (paymentFeeQuote.pricingMode === "ADD_PERCENT_FIXED" ? Math.max(0, Math.floor(paymentFeeQuote.fixedMinor ?? 0)) : 0)
               : paymentFeeQuote.pricingMode === "ADD_FIXED"
                 ? Math.max(0, Math.floor(paymentFeeQuote.fixedMinor ?? 0))
                 : 0
