@@ -19,8 +19,8 @@ Node.js relay in Fly.io region `sin` with fixed egress IPv4. It is not a generic
 6. Deploy: `fly deploy -a <app>`.
 7. Allocate and list app-scoped Singapore egress IP:
    ```sh
-   fly ips allocate-egress -r sin -a <app>
-   fly ips list -a <app>
+   fly ip allocate-egress -r sin -a <app>
+   fly ip list -a <app>
    ```
    Confirm it is an egress IPv4 in region sin, not public ingress. Check current Fly billing; static egress IPs may be billed.
 8. Ask MooGold to allowlist that exact egress IPv4 for your Partner ID.
