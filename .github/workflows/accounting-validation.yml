@@ -38,7 +38,7 @@ jobs:
         run: bun run db:check
 
       - name: Run accounting regression tests
-        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts
 
       - name: Run ESLint on changed accounting files
         if: always()
@@ -69,6 +69,10 @@ jobs:
           server/order/fulfillment-mode.ts
           server/order/manual-bank-order.ts
           server/supplier/process-core.ts
+          server/supplier/orders.admin.telefunc.ts
+          server/supplier/manual-fulfilment.ts
+          tests/core/supplier-manual-fulfilment.test.ts
+          tests/core/moogold-partner-order-reconcile.test.ts
           tests/core/accounting-migration.test.ts
           tests/core/accounting-settlement.test.ts
           tests/core/invoice-number.test.ts
