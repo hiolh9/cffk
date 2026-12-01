@@ -159,13 +159,16 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   const now = Date.now();
   const discountedAmount = Math.max(0, originalAmount - discountAmount);
   const feeQuote = input.paymentFeeQuote;
-  let paymentFeeCents = 0;
+  let calculatedPaymentFeeCents = 0;
   if (feeQuote?.pricingMode === "ADD_PERCENT") {
-    paymentFeeCents = Math.ceil((discountedAmount * Math.max(0, Math.floor(feeQuote.percentBps ?? 0))) / 10_000);
+    calculatedPaymentFeeCents = Math.ceil((discountedAmount * Math.max(0, Math.floor(feeQuote.percentBps ?? 0))) / 10_000);
   } else if (feeQuote?.pricingMode === "ADD_FIXED") {
-    paymentFeeCents = Math.max(0, Math.floor(feeQuote.fixedMinor ?? 0));
+    calculatedPaymentFeeCents = Math.max(0, Math.floor(feeQuote.fixedMinor ?? 0));
   }
-  const amount = discountedAmount + (feeQuote?.feeBearer === "CUSTOMER" ? paymentFeeCents : 0);
+  // paymentFeeCents is the fee actually charged to the customer. Merchant-borne
+  // processing costs belong in gateway settlement, not on the customer receipt.
+  const paymentFeeCents = feeQuote?.feeBearer === "CUSTOMER" ? calculatedPaymentFeeCents : 0;
+  const amount = discountedAmount + paymentFeeCents;
   if (amount > 0 && input.allowPendingPayment === false) fail("PAYMENT_ADAPTER_NOT_AVAILABLE");
     const orderCurrency = (input.currency || "MYR")
     .toUpperCase()
