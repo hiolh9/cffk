@@ -93,3 +93,27 @@ export function resolveCheckoutContext(input: {
   });
   return { config, region, currency };
 }
+
+export type CheckoutRequest = Request & {
+  cf?: { country?: string };
+};
+
+/** Prefer Cloudflare's request.cf value, with its edge header as a fallback. */
+export function countryFromCheckoutRequest(request?: CheckoutRequest | null): string | null {
+  const country = request?.cf?.country ?? request?.headers.get("CF-IPCountry");
+  const normalized = String(country ?? "").trim().toUpperCase();
+  return normalized && normalized !== "XX" ? normalized : null;
+}
+
+/** Resolve checkout region from the same request metadata used to render the storefront. */
+export function resolveCheckoutContextFromRequest(input: {
+  request?: CheckoutRequest | null;
+  country?: string | null;
+  regionsConfigJson?: string | null;
+}) {
+  return resolveCheckoutContext({
+    cookieHeader: input.request?.headers.get("cookie") ?? null,
+    cfCountry: countryFromCheckoutRequest(input.request) ?? input.country ?? null,
+    regionsConfigJson: input.regionsConfigJson,
+  });
+}
