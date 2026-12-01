@@ -1,0 +1,9 @@
+// @ts-expect-error Bun globals are intentionally omitted from project types.
+import { describe, expect, test } from "bun:test";
+import { createMoogoldRelayFetch } from "../../server/supplier/providers/moogold-relay-fetch";
+const secret="test-secret-with-at-least-32-characters";
+describe("MooGold relay fetch",()=>{
+ test("signs allowed POSTs and forwards through HTTPS relay",async()=>{let target="",init;const f=createMoogoldRelayFetch("https://relay.example.fly.dev/relay",secret,async(u,o)=>{target=String(u);init=o;return new Response('{"balance":"5.00"}',{headers:{"content-type":"application/json"}});});const r=await f("https://moogold.com/wp-json/v1/api/user/balance",{method:"POST",headers:{authorization:"Basic abc",auth:"sig",timestamp:"123","content-type":"application/json"},body:'{"path":"user/balance"}'});const h=new Headers(init.headers);expect(target).toBe("https://relay.example.fly.dev/relay");expect(h.get("x-moogold-path")).toBe("user/balance");expect(h.get("x-relay-signature")).toMatch(/^[a-f0-9]{64}$/);await expect(r.json()).resolves.toEqual({balance:"5.00"});});
+ test("rejects arbitrary origins, query strings and non-POST",async()=>{const f=createMoogoldRelayFetch("https://relay.example.fly.dev/relay",secret);await expect(f("https://evil.test/wp-json/v1/api/user/balance",{method:"POST",body:"{}"})).rejects.toThrow("moogold_relay_target_rejected");await expect(f("https://moogold.com/wp-json/v1/api/user/balance?x=1",{method:"POST",body:"{}"})).rejects.toThrow("moogold_relay_target_rejected");await expect(f("https://moogold.com/wp-json/v1/api/user/balance",{method:"GET"})).rejects.toThrow("moogold_relay_method_rejected");});
+ test("fails closed on relay errors",async()=>{const f=createMoogoldRelayFetch("https://relay.example.fly.dev/relay",secret,async()=>{throw Error("offline");});await expect(f("https://moogold.com/wp-json/v1/api/user/balance",{method:"POST",body:"{}"})).rejects.toThrow("moogold_relay_request_failed");});
+});

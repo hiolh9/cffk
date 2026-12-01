@@ -1,0 +1,84 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createServer } from "node:http";
+const ORIGIN = "https://moogold.com", PREFIX = "/wp-json/v1/api/";
+const PATH_RE = /^(?:product|order|user)\/[a-z0-9_]+$/i;
+const MAX_BODY = 256 * 1024, MAX_NONCES = 10000, NONCE_TTL = 120000;
+const json = (status, value) => new Response(JSON.stringify(value), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+});
+const validHex = value => /^[a-f0-9]{64}$/i.test(value);
+const equalHex = (a, b) => validHex(a) && validHex(b) && timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+
+export function createRelayHandler({ secret, fetchImpl = fetch, now = () => Date.now(), nonces = new Map() }) {
+  if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) throw new Error("RELAY_SECRET must contain at least 32 bytes");
+  return async request => {
+    const url = new URL(request.url);
+    if (url.pathname === "/health" && request.method === "GET") return new Response("ok", { headers: { "cache-control": "no-store" } });
+    if (url.pathname !== "/relay" || request.method !== "POST") return json(404, { error: "not_found" });
+    if (!/^application\/json(?:;|$)/i.test(request.headers.get("content-type") || "")) return json(415, { error: "content_type_required" });
+    const path = request.headers.get("x-moogold-path") || "";
+    if (!PATH_RE.test(path)) return json(400, { error: "target_path_rejected" });
+    const timestamp = request.headers.get("x-relay-timestamp") || "";
+    const nonce = request.headers.get("x-relay-nonce") || "";
+    const signature = request.headers.get("x-relay-signature") || "";
+    if (!/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{32}$/i.test(nonce)) return json(401, { error: "relay_auth_invalid" });
+    const time = now();
+    if (Math.abs(Math.floor(time / 1000) - Number(timestamp)) > 60) return json(401, { error: "relay_auth_expired" });
+    for (const [key, expiry] of nonces) if (expiry <= time) nonces.delete(key);
+    if (nonces.has(nonce)) return json(409, { error: "relay_replay_rejected" });
+    if (nonces.size >= MAX_NONCES) return json(503, { error: "relay_busy" });
+    if (Number(request.headers.get("content-length") || 0) > MAX_BODY) return json(413, { error: "request_too_large" });
+    const body = await request.arrayBuffer();
+    if (body.byteLength > MAX_BODY) return json(413, { error: "request_too_large" });
+    let payload;
+    try { payload = JSON.parse(Buffer.from(body).toString("utf8")); } catch { return json(400, { error: "invalid_json" }); }
+    if (!payload || payload.path !== path) return json(400, { error: "payload_path_mismatch" });
+    const digest = createHash("sha256").update(Buffer.from(body)).digest("hex");
+    const expected = createHmac("sha256", secret).update([timestamp, nonce, PREFIX + path, digest].join("\n")).digest("hex");
+    if (!equalHex(signature, expected)) return json(401, { error: "relay_auth_invalid" });
+    const headers = new Headers();
+    for (const name of ["authorization", "auth", "timestamp", "content-type"]) {
+      const value = request.headers.get(name); if (value) headers.set(name, value);
+    }
+    if (!headers.has("authorization") || !headers.has("auth") || !headers.has("timestamp")) return json(400, { error: "moogold_auth_headers_missing" });
+    nonces.set(nonce, time + NONCE_TTL);
+    let upstream;
+    try {
+      upstream = await fetchImpl(ORIGIN + PREFIX + path, {
+        method: "POST", headers, body, redirect: "manual", signal: AbortSignal.timeout(28000),
+      });
+    } catch { return json(502, { error: "moogold_upstream_unavailable" }); }
+    const responseHeaders = new Headers({ "cache-control": "no-store" });
+    const contentType = upstream.headers.get("content-type"); if (contentType) responseHeaders.set("content-type", contentType);
+    return new Response(await upstream.arrayBuffer(), { status: upstream.status, headers: responseHeaders });
+  };
+}
+
+export function startServer({ port = Number(process.env.PORT || 8080), secret = process.env.RELAY_SECRET } = {}) {
+  const handler = createRelayHandler({ secret });
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const chunks = []; let size = 0;
+      for await (const chunk of incoming) {
+        size += chunk.length;
+        if (size > MAX_BODY) { outgoing.writeHead(413, { "content-type": "application/json" }); outgoing.end('{"error":"request_too_large"}'); return; }
+        chunks.push(chunk);
+      }
+      const method = incoming.method || "GET", headers = new Headers();
+      for (const name of ["content-type", "x-moogold-path", "x-relay-timestamp", "x-relay-nonce", "x-relay-signature", "authorization", "auth", "timestamp"]) {
+        const value = incoming.headers[name]; if (typeof value === "string") headers.set(name, value);
+      }
+      const init = { method, headers };
+      if (method !== "GET" && method !== "HEAD") init.body = Buffer.concat(chunks);
+      const request = new Request(new URL(incoming.url || "/", `http://${incoming.headers.host || "localhost"}`), init);
+      const response = await handler(request);
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers.entries()));
+      outgoing.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      outgoing.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+      outgoing.end('{"error":"internal_error"}');
+    }
+  });
+  server.listen(port, "0.0.0.0"); return server;
+}
+if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) startServer();
