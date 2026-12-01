@@ -393,7 +393,8 @@ export function assertValidRegionsConfig(config: RegionsCheckoutConfig): void {
   }
   // Malaysia's card-network/acquirer rules prohibit passing card surcharges to customers.
   for (const method of config.paymentMethods) {
-    if (method.key === "hitpay_card" && method.feeBearer === "CUSTOMER"
+    const isCardMethod = method.key.toLowerCase().includes("card");
+    if (isCardMethod && method.feeBearer === "CUSTOMER"
       && (!method.regionCodes?.length || method.regionCodes.includes("MY"))) {
       throw new Error("REGION_CARD_SURCHARGE_NOT_ALLOWED");
     }
