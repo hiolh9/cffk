@@ -16,6 +16,7 @@ const SYSTEM_ACCOUNTS = [
   ["SYS-SALES-REVENUE", "SALES_REVENUE", "Sales Revenue"],
   ["SYS-COGS", "COGS", "Cost of Goods Sold"],
   ["SYS-OPERATING-EXPENSE", "OPERATING_EXPENSE", "Operating Expenses"],
+  ["SYS-PAYMENT-FEE", "OPERATING_EXPENSE", "Payment / FX Fees"],
   ["SYS-SUPPLIER-PREPAID", "SUPPLIER_PREPAID", "Supplier Prepaid Assets"],
   ["SYS-GATEWAY-FEE", "GATEWAY_FEE", "Gateway Fees"],
   ["SYS-OTHER-INCOME", "OTHER_INCOME", "Other Income"],
@@ -468,8 +469,12 @@ export async function createPersonalPurchase(
     purchaseDate: Date;
     currency: string;
     originalAmount: number;
-    exchangeRateToMyr: number;
+    /** Actual MYR amount debited, including any MYR payment / conversion fee. */
     amountMyr: number;
+    /** MYR-only fee charged separately from the foreign-currency goods value. */
+    paymentFeeMyr?: number;
+    /** Accepted for backwards compatibility; the effective rate is now derived from goods value only. */
+    exchangeRateToMyr?: number;
     paymentChannel?: string | null;
     invoiceRef?: string | null;
     receiptUrl?: string | null;
@@ -488,20 +493,39 @@ export async function createPersonalPurchase(
   const supplierName = input.supplierName.trim();
   const currency = input.currency.trim().toUpperCase();
   const originalAmount = round2(Number(input.originalAmount));
-  const rate = Number(input.exchangeRateToMyr);
   const amountMyr = round2(Number(input.amountMyr));
+  const paymentFeeMyr = round2(Number(input.paymentFeeMyr ?? 0));
+  const productAmountMyr = round2(amountMyr - paymentFeeMyr);
   if (!supplierName || supplierName.length > 100) throw new Error("PERSONAL_PURCHASE_SUPPLIER_INVALID");
   if (!/^[A-Z]{3}$/.test(currency)) throw new Error("PERSONAL_PURCHASE_CURRENCY_INVALID");
-  if (![originalAmount, rate, amountMyr].every(Number.isFinite) || originalAmount <= 0 || rate <= 0 || amountMyr <= 0) {
+  if (
+    ![originalAmount, amountMyr, paymentFeeMyr, productAmountMyr].every(Number.isFinite)
+    || originalAmount <= 0
+    || amountMyr <= 0
+    || paymentFeeMyr < 0
+    || productAmountMyr <= 0
+  ) {
     throw new Error("PERSONAL_PURCHASE_AMOUNT_INVALID");
   }
-  if (Math.abs(round2(originalAmount * rate) - amountMyr) > 0.05) {
-    throw new Error("PERSONAL_PURCHASE_FX_MISMATCH");
+  // The supplier goods amount is the MYR debit less the separate MYR payment fee.
+  // For an MYR-denominated purchase, the source amount must equal that goods value.
+  if (currency === "MYR" && Math.abs(originalAmount - productAmountMyr) > 0.01) {
+    throw new Error("PERSONAL_PURCHASE_MYR_AMOUNT_MISMATCH");
   }
+  const exchangeRateToMyr = currency === "MYR"
+    ? 1
+    : Number((productAmountMyr / originalAmount).toFixed(6));
+  if (!Number.isFinite(exchangeRateToMyr) || exchangeRateToMyr <= 0) {
+    throw new Error("PERSONAL_PURCHASE_FX_INVALID");
+  }
+
   const purchaseId = makeId("PP");
   const now = new Date();
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const paymentFeeAccountId = paymentFeeMyr > 0
+    ? await ensureSystemAccount(database, "SYS-PAYMENT-FEE")
+    : null;
   const purchaseOrderRef = input.supplierOrderRef?.trim() || null;
   if (purchaseOrderRef) {
     const [duplicate] = await db.select({ purchaseId: acctPersonalPurchase.purchaseId })
@@ -517,34 +541,44 @@ export async function createPersonalPurchase(
   if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
   const journalEntryId = makeId("JRN");
   const description = `Personal-funded ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
-  const debit = amountMyr;
-  const credit = amountMyr;
-  if (Math.abs(debit - credit) > 0.009) throw new Error("JOURNAL_NOT_BALANCED");
   const statements = [
     database.prepare(
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
     ).bind(journalEntryId, input.purchaseDate.getTime(), "PERSONAL_TAOBAO_PURCHASE", purchaseId, description, now.getTime(), input.createdBy ?? null),
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
-    ).bind(journalEntryId, cogsAccountId, debit, 0, input.notes?.trim() || "Customer-specific digital product procurement"),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
+    ).bind(journalEntryId, cogsAccountId, productAmountMyr, input.notes?.trim() || "Customer-specific digital product procurement"),
+    ...(paymentFeeAccountId ? [database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
+    ).bind(journalEntryId, paymentFeeAccountId, paymentFeeMyr, "MYR payment / currency conversion fee")] : []),
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
-    ).bind(journalEntryId, ownerAccountId, 0, credit, "Owner personally paid supplier"),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
+    ).bind(journalEntryId, ownerAccountId, amountMyr, "Owner personally paid supplier including MYR payment fee"),
     database.prepare(
-      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       purchaseId, source.id, source.invoiceNo || source.orderNo, supplierName, purchaseOrderRef,
-      input.purchaseDate.getTime(), currency, originalAmount, rate, amountMyr, "OWNER",
+      input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, "OWNER",
       input.paymentChannel?.trim() || null, null, input.invoiceRef?.trim() || null,
       input.receiptUrl?.trim() || null, input.notes?.trim() || null,
       input.isTaxDeductible ? 1 : 0, 0, null, now.getTime(), input.createdBy ?? null, now.getTime(),
     ),
     database.prepare(
       'UPDATE "order" SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, cogsSource = ?, updatedAt = ? WHERE id = ?',
-    ).bind(Math.round(amountMyr * 100), currency === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER", now.getTime(), source.id),
+    ).bind(Math.round(productAmountMyr * 100), currency === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER", now.getTime(), source.id),
   ];
   await database.batch(statements);
-  return { purchaseId, orderNo: source.invoiceNo || source.orderNo, journalEntryId, amountMyr };
+  return {
+    purchaseId,
+    orderNo: source.invoiceNo || source.orderNo,
+    journalEntryId,
+    currency,
+    originalAmount,
+    exchangeRateToMyr,
+    productAmountMyr,
+    paymentFeeMyr,
+    amountMyr,
+  };
 }
 
 export async function listPersonalPurchases(database: D1Database) {
