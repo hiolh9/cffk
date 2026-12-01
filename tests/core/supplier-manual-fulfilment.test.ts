@@ -10,6 +10,20 @@ function createAccountingTables(sqlite: ReturnType<typeof createTestDatabase>["s
   sqlite.run("CREATE TABLE acctSale (orderId TEXT PRIMARY KEY NOT NULL, cogsMyr REAL NOT NULL DEFAULT 0, updatedAt INTEGER NOT NULL)");
 }
 
+function addCurrentOrderColumns(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
+  // The shared lightweight test DB only runs legacy migrations 0000–0004.
+  // Add order fields introduced by later production migrations for this focused test.
+  sqlite.run("ALTER TABLE `order` ADD COLUMN fulfillmentModeSnapshot TEXT NOT NULL DEFAULT 'AUTO'");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN manualFulfillmentReference TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN manualFulfillmentNote TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN cogsSource TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN cogsAmountMyrCents INTEGER NOT NULL DEFAULT 0");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN cogsOriginalCurrency TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN cogsOriginalAmountMinor TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN exchangeRateUsed TEXT");
+  sqlite.run("ALTER TABLE `order` ADD COLUMN fxDifferenceCents INTEGER NOT NULL DEFAULT 0");
+}
+
 function createSupplierOrderFixture(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
   const now = Date.now();
   sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Douyin diamonds', 'douyin-diamonds', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -24,6 +38,7 @@ test("manual supplier confirmation closes uncertain task without submitting anot
   const { database, sqlite, close } = createTestDatabase();
   try {
     createAccountingTables(sqlite);
+    addCurrentOrderColumns(sqlite);
     createSupplierOrderFixture(sqlite);
 
     const input = {
