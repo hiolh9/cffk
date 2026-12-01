@@ -199,7 +199,7 @@ def build_document(
     payment_fee_minor = int(snapshot.get("paymentFeeMinor") or 0)
     if payment_fee_minor > 0:
         summary_rows.append([
-            paragraph("Payment method fee", body),
+            paragraph("Payment method fee / 支付方式手续费", body),
             paragraph(money(payment_fee_minor, currency), right),
         ])
     tax = snapshot.get("tax") or {}

@@ -24,7 +24,7 @@ export type RegionDefinition = {
   sort: number;
 };
 
-export type PaymentPricingMode = "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED";
+export type PaymentPricingMode = "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED" | "ADD_PERCENT_FIXED";
 
 export type PaymentMethodQuoteConfig = {
   key: string;
@@ -251,7 +251,7 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
         const chargeCurrency = asCurrency((m as PaymentMethodQuoteConfig).chargeCurrency, "MYR");
         const mode = (m as PaymentMethodQuoteConfig).pricingMode;
         const pricingMode: PaymentPricingMode =
-          mode === "ADD_PERCENT" || mode === "ADD_FIXED" || mode === "PASS_THROUGH" ? mode : "PASS_THROUGH";
+          mode === "ADD_PERCENT" || mode === "ADD_FIXED" || mode === "ADD_PERCENT_FIXED" || mode === "PASS_THROUGH" ? mode : "PASS_THROUGH";
         return {
           key,
           label: String((m as PaymentMethodQuoteConfig).label || key).slice(0, 80),
@@ -353,11 +353,12 @@ export function quotePaymentMethod(
   const base = Math.max(0, Math.floor(listAmountMinor));
   let fee = 0;
   let charge = base;
-  if (method.pricingMode === "ADD_PERCENT" && method.percentBps) {
-    fee = Math.ceil((base * method.percentBps) / 10_000);
+  if (method.pricingMode === "ADD_PERCENT" || method.pricingMode === "ADD_PERCENT_FIXED") {
+    fee = Math.ceil((base * (method.percentBps ?? 0)) / 10_000);
+    if (method.pricingMode === "ADD_PERCENT_FIXED") fee += method.fixedMinor ?? 0;
     if (method.feeBearer === "CUSTOMER") charge = base + fee;
-  } else if (method.pricingMode === "ADD_FIXED" && method.fixedMinor) {
-    fee = method.fixedMinor;
+  } else if (method.pricingMode === "ADD_FIXED") {
+    fee = method.fixedMinor ?? 0;
     if (method.feeBearer === "CUSTOMER") charge = base + fee;
   }
   return {
@@ -391,11 +392,14 @@ export function assertValidRegionsConfig(config: RegionsCheckoutConfig): void {
   for (const r of config.regions) {
     if (!STORE_CURRENCIES.includes(r.displayCurrency)) throw new Error("REGION_CURRENCY_INVALID");
   }
-  // Malaysia's card-network/acquirer rules prohibit passing card surcharges to customers.
+  // Malaysia's card-network/acquirer rules prohibit passing card surcharges
+  // only for card methods actually offered in the MY region.
+  const malaysia = config.regions.find((region) => region.code === "MY");
+  const malaysiaMethodKeys = new Set(malaysia?.paymentMethodKeys ?? []);
   for (const method of config.paymentMethods) {
     const isCardMethod = method.key.toLowerCase().includes("card");
-    if (isCardMethod && method.feeBearer === "CUSTOMER"
-      && (!method.regionCodes?.length || method.regionCodes.includes("MY"))) {
+    const availableInMalaysia = !method.regionCodes?.length || method.regionCodes.includes("MY");
+    if (isCardMethod && availableInMalaysia && malaysiaMethodKeys.has(method.key) && method.feeBearer === "CUSTOMER") {
       throw new Error("REGION_CARD_SURCHARGE_NOT_ALLOWED");
     }
   }

@@ -28,7 +28,7 @@ type ContactType = "EMAIL" | "QQ" | "TELEGRAM" | "OTHER";
 type PaymentProvider = PaymentProviderKind;
 
 type PaymentFeeQuote = {
-  pricingMode: "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED";
+  pricingMode: "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED" | "ADD_PERCENT_FIXED";
   percentBps?: number;
   fixedMinor?: number;
   feeBearer: "CUSTOMER" | "MERCHANT";
@@ -160,8 +160,11 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   const discountedAmount = Math.max(0, originalAmount - discountAmount);
   const feeQuote = input.paymentFeeQuote;
   let calculatedPaymentFeeCents = 0;
-  if (feeQuote?.pricingMode === "ADD_PERCENT") {
+  if (feeQuote?.pricingMode === "ADD_PERCENT" || feeQuote?.pricingMode === "ADD_PERCENT_FIXED") {
     calculatedPaymentFeeCents = Math.ceil((discountedAmount * Math.max(0, Math.floor(feeQuote.percentBps ?? 0))) / 10_000);
+    if (feeQuote.pricingMode === "ADD_PERCENT_FIXED") {
+      calculatedPaymentFeeCents += Math.max(0, Math.floor(feeQuote.fixedMinor ?? 0));
+    }
   } else if (feeQuote?.pricingMode === "ADD_FIXED") {
     calculatedPaymentFeeCents = Math.max(0, Math.floor(feeQuote.fixedMinor ?? 0));
   }

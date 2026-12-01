@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import {
   assertValidRegionsConfig,
+  listPaymentQuotesForRegion,
   parseRegionsCheckoutConfig,
 } from "../../lib/region/config.ts";
 
@@ -58,6 +59,10 @@ test("card fees cannot be configured as customer-borne in Malaysia", () => {
     enabled: true,
     regionCodes: ["MY"],
   });
+  // The fee guard only applies once the card method is actually offered in MY.
+  assert.doesNotThrow(() => assertValidRegionsConfig(config));
+  const malaysia = config.regions.find((region) => region.code === "MY")!;
+  malaysia.paymentMethodKeys.push("hitpay_card");
   assert.throws(() => assertValidRegionsConfig(config), /REGION_CARD_SURCHARGE_NOT_ALLOWED/);
   config.paymentMethods.pop();
   config.paymentMethods.push({
@@ -70,5 +75,24 @@ test("card fees cannot be configured as customer-borne in Malaysia", () => {
     enabled: true,
     regionCodes: ["MY"],
   });
+  malaysia.paymentMethodKeys.push("stripe_card");
   assert.throws(() => assertValidRegionsConfig(config), /REGION_CARD_SURCHARGE_NOT_ALLOWED/);
+});
+
+test("percentage plus fixed payment fee is quoted and added to the customer total", () => {
+  const config = parseRegionsCheckoutConfig(null);
+  const method = config.paymentMethods.find((item) => item.key === "hitpay_fpx")!;
+  method.pricingMode = "ADD_PERCENT_FIXED";
+  method.percentBps = 180;
+  method.fixedMinor = 40;
+  method.feeBearer = "CUSTOMER";
+  const region = config.regions.find((item) => item.code === "MY")!;
+  const [quote] = listPaymentQuotesForRegion({
+    config,
+    region,
+    listAmountMinor: 10_000,
+    listCurrency: "MYR",
+  });
+  assert.equal(quote?.feeMinor, 220);
+  assert.equal(quote?.chargeAmountMinor, 10_220);
 });

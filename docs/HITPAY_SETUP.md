@@ -57,12 +57,13 @@ HitPay 当前这版适配器只创建 MYR Payment Request；非 MYR 交易会被
 
 每个支付方式在后台区域结账设置中都有独立的：
 
-- pricingMode: PASS_THROUGH、ADD_PERCENT、ADD_FIXED
-- percentBps: 百分比基点，例如 150 = 1.50%
-- fixedMinor: 固定附加金额的最小货币单位，例如 MYR 0.50 = 50
+- pricingMode: PASS_THROUGH、ADD_PERCENT、ADD_FIXED、ADD_PERCENT_FIXED（百分比 + 固定金额）
+- percentBps: 百分比基点，例如 180 = 1.80%
+- fixedMinor: 固定附加金额的最小货币单位，例如 MYR 0.40 = 40
+- ADD_PERCENT_FIXED：同时计算百分比和固定金额，例如 1.80% + RM0.40
 - feeBearer: CUSTOMER 或 MERCHANT
 
-默认 HitPay 本地方式为零附加费（PASS_THROUGH）。如确认商户协议、当地规则和对应渠道规则允许，再由管理员给具体方式设置费率。若你同时在 HitPay Dashboard 开启了 Pass-the-Fees，请不要再在 cffk 对同一方式重复加价，否则顾客会被重复收取附加费。前台会分别显示各方式最终应付价，所选方式的费用会在下单时由服务器重新计算并保存到订单 paymentFeeCents，不会信任浏览器传入的费率。
+默认 HitPay 本地方式为零附加费（PASS_THROUGH）。管理员可在「系统 / 区域」页面的可视化手续费设置区，为每种方式选择顾客承担或商户承担，并设置百分比、固定金额或两者组合；例如 FPX 可以录入 1.80% + RM0.40（仅作为当前公开费率的参考，实际以你的商户协议/账单为准）。如确认商户协议、当地规则和对应渠道规则允许，再启用顾客承担。HitPay 官方说明无法保证按每笔交易精确转嫁实际网关费，建议按平均客单价估算。若你同时在 HitPay Dashboard 开启了 Pass-the-Fees，请不要再在 cffk 对同一方式重复加价，否则顾客会被重复收取附加费。前台会分别显示各方式最终应付价，所选方式的费用会在下单时由服务器重新计算并保存到订单 paymentFeeCents，不会信任浏览器传入的费率。
 
 不要将银行卡手续费转嫁给顾客。马来西亚卡支付默认由商户承担；区域设置校验也会拒绝任何支付服务商的 MY 卡支付顾客附加费。不要通过改 JSON 绕过此限制。
 
