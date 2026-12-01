@@ -661,7 +661,7 @@ async function submit() {
       const v = String(value ?? "").trim();
       if (k && v) fields[k] = v;
     }
-    if (Object.keys(fields).length) {
+    if (Object.keys(fields).length && selectedSku.value?.supplierValidationEnabled !== false) {
       const res = await runTelefunc(() =>
         onValidateSupplierAccount({
           productSkuId: payload.productSkuId,
