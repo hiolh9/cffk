@@ -7,15 +7,15 @@ import { setOrderCogs } from "@/server/order/cogs";
 const SUPPLIER_PROVIDERS = new Set(["acg", "dujiao_next", "moogold"]);
 
 function resolveSupplierProvider(snapshotJson: string, bindingProvider?: string | null) {
-  if (bindingProvider && SUPPLIER_PROVIDERS.has(bindingProvider)) return bindingProvider;
   try {
     const snapshot = JSON.parse(snapshotJson) as { provider?: unknown };
     if (typeof snapshot.provider === "string" && SUPPLIER_PROVIDERS.has(snapshot.provider)) {
       return snapshot.provider;
     }
   } catch {
-    /* fall through to the explicit validation error below */
+    /* fall back to the current binding only when the historical snapshot cannot be read */
   }
+  if (bindingProvider && SUPPLIER_PROVIDERS.has(bindingProvider)) return bindingProvider;
   throw new Error("SUPPLIER_MANUAL_PROVIDER_SNAPSHOT_INVALID");
 }
 
@@ -97,6 +97,9 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
   if (localOrder.fulfillmentSourceSnapshot !== "SUPPLIER") {
     throw new Error("SUPPLIER_MANUAL_ORDER_SOURCE_INVALID");
   }
+  if (localOrder.status === "CLOSED") {
+    throw new Error("SUPPLIER_MANUAL_ORDER_CLOSED");
+  }
 
   const [binding] = await db.select({ provider: supplierBinding.provider })
     .from(supplierBinding)
@@ -162,6 +165,7 @@ export async function confirmUncertainSupplierOrderManualFulfilment(
         status: "SUCCESS",
       }).where(eq(orderDelivery.id, existingAttempt.id));
       deliveryRecordId = existingAttempt.id;
+      createdDelivery = true;
     } else {
       const [created] = await db.insert(orderDelivery).values({
         orderId: localOrder.id,
