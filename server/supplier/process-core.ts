@@ -327,7 +327,10 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   try {
     const { getOpsKillSwitches } = await import("@/server/ops/kill-switch");
     const switches = await getOpsKillSwitches(database);
-    if (!switches.autoFulfillEnabled && task.state === "pending") {
+    const isReadOnlyReconciliation =
+      Boolean(task.upstreamOrderId) ||
+      ["processing", "submitting", "uncertain"].includes(task.state);
+    if (!switches.autoFulfillEnabled && !isReadOnlyReconciliation) {
       // The kill switch blocks new purchases. It must not block read-only
       // reconciliation of a request that may already have reached a supplier.
       await db.update(supplierOrder).set({
