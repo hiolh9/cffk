@@ -157,6 +157,8 @@ Invoice PDF 自行从邮箱下载存档。
 
 **例子：** 淘宝商品 CNY 30，扣除支付手续费后的商品 MYR 成本 RM19.50，另收 MYR 手续费 RM0.50，个人账户实际扣款 RM20.00。系统记录 Dr COGS RM19.50、Dr Payment / FX Fees RM0.50、Cr Owner Current Account RM20.00。公司之后还你 RM20.00，只清偿 Owner Current Account，不再增加费用。
 
+**历史记录：** 升级前已经保存的采购记录会把手续费字段默认为 RM0.00，不会猜测或自动重分类旧交易。若旧记录的 MYR 总额确实包含手续费，应依据原始付款凭证逐笔更正会计分类，不要重复创建一笔采购。
+
 **注意：** 如果公司先把业务资金转到你的私人户口，再由你代付 MooGold，不要选「个人资金垫付」。应先建立 Owner Clearing 转款，再用 Owner Clearing 余额记录供应商 Prepayment。只有真正来自你自有资金的充值才使用「老板个人资金垫付」。API 消耗时才确认对应订单 COGS。
 
 MooGold API 一般自动写 COGS；异常去 **供应商订单** 重试。
