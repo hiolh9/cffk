@@ -75,6 +75,31 @@ describe("Fixie fetch transport", () => {
     expect(response.body).toBeNull();
   });
 
+  test("bridges an aborted Worker request through Axios CancelToken", async () => {
+    const controller = new AbortController();
+    let cancellationObserved = false;
+    const fetcher = createFixieFetch(
+      "https://proxy-user:proxy-pass@proxy.example.usefixie.com:443",
+      async (config) => {
+        const token = config.cancelToken;
+        if (!token) throw new Error("cancel_token_missing");
+        await new Promise<never>((_resolve, reject) => {
+          token.promise.then((cancel) => {
+            cancellationObserved = true;
+            reject(cancel);
+          });
+        });
+        throw new Error("unreachable");
+      },
+    );
+
+    const pending = fetcher("https://moogold.example/health", { signal: controller.signal });
+    controller.abort(new DOMException("test timeout", "TimeoutError"));
+
+    await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(cancellationObserved).toBe(true);
+  });
+
   test("rejects an HTTPS proxy configured with an IP instead of its TLS hostname", () => {
     expect(() => createFixieFetch("https://proxy-user:proxy-pass@203.0.113.10:443"))
       .toThrow("fixie_https_proxy_requires_hostname");
