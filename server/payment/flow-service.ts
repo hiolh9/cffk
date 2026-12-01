@@ -62,7 +62,9 @@ async function resolveHitpayFeeQuote(database: D1Database, input: PaymentCreateI
     regionsConfigJson: settings?.regionsConfigJson ?? null,
   });
   const currency = String(input.currency || checkout.currency).toUpperCase();
-  if (currency !== checkout.currency) appError("PAYMENT_CURRENCY_NOT_AVAILABLE");
+  const isConfiguredFallback = checkout.region.priceFallback !== "HIDE"
+    && currency === checkout.region.priceFallback;
+  if (currency !== checkout.currency && !isConfiguredFallback) appError("PAYMENT_CURRENCY_NOT_AVAILABLE");
   if (currency !== "MYR" || hitpayMethod.currency !== currency) appError("HITPAY_CURRENCY_NOT_SUPPORTED");
   if (!checkout.region.paymentMethodKeys.includes(hitpayMethod.key)) appError("PAYMENT_METHOD_NOT_AVAILABLE");
 
