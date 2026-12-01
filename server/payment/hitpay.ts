@@ -86,6 +86,7 @@ export function createHitpayAdapter(config: HitpayConfig): PaymentAdapter {
       body.set("currency", currency);
       body.append("payment_methods[]", channel);
       body.set("purpose", input.subject.slice(0, 255));
+      if (input.email && input.email.length <= 254) body.set("email", input.email);
       body.set("reference_number", input.orderNo);
       body.set("redirect_url", input.returnUrl);
       body.set("allow_repeated_payments", "false");
