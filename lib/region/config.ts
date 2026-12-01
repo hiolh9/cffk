@@ -24,7 +24,7 @@ export type RegionDefinition = {
   sort: number;
 };
 
-export type PaymentPricingMode = "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED";
+export type PaymentPricingMode = "PASS_THROUGH" | "ADD_PERCENT" | "ADD_FIXED" | "ADD_PERCENT_FIXED";
 
 export type PaymentMethodQuoteConfig = {
   key: string;
@@ -251,7 +251,7 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
         const chargeCurrency = asCurrency((m as PaymentMethodQuoteConfig).chargeCurrency, "MYR");
         const mode = (m as PaymentMethodQuoteConfig).pricingMode;
         const pricingMode: PaymentPricingMode =
-          mode === "ADD_PERCENT" || mode === "ADD_FIXED" || mode === "PASS_THROUGH" ? mode : "PASS_THROUGH";
+          mode === "ADD_PERCENT" || mode === "ADD_FIXED" || mode === "ADD_PERCENT_FIXED" || mode === "PASS_THROUGH" ? mode : "PASS_THROUGH";
         return {
           key,
           label: String((m as PaymentMethodQuoteConfig).label || key).slice(0, 80),
@@ -353,11 +353,12 @@ export function quotePaymentMethod(
   const base = Math.max(0, Math.floor(listAmountMinor));
   let fee = 0;
   let charge = base;
-  if (method.pricingMode === "ADD_PERCENT" && method.percentBps) {
-    fee = Math.ceil((base * method.percentBps) / 10_000);
+  if (method.pricingMode === "ADD_PERCENT" || method.pricingMode === "ADD_PERCENT_FIXED") {
+    fee = Math.ceil((base * (method.percentBps ?? 0)) / 10_000);
+    if (method.pricingMode === "ADD_PERCENT_FIXED") fee += method.fixedMinor ?? 0;
     if (method.feeBearer === "CUSTOMER") charge = base + fee;
-  } else if (method.pricingMode === "ADD_FIXED" && method.fixedMinor) {
-    fee = method.fixedMinor;
+  } else if (method.pricingMode === "ADD_FIXED") {
+    fee = method.fixedMinor ?? 0;
     if (method.feeBearer === "CUSTOMER") charge = base + fee;
   }
   return {
