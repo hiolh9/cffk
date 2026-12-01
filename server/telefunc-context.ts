@@ -7,6 +7,7 @@ import { assertAdminIpAllowed } from "@/server/security/admin-ip";
 
 export type TelefuncContext = {
   env?: Record<string, unknown> & { DB?: D1Database };
+  request?: Request & { cf?: { country?: string } };
   user?: { id: string } | null;
   isAdmin?: boolean;
   clientIp?: string | null;
