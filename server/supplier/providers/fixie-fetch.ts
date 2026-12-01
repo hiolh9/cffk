@@ -1,9 +1,10 @@
 import axios, { type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { isIP } from "node:net";
 
 /**
- * Axios' Node HTTP adapter supports HTTP CONNECT proxies in Cloudflare
- * Workers' nodejs_compat runtime. Fixie's Cloudflare Workers guide documents
- * this proxy configuration pattern.
+ * Axios' Node HTTP adapter supports Fixie's HTTP CONNECT proxy in Cloudflare
+ * Workers' nodejs_compat runtime. Pin the adapter explicitly: the Fetch adapter
+ * does not implement Axios' per-request proxy configuration.
  *
  * Keep the proxy URL in a Worker Secret. Never log it or expose it to callers.
  */
@@ -29,6 +30,14 @@ function parseFixieProxy(proxyUrl: string) {
     parsed.hash
   ) {
     throw new Error("fixie_proxy_url_invalid");
+  }
+
+  // Fixie's TLS proxy certificate is issued to its DNS hostname. Passing a
+  // resolved IP address as the HTTPS proxy host causes Node TLS SNI validation
+  // to fail (ERR_INVALID_ARG_VALUE) before the request reaches Fixie.
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, "");
+  if (parsed.protocol === "https:" && isIP(hostname) !== 0) {
+    throw new Error("fixie_https_proxy_requires_hostname");
   }
 
   let username: string;
@@ -68,9 +77,24 @@ export function createFixieFetch(
       ? undefined
       : await outgoing.arrayBuffer();
 
+    // Cloudflare's Fetch AbortSignal is not passed into Node's HTTP adapter.
+    // Use Axios' own cancellation token bridge instead; Axios can then cancel
+    // the in-flight request without crossing Worker/Node AbortSignal realms.
+    const cancellation = axios.CancelToken.source();
+    const cancelOnAbort = () => {
+      const reason = outgoing.signal.reason;
+      cancellation.cancel(reason instanceof Error ? reason.message : "Request aborted");
+    };
+    if (outgoing.signal.aborted) {
+      cancelOnAbort();
+    } else {
+      outgoing.signal.addEventListener("abort", cancelOnAbort, { once: true });
+    }
+
     let response: AxiosResponse<ArrayBuffer>;
     try {
       response = await request({
+        adapter: "http",
         url: outgoing.url,
         method,
         headers: Object.fromEntries(outgoing.headers.entries()),
@@ -79,12 +103,14 @@ export function createFixieFetch(
         validateStatus: () => true,
         maxRedirects: 0,
         timeout: 30_000,
-        signal: outgoing.signal,
+        cancelToken: cancellation.token,
         proxy,
       });
     } catch (cause) {
-      const error = cause as { code?: unknown };
+      const error = cause as { code?: unknown; message?: unknown };
       const code = typeof error?.code === "string" ? error.code : "network_error";
+      const message = typeof error?.message === "string" ? error.message : "";
+
       if (outgoing.signal.aborted) {
         const reason = outgoing.signal.reason;
         if (reason instanceof Error && reason.name === "TimeoutError") {
@@ -92,11 +118,22 @@ export function createFixieFetch(
         }
         throw new DOMException("Fixie proxy request was aborted", "AbortError");
       }
+      if (
+        code === "ERR_INVALID_ARG_VALUE" &&
+        /servername.*IP address|TLS ServerName.*IP address/i.test(message)
+      ) {
+        throw new Error("fixie_https_proxy_requires_hostname");
+      }
       if (code === "ECONNABORTED" || code === "ETIMEDOUT") {
         throw new DOMException("Fixie proxy request timed out", "TimeoutError");
       }
+      if (axios.isCancel(cause)) {
+        throw new DOMException("Fixie proxy request was aborted", "AbortError");
+      }
       // Do not forward Axios' raw message: it can contain proxy details.
       throw new Error(`fixie_proxy_request_failed:${code}`);
+    } finally {
+      outgoing.signal.removeEventListener("abort", cancelOnAbort);
     }
 
     const headers = new Headers();

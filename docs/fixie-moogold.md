@@ -13,6 +13,8 @@ Other supplier providers are not routed through Fixie.
 1. Rotate the Fixie proxy credentials if they were ever pasted into chat,
    tickets, logs, or source control. Do not reuse exposed credentials.
 2. In the Fixie dashboard, copy the **HTTPS proxy URL** (TLS on port 443).
+   Keep the exact proxy hostname provided by Fixie (the `*.usefixie.com`
+   hostname); do not replace it with one of the proxy's resolved IP addresses.
 3. Add **both** static outbound IP addresses shown for the proxy application to
    the MooGold IP allowlist.
 4. In Cloudflare Dashboard, open Workers & Pages → the CFFK Worker → Settings
@@ -36,6 +38,17 @@ file):
 ```dotenv
 FIXIE_URL=https://<username>:<password>@<proxy-host>.usefixie.com:443
 ```
+
+## Troubleshooting
+
+- `fixie_https_proxy_requires_hostname` means the HTTPS proxy URL contains an
+  IP address. Replace it with the exact DNS hostname from the Fixie dashboard.
+  Fixie's TLS certificate is issued for that hostname.
+- `ERR_INVALID_ARG_VALUE` from the HTTPS proxy path can also indicate that
+  Node TLS rejected an IP address used as the SNI hostname. The transport now
+  detects this configuration before attempting a network request.
+- Keep the HTTPS proxy scheme and port together: `https://...:443`. Do not
+  change only the scheme or only the port.
 
 ## Safety behaviour
 

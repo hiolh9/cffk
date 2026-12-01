@@ -18,7 +18,7 @@ function axiosResponse(
 }
 
 describe("Fixie fetch transport", () => {
-  test("routes HTTPS requests through the configured TLS proxy and returns a Fetch Response", async () => {
+  test("routes HTTPS requests through the configured TLS proxy using the Node HTTP adapter", async () => {
     let captured: AxiosRequestConfig<ArrayBuffer> | undefined;
     const payload = new TextEncoder().encode('{"balance":"12.34"}');
     const bytes = new ArrayBuffer(payload.byteLength);
@@ -37,6 +37,9 @@ describe("Fixie fetch transport", () => {
       body: JSON.stringify({ path: "user/balance" }),
     });
 
+    expect(captured?.adapter).toBe("http");
+    expect(captured?.signal).toBeUndefined();
+    expect(captured?.cancelToken).toBeDefined();
     expect(captured?.proxy).toEqual({
       protocol: "https",
       host: "proxy.example.usefixie.com",
@@ -62,6 +65,7 @@ describe("Fixie fetch transport", () => {
     );
 
     const response = await fetcher("https://moogold.example/health");
+    expect(captured?.adapter).toBe("http");
     expect(captured?.proxy).toMatchObject({
       protocol: "http",
       host: "proxy.example.usefixie.com",
@@ -69,6 +73,38 @@ describe("Fixie fetch transport", () => {
     });
     expect(response.status).toBe(204);
     expect(response.body).toBeNull();
+  });
+
+  test("bridges an aborted Worker request through Axios CancelToken", async () => {
+    const controller = new AbortController();
+    let cancellationObserved = false;
+    const fetcher = createFixieFetch(
+      "https://proxy-user:proxy-pass@proxy.example.usefixie.com:443",
+      async (config) => {
+        const token = config.cancelToken;
+        if (!token) throw new Error("cancel_token_missing");
+        await new Promise<never>((_resolve, reject) => {
+          token.promise.then((cancel) => {
+            cancellationObserved = true;
+            reject(cancel);
+          });
+        });
+        throw new Error("unreachable");
+      },
+    );
+
+    const pending = fetcher("https://moogold.example/health", { signal: controller.signal });
+    controller.abort(new DOMException("test timeout", "TimeoutError"));
+
+    await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    expect(cancellationObserved).toBe(true);
+  });
+
+  test("rejects an HTTPS proxy configured with an IP instead of its TLS hostname", () => {
+    expect(() => createFixieFetch("https://proxy-user:proxy-pass@203.0.113.10:443"))
+      .toThrow("fixie_https_proxy_requires_hostname");
+    expect(() => createFixieFetch("https://proxy-user:proxy-pass@[2001:db8::10]:443"))
+      .toThrow("fixie_https_proxy_requires_hostname");
   });
 
   test("rejects malformed or credential-free proxy URLs before sending a request", () => {
