@@ -46,11 +46,23 @@ test("legacy region settings are backfilled with MYR HitPay methods without repl
   assert.deepEqual(config.enabledCurrencies, ["MYR", "SGD"]);
 });
 
-test("HitPay card fees cannot be configured as customer-borne in Malaysia", () => {
+test("card fees cannot be configured as customer-borne in Malaysia", () => {
   const config = parseRegionsCheckoutConfig(null);
   config.paymentMethods.push({
     key: "hitpay_card",
     label: "Card (HitPay)",
+    chargeCurrency: "MYR",
+    pricingMode: "ADD_PERCENT",
+    percentBps: 250,
+    feeBearer: "CUSTOMER",
+    enabled: true,
+    regionCodes: ["MY"],
+  });
+  assert.throws(() => assertValidRegionsConfig(config), /REGION_CARD_SURCHARGE_NOT_ALLOWED/);
+  config.paymentMethods.pop();
+  config.paymentMethods.push({
+    key: "stripe_card",
+    label: "Card (Stripe)",
     chargeCurrency: "MYR",
     pricingMode: "ADD_PERCENT",
     percentBps: 250,
