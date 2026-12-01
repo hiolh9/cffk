@@ -344,8 +344,11 @@ export const onCreatePersonalPurchase = telefuncAction(async (input: {
   purchaseDate: string;
   currency: string;
   originalAmount: number;
-  exchangeRateToMyr: number;
+  /** Actual MYR amount debited, including any fee. */
   amountMyr: number;
+  paymentFeeMyr?: number;
+  /** Legacy clients may still send this; the server derives the effective goods FX rate. */
+  exchangeRateToMyr?: number;
   paymentChannel?: string;
   invoiceRef?: string;
   receiptUrl?: string;
