@@ -1,58 +1,60 @@
-# CFFK MooGold Relay (Fly.io + Fixie)
+# CFFK MooGold Relay (Fly/Fixie legacy and GCP direct IPv6)
 
-The request path is:
+The relay supports two explicit outbound modes:
 
-`Cloudflare Worker -> Fly.io Node.js relay -> Fixie HTTPS proxy (port 443) -> https://moogold.com`
+- `EGRESS_MODE=fixie` (default): legacy Fly.io + Fixie HTTPS proxy.
+- `EGRESS_MODE=direct-ipv6`: direct MooGold HTTPS requests over IPv6, intended for a GCP VM with working external IPv6 connectivity.
 
-Fly.io is only the authenticated relay host. It does **not** need a Static Egress IP. MooGold should continue allowlisting your existing Fixie static IP.
+The direct mode uses an Undici `Agent({ connect: { family: 6 } })`. It does not fall back to IPv4 or Fixie. If IPv6 DNS/routing/TLS fails, the upstream request fails closed and returns a gateway error. Do not enable it until MooGold has allowlisted the VM's static external IPv6 address.
 
-## How outbound proxying works
+## Request path
 
-- The relay uses the `FIXIE_URL` environment secret on Fly.io.
-- `FIXIE_URL` must be a standard `https://...` Proxy URL using port 443 (an omitted port means HTTPS default 443).
-- The relay uses Undici `ProxyAgent` and Undici `fetch`. For an HTTPS destination it establishes TLS to the HTTPS proxy, sends CONNECT, then establishes the MooGold TLS connection through that tunnel.
-- The ProxyAgent is created once per Machine and reused. Proxy credentials are never logged or returned.
-- If `FIXIE_URL` is missing or invalid, the relay refuses to start. It never silently falls back to Fly direct egress.
-- The relay only proxies its fixed MooGold origin and the signed API path allowlist. It is not an open proxy.
+Legacy:
+`Cloudflare Worker -> Fly.io relay -> Fixie HTTPS proxy -> MooGold`
+
+GCP:
+`Cloudflare Worker -> HTTPS (AAAA) -> GCP VM / Caddy -> localhost Node relay -> MooGold over IPv6`
 
 ## Security
 
-- Worker-to-relay traffic is HTTPS only.
+- Worker-to-relay traffic remains HTTPS only.
 - HMAC-SHA256 signs timestamp, one-time nonce, exact API path and SHA-256 body digest.
-- Stale signatures and replayed nonces are rejected. Nonce state is in memory: keep one Machine running; do not scale horizontally without shared replay storage.
+- Stale signatures and replayed nonces are rejected. Nonce state is in memory: run exactly one relay instance; do not scale horizontally without shared replay storage.
 - No caller-supplied hostname or URL is accepted; redirects are not followed and upstream POSTs are never retried.
 - Only MooGold Authorization, auth, timestamp and Content-Type headers are forwarded.
-- The relay and Fixie proxy can handle MooGold credentials/request data in memory. Protect both Fly secrets and Fixie account credentials.
+- The relay only accesses its fixed MooGold origin and signed API path allowlist; it is not an open proxy.
+- In GCP, bind the Node relay to `127.0.0.1` and put Caddy in front for TLS. Never expose port 8080 publicly.
 
-## Fly setup
+## GCP deployment
 
-1. Install flyctl, run `fly auth login`, and change the `app` name in `fly.toml` if needed.
-2. Generate the relay shared secret locally: `openssl rand -hex 32`.
-3. Set the relay HMAC secret and Fixie Proxy URL as Fly secrets. Avoid pasting credentials into source control or logs. For example:
-   ```sh
-   fly secrets set RELAY_SECRET='<generated-relay-secret>' FIXIE_URL='https://<fixie-user>:<fixie-password>@<fixie-proxy-host>:443' -a <app>
-   ```
-   Use the exact Proxy URL shown in your Fixie dashboard; do not invent or substitute a hostname. If your password contains reserved URL characters, ensure they are URL-encoded.
-4. Deploy: `fly deploy -a <app>`.
-5. Verify `curl -fsS https://<app>.fly.dev/health` returns `ok`. Health is local to the relay and does not prove Fixie authentication or MooGold connectivity.
+See [gcp/README.md](./gcp/README.md) for VM, IPv6, firewall, Caddy, systemd and cutover instructions.
 
-No Fly egress IP allocation is required. Do not run `fly ip allocate-egress`.
+Required GCP relay environment:
+- `EGRESS_MODE=direct-ipv6`
+- `HOST=127.0.0.1`
+- `PORT=8080`
+- `RELAY_SECRET=<same 32+ byte secret configured in the Cloudflare Worker>`
+- `FIXIE_URL` must be absent
 
-## Cloudflare Worker secrets
+Do not put secrets in source control, instance metadata visible to broad audiences, shell history, or logs.
 
-Set Worker Secrets:
-- `MOOGOLD_RELAY_URL=https://<app>.fly.dev/relay`
-- `MOOGOLD_RELAY_SECRET=<same value as Fly RELAY_SECRET>`
+## Legacy Fly.io + Fixie setup
 
-The Worker must not receive `FIXIE_URL). Deploy CFFK after setting the Worker secrets.
+For the old deployment, leave `EGRESS_MODE` unset (defaults to `fixie`) and configure:
+- `RELAY_SECRET`
+- `FIXIE_URL` (HTTPS proxy URL on port 443)
 
-## Safe verification
+The relay refuses to start if Fixie is missing or invalid. Direct IPv6 is never selected implicitly.
 
-1. Confirm the existing Fixie static IP is still active and is the IP MooGold has allowlisted.
-2. Keep automatic fulfilment disabled.
-3. Verify Fly health.
-4. Run CFFK admin **Test Connection** once; it should call the read-only MooGold balance endpoint through Fixie.
-5. Confirm the returned balance matches. Never log request bodies, Basic Auth, supplier signatures, Fixie URL or secrets.
-6. Only after balance succeeds consider a controlled test order. A Create Order timeout remains uncertain: reconcile with the existing Partner Order ID and never blindly resubmit.
+## Safe verification and cutover
 
-The relay does not retry upstream POSTs. Proxy errors return a gateway failure and do not trigger direct egress. Fly compute/storage/network usage may still be billable under your Fly account; this change only avoids allocating a paid Static Egress IP.
+1. Keep the existing Fly/Fixie relay running.
+2. Deploy GCP with a new static external IPv6 address and ask MooGold to allowlist that exact address.
+3. Verify the GCP `/health` endpoint over HTTPS.
+4. Run CFFK admin **Test Connection** once. Confirm the balance response is correct and the GCP logs show `moogold_upstream_response` with the expected upstream status.
+5. Confirm the relay's external IPv6 is the source address observed by MooGold (ask their support if they can confirm).
+6. Only then change Cloudflare Worker `MOOGOLD_RELAY_URL` to the GCP HTTPS URL. Keep `MOOGOLD_RELAY_SECRET` unchanged.
+7. Run a controlled read-only balance check again. Do not test Create Order until balance works.
+8. Keep Fly/Fixie available for rollback. Remove them only after a stable observation period and successful fulfilment reconciliation.
+
+A Create Order timeout is uncertain: reconcile using the existing Partner Order ID; never blindly resubmit.
