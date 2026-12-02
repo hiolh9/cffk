@@ -6,7 +6,7 @@ import { ensureSystemAccount } from "./accounts";
 
 const SCALE = 10n ** 18n;
 type AccountRow = typeof acctAccount.$inferSelect;
-type EventInput = {
+export type DigitalAssetEventInput = {
   eventDate: Date;
   eventType: DigitalAssetEventType;
   sourceAccountId?: string | null;
@@ -177,7 +177,7 @@ function assertBalanced(lines: Array<{ accountId: string; debit: number; credit:
   if (Math.abs(debit - credit) > 0.009) throw new Error("DIGITAL_ASSET_JOURNAL_UNBALANCED");
 }
 
-export async function createDigitalAssetEvent(database: D1Database, input: EventInput) {
+export async function createDigitalAssetEvent(database: D1Database, input: DigitalAssetEventInput) {
   const db = createDrizzleDb(database);
   if (Number.isNaN(input.eventDate.getTime())) throw new Error("DIGITAL_ASSET_DATE_INVALID");
   const quantity = parseQuantity(input.quantity);
