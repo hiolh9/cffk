@@ -38,7 +38,7 @@ jobs:
         run: bun run db:check
 
       - name: Run accounting regression tests
-        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/digital-assets.test.ts tests/core/moogold-reload.test.ts
 
       - name: Run ESLint on changed accounting files
         if: always()
@@ -49,9 +49,12 @@ jobs:
           pages/@adminPath/accounting/pnl/+Page.vue
           pages/@adminPath/accounting/settlements/+Page.vue
           pages/@adminPath/accounting/wallet/+Page.vue
+          pages/@adminPath/accounting/digital-assets/+Page.vue
           pages/@adminPath/orders/+Page.vue
           pages/@adminPath/suppliers/orders/+Page.vue
           server/accounting/accounts.ts
+          server/accounting/digital-assets.ts
+          server/accounting/digital-assets.admin.telefunc.ts
           server/accounting/admin.telefunc.ts
           server/accounting/ledger.ts
           server/accounting/invoice.ts
@@ -71,6 +74,10 @@ jobs:
           server/supplier/process-core.ts
           server/supplier/orders.admin.telefunc.ts
           server/supplier/manual-fulfilment.ts
+          server/supplier/admin.telefunc.ts
+          server/supplier/providers/moogold.ts
+          tests/core/digital-assets.test.ts
+          tests/core/moogold-reload.test.ts
           tests/core/supplier-manual-fulfilment.test.ts
           tests/core/moogold-partner-order-reconcile.test.ts
           tests/core/accounting-migration.test.ts
