@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent, acctDigitalAssetMovement, type DigitalAssetEventType } from "@/database/drizzle/schema-digital-assets";
@@ -15,6 +15,8 @@ type EventInput = {
   quantity: string;
   outputQuantity?: string | null;
   outputValueMyr?: number;
+  assetSymbol?: string;
+  network?: string;
   supplierKey?: string | null;
   supplierReference?: string | null;
   externalRef?: string | null;
@@ -506,9 +508,9 @@ export async function listDigitalAssetLedger(database: D1Database) {
 export async function exportDigitalAssetEventsCsv(database: D1Database, from: Date, to: Date) {
   const db = createDrizzleDb(database);
   const rows = await db.select().from(acctDigitalAssetEvent)
-    .where(and(eq(acctDigitalAssetEvent.eventType, acctDigitalAssetEvent.eventType), eq(acctDigitalAssetEvent.eventDate, acctDigitalAssetEvent.eventDate)))
+    .where(and(gte(acctDigitalAssetEvent.eventDate, from), lt(acctDigitalAssetEvent.eventDate, to)))
     .orderBy(asc(acctDigitalAssetEvent.eventDate));
-  const filtered = rows.filter((row) => row.eventDate >= from && row.eventDate < to);
+  const filtered = rows;
   const headers = ["Event_ID", "Date", "Type", "Source_Account", "Destination_Account", "Counter_Account", "Asset", "Network", "Quantity", "Output_Asset", "Output_Network", "Output_Quantity", "Output_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference", "External_Reference", "Tx_Hash", "Counterparty_Address", "FX_Source", "Evidence", "Notes"];
   const lines = [headers.join(",")];
   const escape = (value: unknown) => {
