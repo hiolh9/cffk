@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { parseBepusdtConfig, parseEpayConfig, parseHashpayConfig, parseStripeConfig, parsePerpayConfig, parseHitpayConfig } from "@/lib/config-schemas";
+import { parseBepusdtConfig, parseEpayConfig, parseHashpayConfig, parseStripeConfig, parsePerpayConfig, parseHitpayConfig, parsePaymegateConfig } from "@/lib/config-schemas";
 import { createPerpayAdapter } from "./perpay";
 import { createHitpayAdapter } from "./hitpay";
+import { createPaymegateAdapter } from "./paymegate";
 import { createAlipayPayment, queryAlipayPayment, verifyAlipayCallback } from "./alipay";
 import type { PaymentAdapter, PaymentNotifyResult } from "./types";
 import type { PaymentChannel, PaymentProviderKind } from "./registry";
@@ -62,6 +63,7 @@ function result(provider: PaymentProviderKind, values: Partial<PaymentNotifyResu
 export function createProviderAdapter(provider: PaymentProviderKind, config: Record<string, unknown>): PaymentAdapter {
   const json = JSON.stringify(config);
   if (provider === "HITPAY") return createHitpayAdapter(parseHitpayConfig(json));
+  if (provider === "PAYMEGATE") return createPaymegateAdapter(parsePaymegateConfig(json));
   if (provider === "ALIPAY") return {
     create: async (input) => { const payment = await createAlipayPayment({ configJson: JSON.stringify({ ...config, notifyUrl: input.notifyUrl }), orderNo: input.orderNo, amount: input.amount, subject: input.subject, returnUrl: input.returnUrl, paymentChannel: input.channel }); return payment.mode === "web" ? { mode: "redirect", url: payment.redirectUrl, paymentOrderNo: payment.paymentOrderNo } : { mode: "qr", qrCode: payment.qrCode, paymentOrderNo: payment.paymentOrderNo }; },
     verify: async ({ payload }) => result(provider, { verified: await verifyAlipayCallback(json, payload), orderNo: payload.out_trade_no, paymentOrderNo: payload.trade_no, amount: amount(payload.total_amount), status: payload.trade_status === "TRADE_SUCCESS" || payload.trade_status === "TRADE_FINISHED" ? "PAID" : "FAILED", message: "ALIPAY_CALLBACK" }),
@@ -96,6 +98,7 @@ export function createProviderAdapter(provider: PaymentProviderKind, config: Rec
     };
   }
   if (provider === "PERPAY") return createPerpayAdapter(parsePerpayConfig(json));
+  if (provider !== "HASHPAY") throw new Error("PAYMENT_PROVIDER_NOT_IMPLEMENTED");
   const parsed = parseHashpayConfig(json);
   return {
     create: async (input) => { const privateKey = await importPem(parsed.privateKey, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, "sign"); const path = "/api/merchant/new"; const timestamp = Math.floor(Date.now() / 1000).toString(); const body = JSON.stringify({ merchantNo: input.orderNo, amount: input.amount / 100, currency: parsed.currency, description: input.subject, return_url: input.returnUrl }); const signature = base64(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, new TextEncoder().encode(`POST\n${path}\n${timestamp}\n${body}`))); const response = await fetch(`${parsed.baseUrl.replace(/\/+$/, "")}${path}`, { method: "POST", headers: { "content-type": "application/json", "X-Merchant-Id": parsed.merchantId, "X-Timestamp": timestamp, "X-Signature": signature }, body }); const text = await response.text(); let data: { checkoutUrl?: string; order?: { id?: string } }; try { data = JSON.parse(text); } catch { throw new Error("HASHPAY_INVALID_RESPONSE"); } if (!response.ok || !data.checkoutUrl || !data.order?.id) throw new Error("HASHPAY_CREATE_FAILED"); return { mode: "redirect", url: data.checkoutUrl, paymentOrderNo: data.order.id }; },
