@@ -227,7 +227,9 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
   } else if (type === "TRANSFER") {
     assertSource();
     assertDestination();
-    if (source!.accountId === destination!.accountId || source!.assetSymbol !== destination!.assetSymbol || source!.network !== destination!.network) {
+    // A transfer may bridge the same token between networks (e.g. EVM USDT to TRC20 USDT).
+    // It carries forward FIFO book cost and does not itself recognise a disposal gain/loss.
+    if (source!.accountId === destination!.accountId || source!.assetSymbol !== destination!.assetSymbol) {
       throw new Error("DIGITAL_ASSET_TRANSFER_ACCOUNTS_INVALID");
     }
     assetSymbol = source!.assetSymbol!;
