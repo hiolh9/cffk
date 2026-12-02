@@ -586,8 +586,9 @@ export class MoogoldAdapter implements SupplierAdapter {
     return {
       siteName: "MooGold",
       balance: {
-        amountMinor: decimalToMinor(money(amount), this.input.currencyDecimals),
-        currency: this.input.currency,
+        // MooGold's supplier wallet balance endpoint is always denominated in MYR.
+        amountMinor: decimalToMinor(money(amount), 2),
+        currency: "MYR",
       },
       raw: body,
     };

@@ -1,6 +1,6 @@
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { describe, expect, test } from "bun:test";
-import { computePaidRevenueMyr, computeSettlementTotals } from "@/server/accounting/settlement";
+import { computePaidRevenueMyr, computeRefundRevenueReversalMyr, computeSettlementTotals } from "@/server/accounting/settlement";
 
 describe("accounting revenue and gateway settlement", () => {
   test("recognizes the amount actually charged after discounts", () => {
@@ -23,6 +23,40 @@ describe("accounting revenue and gateway settlement", () => {
     expect(result.realisedFxGainLoss).toBe(0);
   });
 
+
+  test("records partial refund revenue in MYR proportionally and leaves the balance for the final refund", () => {
+    expect(computeRefundRevenueReversalMyr({
+      saleRevenueMyr: 100,
+      originalAmount: 100,
+      alreadyRefundedMyr: 0,
+      refundAmountMajor: 25,
+      isFull: false,
+    })).toBe(25);
+    expect(computeRefundRevenueReversalMyr({
+      saleRevenueMyr: 100,
+      originalAmount: 100,
+      alreadyRefundedMyr: 25,
+      refundAmountMajor: 10,
+      isFull: false,
+    })).toBe(10);
+    expect(computeRefundRevenueReversalMyr({
+      saleRevenueMyr: 100,
+      originalAmount: 100,
+      alreadyRefundedMyr: 35,
+      refundAmountMajor: 65,
+      isFull: true,
+    })).toBe(65);
+  });
+
+  test("rejects a refund whose MYR reversal exceeds the remaining recognized revenue", () => {
+    expect(() => computeRefundRevenueReversalMyr({
+      saleRevenueMyr: 100,
+      originalAmount: 100,
+      alreadyRefundedMyr: 90,
+      refundAmountMajor: 20,
+      isFull: false,
+    })).toThrow("ACCT_REFUND_AMOUNT_INVALID");
+  });
   test("rejects zero bank receipts and invalid FX values", () => {
     expect(() => computeSettlementTotals({
       revenuesMyr: [90],

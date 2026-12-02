@@ -58,7 +58,7 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
     const edit = supplierAccountEditSchema.safeParse(input);
     if (!edit.success) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
     const [existing] = await db
-      .select({ id: supplierAccount.id, credentialsRevision: supplierAccount.credentialsRevision })
+      .select({ id: supplierAccount.id, provider: supplierAccount.provider, credentialsRevision: supplierAccount.credentialsRevision })
       .from(supplierAccount)
       .where(eq(supplierAccount.id, edit.data.id))
       .limit(1);
@@ -72,8 +72,7 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
         name: edit.data.name,
         baseUrl: edit.data.baseUrl,
         normalizedApiOrigin: origin,
-        currency: edit.data.currency,
-        currencyDecimals: edit.data.currencyDecimals,
+        ...(existing.provider === "moogold" ? { currency: "MYR", currencyDecimals: 2 } : {}),
         ...(credentials
           ? {
               credentialsJson: await sealCredentials(credentials),
@@ -111,8 +110,8 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
       normalizedApiOrigin: origin,
       protocolVersion,
       name: data.data.name,
-      currency: data.data.currency,
-      currencyDecimals: data.data.currencyDecimals,
+      currency: data.data.provider === "moogold" ? "MYR" : data.data.currency,
+      currencyDecimals: data.data.provider === "moogold" ? 2 : data.data.currencyDecimals,
       credentialsJson: await sealCredentials(data.data.credentials),
       reserveBalanceMinor: data.data.reserveBalanceMinor,
       lowBalanceMinor: data.data.lowBalanceMinor,
@@ -232,6 +231,7 @@ export const onTestSupplierAccount = telefuncAction(async (input: unknown) => {
   await db
     .update(supplierAccount)
     .set({
+      ...(account.provider === "moogold" ? { currency: "MYR", currencyDecimals: 2 } : {}),
       balanceMinor: result.balance.amountMinor,
       balanceSyncedAt: new Date(),
       healthStatus: "healthy",
