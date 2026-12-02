@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
+import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent, acctDigitalAssetMovement, type DigitalAssetEventType } from "@/database/drizzle/schema-digital-assets";
 import { ensureSystemAccount, listAccountingAccounts } from "./accounts";
 
@@ -466,7 +466,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, 'DIGITAL_ASSET_EVENT', ?, ?, ?, ?)",
     ).bind(journalEntryId, input.eventDate.getTime(), eventId, description.slice(0, 500), now.getTime(), input.createdBy ?? null),
     database.prepare(
-      "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       eventId, input.eventDate.getTime(), type, source?.accountId ?? null, destination?.accountId ?? null, finalCounterAccountId,
       assetSymbol, network, quantityValue, destination?.assetSymbol ?? null, destination?.network ?? null,
