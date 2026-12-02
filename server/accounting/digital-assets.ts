@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent, acctDigitalAssetMovement, type DigitalAssetEventType } from "@/database/drizzle/schema-digital-assets";
-import { ensureSystemAccount } from "./accounts";
+import { ensureSystemAccount, listAccountingAccounts } from "./accounts";
 
 const SCALE = 10n ** 18n;
 type AccountRow = typeof acctAccount.$inferSelect;
@@ -113,6 +113,14 @@ async function getDigitalAccount(db: ReturnType<typeof createDrizzleDb>, id: str
     .where(and(eq(acctAccount.accountId, id), eq(acctAccount.isActive, true)))
     .limit(1);
   return account ?? null;
+}
+
+async function assertGatewayClearingFunds(database: D1Database, accountId: string, amountMyr: number, eventDate: Date) {
+  const rows = await listAccountingAccounts(database, new Date(eventDate.getTime() + 1));
+  const account = rows.find((row) => row.accountId === accountId && row.accountType === "GATEWAY_CLEARING" && row.isActive);
+  if (!account || Number(account.balanceMyr) + 0.009 < amountMyr) {
+    throw new Error("DIGITAL_ASSET_GATEWAY_CLEARING_INSUFFICIENT");
+  }
 }
 
 async function getLastMovementDate(db: ReturnType<typeof createDrizzleDb>, accountId: string) {
@@ -231,6 +239,9 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       ? amountCents(Number(input.counterValueMyr) > 0 ? Number(input.counterValueMyr) : outputValueMyr) / 100
       : outputValueMyr;
     if (counterValueMyr <= 0) throw new Error("DIGITAL_ASSET_COUNTER_VALUE_REQUIRED");
+    if (contra!.accountType === "GATEWAY_CLEARING") {
+      await assertGatewayClearingFunds(database, contra!.accountId, counterValueMyr, input.eventDate);
+    }
     realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(counterValueMyr));
     movementIn = { account: destination!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: outputValueMyr };
     counterAccountId = contra!.accountId;
@@ -272,6 +283,11 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     const outputQuantity = parseDigitalAssetQuantity(input.outputQuantity);
     if (type === "SALE" && (destination!.assetSymbol !== "MYR" || destination!.network !== "FIAT")) {
       throw new Error("DIGITAL_ASSET_SALE_DESTINATION_MUST_BE_MYR");
+    }
+    if (type === "SALE") {
+      assertFiatQuantityPrecision(destination!, outputQuantity);
+      const receivedMyr = fromCents(amountCents(Number(formatDigitalAssetQuantity(outputQuantity))));
+      if (Math.abs(receivedMyr - outputValueMyr) > 0.009) throw new Error("DIGITAL_ASSET_SALE_VALUE_MISMATCH");
     }
     if (type === "EXCHANGE" && source!.assetSymbol === destination!.assetSymbol && source!.network === destination!.network) {
       throw new Error("DIGITAL_ASSET_EXCHANGE_ASSET_UNCHANGED");
@@ -365,6 +381,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       if (contra!.accountType !== "GATEWAY_CLEARING" || outputValueMyr <= 0) {
         throw new Error("DIGITAL_ASSET_FEE_ACCOUNT_INVALID");
       }
+      await assertGatewayClearingFunds(database, contra!.accountId, outputValueMyr, input.eventDate);
       assetSymbol = validateSymbol(input.assetSymbol ?? "");
       network = validateNetwork(input.network ?? "OFFCHAIN");
       counterAccountId = contra!.accountId;
