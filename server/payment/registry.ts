@@ -8,11 +8,12 @@ import {
   parseHashpayConfig,
   parseHitpayConfig,
   parsePerpayConfig,
+  parsePaymegateConfig,
   parseStripeConfig,
   type PaymentProviderConfig,
 } from "@/lib/config-schemas";
 
-export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "HITPAY";
+export type PaymentProviderKind = "ALIPAY" | "EPAY" | "BEPUSDT" | "STRIPE" | "HASHPAY" | "PERPAY" | "HITPAY" | "PAYMEGATE";
 export type PaymentChannel = "web" | "wap" | "face_to_face" | "alipay" | "wxpay" | "fpx" | "duitnow" | "touch_n_go" | "card" | "grabpay_direct" | "shopee_pay";
 
 
@@ -134,6 +135,23 @@ export const paymentProviderDefinitions: Record<PaymentProviderKind, ProviderDef
     createAdapter: (config) => createProviderAdapter("HITPAY", config),
     callbackResponse: "text",
   },
+  PAYMEGATE: {
+    provider: "PAYMEGATE",
+    title: "Paymegate",
+    schemaVersion: 1,
+    fields: [
+      { key: "apiKey", label: "Merchant API Key", type: "password", required: true, secret: true },
+      { key: "webhookSecret", label: "Webhook Signing Secret", type: "password", required: true, secret: true },
+      { key: "currencies", label: "允许收款币种", type: "multi_select", required: true, min: 1, options: [{ label: "AUD", value: "AUD" }, { label: "USD", value: "USD" }] },
+      common.notifyUrl,
+      common.returnUrl,
+    ],
+    defaults: { schemaVersion: 1, apiKey: "", webhookSecret: "", currencies: ["AUD", "USD"], notifyUrl: "", returnUrl: "" },
+    parseConfig: parsePaymegateConfig,
+    getChannels: () => [],
+    createAdapter: (config) => createProviderAdapter("PAYMEGATE", config),
+    callbackResponse: "text",
+  },
 };
 
 const paymentNotifyPaths: Partial<Record<PaymentProviderKind, string>> = {
@@ -144,6 +162,7 @@ const paymentNotifyPaths: Partial<Record<PaymentProviderKind, string>> = {
   HASHPAY: "/api/payments/hashpay/notify",
   PERPAY: "/api/payments/perpay/notify",
   HITPAY: "/api/payments/hitpay/notify",
+  PAYMEGATE: "/api/payments/paymegate/notify",
 };
 
 export function getProviderDefinition(provider: string) {
