@@ -38,7 +38,7 @@ jobs:
         run: bun run db:check
 
       - name: Run accounting regression tests
-        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/digital-assets.test.ts tests/core/moogold-reload.test.ts tests/core/hitpay-region-config.test.ts
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/digital-assets.test.ts tests/core/moogold-reload.test.ts tests/core/hitpay-region-config.test.ts tests/core/personal-purchase-fee.test.ts
 
       - name: Run ESLint on changed accounting files
         if: always()
@@ -79,6 +79,7 @@ jobs:
           server/supplier/providers/moogold.ts
           tests/core/digital-assets.test.ts
           tests/core/hitpay-region-config.test.ts
+          tests/core/personal-purchase-fee.test.ts
           tests/core/moogold-reload.test.ts
           tests/core/supplier-manual-fulfilment.test.ts
           tests/core/moogold-partner-order-reconcile.test.ts

@@ -192,7 +192,8 @@
                         <SelectContent><SelectItem value="CNY">CNY 人民币</SelectItem><SelectItem value="MYR">MYR 马币</SelectItem><SelectItem value="USD">USD 美元</SelectItem></SelectContent>
                       </Select>
                       <Input v-model.number="purchaseForm.originalAmount" type="number" min="0" step="0.01" placeholder="供应商原币金额" />
-                      <Input v-model.number="purchaseForm.amountMyr" type="number" min="0" step="0.01" placeholder="实际支付 MYR（必填）" />
+                      <Input v-model.number="purchaseForm.amountMyr" type="number" min="0" step="0.01" placeholder="实际总扣款 MYR（含手续费）" />
+                      <Input v-model.number="purchaseForm.paymentFeeMyr" type="number" min="0" step="0.01" placeholder="其中 MYR 支付 / 换汇手续费（可填 0）" />
                       <Input v-model.number="purchaseForm.exchangeRateToMyr" type="number" min="0" step="0.0001" placeholder="实际汇率（可留空自动按 MYR/原币计算）" class="sm:col-span-2" />
                       <Select :model-value="purchaseForm.paidBy" @update:model-value="purchaseForm.paidBy = $event as 'OWNER' | 'BUSINESS'">
                         <SelectTrigger><SelectValue placeholder="付款方" /></SelectTrigger>
@@ -209,7 +210,7 @@
                       <Textarea v-model="purchaseForm.notes" rows="2" placeholder="备注，例如剪映会员开通账号或购买内容" class="sm:col-span-2" />
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <p class="text-xs text-muted-foreground">实际 MYR 扣款金额是成本主金额；CNY 与汇率用于留存采购换汇证据。</p>
+                      <p class="text-xs text-muted-foreground">实际总扣款 = 商品成本 + MYR 支付 / 换汇手续费；系统会将手续费单独记入费用，商品金额才进入 COGS。</p>
                       <Button size="sm" :disabled="savingPurchase" @click="savePersonalPurchase">{{ savingPurchase ? '保存中...' : '保存采购并记入成本' }}</Button>
                     </div>
                   </div>
@@ -305,6 +306,7 @@ const purchaseForm = reactive({
   originalAmount: 0,
   exchangeRateToMyr: 0,
   amountMyr: 0,
+  paymentFeeMyr: 0,
   paidBy: "OWNER" as "OWNER" | "BUSINESS",
   paymentChannel: "TNG",
   bankAccountId: "",
@@ -340,6 +342,7 @@ function resetPurchaseForm() {
     originalAmount: 0,
     exchangeRateToMyr: 0,
     amountMyr: 0,
+    paymentFeeMyr: 0,
     paidBy: "OWNER",
     paymentChannel: "TNG",
     bankAccountId: "",
@@ -353,7 +356,7 @@ function resetPurchaseForm() {
 async function savePersonalPurchase() {
   const current = detail.value;
   if (!current) return;
-  if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0) {
+  if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0 || Number(purchaseForm.paymentFeeMyr) < 0 || Number(purchaseForm.amountMyr) <= Number(purchaseForm.paymentFeeMyr)) {
     toast.error("请填写供应商、原币金额和实际 MYR 支付金额");
     return;
   }
@@ -372,6 +375,7 @@ async function savePersonalPurchase() {
       originalAmount: Number(purchaseForm.originalAmount),
       exchangeRateToMyr: Number(purchaseForm.exchangeRateToMyr) > 0 ? Number(purchaseForm.exchangeRateToMyr) : undefined,
       amountMyr: Number(purchaseForm.amountMyr),
+      paymentFeeMyr: Number(purchaseForm.paymentFeeMyr),
       paidBy: purchaseForm.paidBy,
       paymentChannel: purchaseForm.paymentChannel || undefined,
       bankAccountId: purchaseForm.paidBy === "BUSINESS" ? purchaseForm.bankAccountId : undefined,

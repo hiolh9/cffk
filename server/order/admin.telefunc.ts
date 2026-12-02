@@ -363,6 +363,7 @@ async function internalOnCreatePersonalPurchase(input: {
   originalAmount: number;
   exchangeRateToMyr?: number | null;
   amountMyr: number;
+  paymentFeeMyr?: number;
   paidBy: "OWNER" | "BUSINESS";
   paymentChannel?: string;
   bankAccountId?: string;
