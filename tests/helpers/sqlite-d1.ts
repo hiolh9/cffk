@@ -90,6 +90,7 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
     "0035_supplier_validation_toggle.sql",
     ...(options.fullAccountingSchema ? ["0036_digital_asset_ledger.sql"] : []),
     "0037_product_tax_category.sql",
+    "0038_product_sku_buyer_form.sql",
   ];
   for (const migrationName of migrationNames) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));

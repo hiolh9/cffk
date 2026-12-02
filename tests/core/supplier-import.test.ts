@@ -67,7 +67,7 @@ describe("supplier import", () => {
       const result = await confirmOrderPayment(database, 1);
       await recordAcctSaleFromPaidOrder(database, 1);
 
-      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+      const paidOrder = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
         status: string;
         paymentStatus: string;
         deliveryStatus: string;
@@ -115,7 +115,7 @@ describe("supplier import", () => {
       const result = await confirmOrderPayment(database, 1);
       await recordAcctSaleFromPaidOrder(database, 1);
 
-      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+      const paidOrder = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
         status: string;
         paymentStatus: string;
         deliveryStatus: string;
@@ -158,7 +158,8 @@ describe("supplier import", () => {
       }).from(acctSale).where(eq(acctSale.sourceOrderPk, 1));
 
       expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
-      expect(sale).toMatchObject({ orderId: "ORDER-LATE-1", revenueMyr: 1 });
+      expect(sale?.revenueMyr).toBe(1);
+      expect(sale?.orderId).toMatch(/^INV-\d{4}-\d{6}$/);
       expect(sqlite.query("SELECT id FROM supplierOrder WHERE orderId = 1").all()).toHaveLength(0);
     } finally {
       close();
