@@ -67,6 +67,11 @@
         <div class="grid gap-1"><label class="text-xs font-medium">实际收到价值 (MYR)</label><Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="成交金额或收到资产的 MYR 估值" /></div>
         <p class="self-end text-xs text-muted-foreground md:col-span-1">SALE 的目标账户必须是 Luno MYR / FIAT 账户；EXCHANGE 的目标账户为收到的新币种及网络。</p>
       </div>
+      <div v-if="eventForm.eventType === 'RECEIPT'" class="grid gap-1 md:max-w-sm">
+        <label class="text-xs font-medium">冲减对方清算账户的 MYR 账面金额（Paymegate Clearing）</label>
+        <Input v-model.number="eventForm.counterValueMyr" type="number" min="0" step="0.01" placeholder="留 0 则默认等于收到资产估值" />
+        <p class="text-xs text-muted-foreground">收到资产估值与冲减清算账户金额不同，差额会进入已实现汇兑 / 处置损益。</p>
+      </div>
       <div v-if="eventForm.eventType === 'OPENING_BALANCE' || eventForm.eventType === 'RECEIPT' || eventForm.eventType === 'SUPPLIER_TOPUP'" class="grid gap-1 md:max-w-sm">
         <label class="text-xs font-medium">{{ eventForm.eventType === 'SUPPLIER_TOPUP' ? '供应商预存入账价值 (MYR)' : '收到资产 / 期初资产价值 (MYR)' }}</label>
         <Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="按发生日估值" />
@@ -139,7 +144,7 @@ import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
-type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
+type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
 function localDateTime() { const date = new Date(); date.setMinutes(date.getMinutes() - date.getTimezoneOffset()); return date.toISOString().slice(0, 16); }
 function todayKL() { return localDateTime().slice(0, 10); }
@@ -152,7 +157,7 @@ const reloadResult = ref<null | { orderId: string; paymentAddress: string; amoun
 const accountForm = reactive({ accountName: "", providerKey: "METAMASK", assetSymbol: "USDT", network: "TRC20", walletAddress: "", notes: "" });
 const eventForm = reactive({
   eventType: "RECEIPT", eventDate: localDateTime(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
-  outputQuantity: "", outputValueMyr: 0, assetSymbol: "USD", network: "OFFCHAIN", supplierKey: "moogold", supplierReference: "",
+  outputQuantity: "", outputValueMyr: 0, counterValueMyr: 0, assetSymbol: "USD", network: "OFFCHAIN", supplierKey: "moogold", supplierReference: "",
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
 const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
@@ -213,6 +218,7 @@ async function saveEvent() {
       quantity: eventForm.quantity,
       outputQuantity: eventForm.outputQuantity || null,
       outputValueMyr: Number(eventForm.outputValueMyr) || 0,
+      counterValueMyr: Number(eventForm.counterValueMyr) || 0,
       assetSymbol: eventForm.assetSymbol,
       network: eventForm.network,
       supplierKey: eventForm.supplierKey,
@@ -225,7 +231,7 @@ async function saveEvent() {
       notes: eventForm.notes,
     }));
     toast.success("数字资产流水已记录");
-    eventForm.quantity = ""; eventForm.outputQuantity = ""; eventForm.outputValueMyr = 0; eventForm.txHash = ""; eventForm.supplierReference = ""; eventForm.notes = ""; eventForm.evidenceRef = "";
+    eventForm.quantity = ""; eventForm.outputQuantity = ""; eventForm.outputValueMyr = 0; eventForm.counterValueMyr = 0; eventForm.txHash = ""; eventForm.supplierReference = ""; eventForm.notes = ""; eventForm.evidenceRef = "";
     await load();
   } catch (e) { toast.error(userErrorMessage(e, "数字资产流水记录失败")); }
   finally { savingEvent.value = false; }
