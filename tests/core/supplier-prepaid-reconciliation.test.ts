@@ -75,7 +75,7 @@ test("legacy supplier GL movements reconcile to Supplier Prepaid and the selecte
       bankAccountId: bank.accountId,
       amountMyr: 100,
       transferDate: new Date("2026-11-14T00:00:00.000Z"),
-      reference: "MBB-CLEARING-100",
+      bankReference: "MBB-CLEARING-100",
     });
     assert.equal(ownerClearing.alreadyRecorded, false);
 
