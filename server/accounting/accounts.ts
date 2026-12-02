@@ -719,7 +719,8 @@ export async function reimbursePersonalPurchase(
     const bankLine = lines.find((line) => line.accountId === bank.accountId);
     const matches = Boolean(
       existing.description.includes(purchase.purchaseId) &&
-      existing.entryDate.getTime() === input.reimbursementDate.getTime() &&
+      // Keep the first posting date: a frontend retry may generate a new timestamp
+      // even though the bank reference, purchase, account and amount are identical.
       lines.length === 2 &&
       ownerLine &&
       bankLine &&

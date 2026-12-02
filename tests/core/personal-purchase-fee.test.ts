@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
+import { createBankTransfer, derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
 import {
   createPersonalPurchase as createOrderPersonalPurchase,
   reimbursePersonalPurchase as reimburseOrderPersonalPurchase,
@@ -129,7 +129,10 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
     assert.equal(first.outstandingMyr, 230);
     assert.equal(first.alreadyRecorded, false);
 
-    const retry = await reimburseOrderPersonalPurchase(database, reimbursementInput);
+    const retry = await reimburseOrderPersonalPurchase(database, {
+      ...reimbursementInput,
+      reimbursementDate: new Date(now + 5000),
+    });
     assert.equal(retry.alreadyRecorded, true);
     assert.equal(retry.reimbursedMyr, 100);
     assert.equal(retry.outstandingMyr, 230);
@@ -153,6 +156,54 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
       "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'PERSONAL_PURCHASE_REIMBURSEMENT'",
     ).get() as { total: number };
     assert.equal(journalCount.total, 2);
+  } finally {
+    close();
+  }
+});
+
+
+test("bank transfer retries use the source account and reference, and reject changed amounts", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    const now = Date.now();
+    for (const [accountId, accountName] of [
+      ["BANK-TRANSFER-SOURCE", "Source bank"],
+      ["BANK-TRANSFER-DESTINATION", "Destination bank"],
+    ]) {
+      sqlite.query(
+        `INSERT INTO acctAccount (
+          accountId, accountType, accountName, currency, openingBalanceMyr,
+          isSystem, isActive, createdAt, updatedAt
+        ) VALUES (?, 'BANK', ?, 'MYR', 0, 0, 1, ?, ?)`,
+      ).run(accountId, accountName, now, now);
+    }
+
+    const input = {
+      fromBankAccountId: "BANK-TRANSFER-SOURCE",
+      toBankAccountId: "BANK-TRANSFER-DESTINATION",
+      amountMyr: 250,
+      transferDate: new Date(now),
+      reference: "MBB-TRANSFER-001",
+    };
+    const first = await createBankTransfer(database, input);
+    assert.equal(first.alreadyRecorded, false);
+    const retry = await createBankTransfer(database, input);
+    assert.equal(retry.alreadyRecorded, true);
+    assert.equal(retry.journalEntryId, first.journalEntryId);
+
+    await assert.rejects(
+      () => createBankTransfer(database, { ...input, amountMyr: 300 }),
+      /BANK_TRANSFER_REFERENCE_REUSED/,
+    );
+
+    const count = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'BANK_TRANSFER'",
+    ).get() as { total: number };
+    assert.equal(count.total, 1);
+    const lines = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalLine WHERE entryId = ?",
+    ).get(first.journalEntryId) as { total: number };
+    assert.equal(lines.total, 2);
   } finally {
     close();
   }
