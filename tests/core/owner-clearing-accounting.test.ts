@@ -25,8 +25,6 @@ function createAccountingTables(sqlite: ReturnType<typeof createTestDatabase>["s
   sqlite.run('ALTER TABLE "order" ADD COLUMN cogsSource TEXT');
   sqlite.run('ALTER TABLE "order" ADD COLUMN cogsAmountMyrCents INTEGER NOT NULL DEFAULT 0');
   sqlite.run('ALTER TABLE "order" ADD COLUMN fulfillmentModeSnapshot TEXT NOT NULL DEFAULT "AUTO"');
-  sqlite.run("CREATE TABLE supplierBinding (id INTEGER PRIMARY KEY, provider TEXT NOT NULL)");
-  sqlite.run("CREATE TABLE supplierOrder (id INTEGER PRIMARY KEY, orderId INTEGER NOT NULL, supplierBindingId INTEGER NOT NULL)");
 }
 
 test("company-to-owner clearing transfer is not a drawing and supplier top-up clears it into normal prepayment", async () => {
