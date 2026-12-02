@@ -138,7 +138,7 @@ import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigital
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
-type ContraAccount = { accountId: string; accountName: string; accountType: string };
+type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
 type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
 function todayKL() { return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }); }
@@ -159,6 +159,7 @@ const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
 
 const needsSource = computed(() => ["TRANSFER","EXCHANGE","SALE","SUPPLIER_TOPUP","FIAT_WITHDRAWAL","FEE"].includes(eventForm.eventType));
+const requiresSource = computed(() => needsSource.value && eventForm.eventType !== "FEE");
 const needsDestination = computed(() => ["OPENING_BALANCE","RECEIPT","TRANSFER","EXCHANGE","SALE"].includes(eventForm.eventType));
 const needsCounter = computed(() => ["OPENING_BALANCE","RECEIPT","FIAT_WITHDRAWAL"].includes(eventForm.eventType) || (eventForm.eventType === "FEE" && !eventForm.sourceAccountId));
 
@@ -197,7 +198,7 @@ async function saveAccount() {
 
 async function saveEvent() {
   if (!eventForm.quantity.trim()) { toast.error("请填写数量"); return; }
-  if (needsSource.value && !eventForm.sourceAccountId) { toast.error("请选择来源账户"); return; }
+  if (requiresSource.value && !eventForm.sourceAccountId) { toast.error("请选择来源账户"); return; }
   if (needsDestination.value && !eventForm.destinationAccountId) { toast.error("请选择目标账户"); return; }
   if (needsCounter.value && !eventForm.counterAccountId) { toast.error("请选择对应的会计账户"); return; }
   savingEvent.value = true;
