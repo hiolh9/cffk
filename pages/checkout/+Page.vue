@@ -18,7 +18,7 @@
           <template v-else-if="order">
             <dl class="grid grid-cols-2 gap-x-6 gap-y-5 text-sm sm:grid-cols-3">
               <div><dt class="text-xs text-muted-foreground">商品</dt><dd class="mt-1 font-medium">{{ order.productName }}</dd></div>
-              <div><dt class="text-xs text-muted-foreground">订单金额</dt><dd class="mt-1 font-medium">RM {{ order.amount }}</dd></div>
+              <div><dt class="text-xs text-muted-foreground">订单金额</dt><dd class="mt-1 font-medium">{{ orderAmountLabel(order) }}</dd></div>
               <div v-if="payableAmount !== null"><dt class="text-xs text-muted-foreground">扫码支付</dt><dd class="mt-1 font-medium">RM {{ formatCentsAsYuan(payableAmount) }}</dd></div>
               <div><dt class="text-xs text-muted-foreground">支付状态</dt><dd class="mt-1 font-medium">{{ paymentStatusLabel(order.paymentStatus) }}</dd></div>
             </dl>
@@ -57,6 +57,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
+import { formatMoneyFromDisplay, isStoreCurrency } from "@/lib/currency";
 import { getLocalOrderGroups } from "@/lib/local-orders";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onQueryOrder, onResumeOrderPayment, type PublicOrder } from "@/server/order/public.telefunc";
@@ -116,6 +117,7 @@ async function resumePayment() {
     error.value = "暂时无法生成支付二维码，请稍后再试。";
   } catch (cause) { error.value = userErrorMessage(cause, "暂时无法生成支付二维码，请稍后再试。"); } finally { resuming.value = false; }
 }
+function orderAmountLabel(record: PublicOrder) { return isStoreCurrency(record.currency) ? formatMoneyFromDisplay(record.amount, record.currency) : `${record.currency} ${record.amount}`; }
 function paymentStatusLabel(status: PublicOrder["paymentStatus"]) { return { UNPAID: "待支付", PAID: "已支付", FAILED: "支付失败" }[status]; }
 function isQrPaymentOrder(record: PublicOrder) { return record.paymentProvider === "PERPAY" || (record.paymentProvider === "ALIPAY" && record.paymentChannel === "face_to_face"); }
 function isPerpayQrPaymentOrder(record: PublicOrder) { return record.paymentProvider === "PERPAY"; }
