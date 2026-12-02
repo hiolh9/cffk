@@ -18,7 +18,7 @@ import {
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
 test("legacy supplier GL movements reconcile to Supplier Prepaid and the selected company bank without double counting journal-linked top-ups", async () => {
-  const { database, close } = createTestDatabase({ fullAccountingSchema: true });
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
   try {
     const bank = await createAccountingAccount(database, {
       accountType: "BANK",
