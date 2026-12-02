@@ -515,6 +515,8 @@ export async function createPersonalPurchase(
     receiptUrl?: string | null;
     notes?: string | null;
     isTaxDeductible: boolean;
+    paidBy?: "OWNER" | "BUSINESS";
+    bankAccountId?: string | null;
     createdBy?: string | null;
   },
 ) {
@@ -539,7 +541,26 @@ export async function createPersonalPurchase(
   const purchaseId = makeId("PP");
   const now = new Date();
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
-  const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const paidBy = input.paidBy === "BUSINESS" ? "BUSINESS" : "OWNER";
+  let fundingAccountId: string;
+  let fundingMemo: string;
+  if (paidBy === "BUSINESS") {
+    const bankAccountId = input.bankAccountId?.trim();
+    if (!bankAccountId) throw new Error("PERSONAL_PURCHASE_BANK_REQUIRED");
+    const [bank] = await db.select({
+      accountId: acctAccount.accountId,
+      accountType: acctAccount.accountType,
+      isActive: acctAccount.isActive,
+    }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+    if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+      throw new Error("PERSONAL_PURCHASE_BANK_INVALID");
+    }
+    fundingAccountId = bank.accountId;
+    fundingMemo = "Business bank paid supplier including MYR payment fee";
+  } else {
+    fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+    fundingMemo = "Owner personally paid supplier including MYR payment fee";
+  }
   const paymentFeeAccountId = paymentFeeMyr > 0
     ? await ensureSystemAccount(database, "SYS-PAYMENT-FEE")
     : null;
@@ -557,7 +578,7 @@ export async function createPersonalPurchase(
     .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
   if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
   const journalEntryId = makeId("JRN");
-  const description = `Personal-funded ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
+  const description = `${paidBy === "OWNER" ? "Owner-funded" : "Business-funded"} ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
   const statements = [
     database.prepare(
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -570,12 +591,13 @@ export async function createPersonalPurchase(
     ).bind(journalEntryId, paymentFeeAccountId, paymentFeeMyr, "MYR payment / currency conversion fee")] : []),
     database.prepare(
       "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
-    ).bind(journalEntryId, ownerAccountId, amountMyr, "Owner personally paid supplier including MYR payment fee"),
+    ).bind(journalEntryId, fundingAccountId, amountMyr, fundingMemo),
     ...(paymentFeeMyr > 0 ? [database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense_Personal_Advance', ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       makeId("GL"),
       input.purchaseDate.getTime(),
+      paidBy === "OWNER" ? "Expense_Personal_Advance" : "Expense",
       `MYR payment / currency conversion fee for ${supplierName} / ${source.invoiceNo || source.orderNo}`,
       journalEntryId,
       -paymentFeeMyr,
@@ -588,8 +610,8 @@ export async function createPersonalPurchase(
       "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       purchaseId, source.id, source.invoiceNo || source.orderNo, supplierName, purchaseOrderRef,
-      input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, "OWNER",
-      input.paymentChannel?.trim() || null, null, input.invoiceRef?.trim() || null,
+      input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy,
+      input.paymentChannel?.trim() || null, paidBy === "BUSINESS" ? input.bankAccountId!.trim() : null, input.invoiceRef?.trim() || null,
       input.receiptUrl?.trim() || null, input.notes?.trim() || null,
       input.isTaxDeductible ? 1 : 0, 0, null, now.getTime(), input.createdBy ?? null, now.getTime(),
     ),
@@ -608,6 +630,7 @@ export async function createPersonalPurchase(
     productAmountMyr,
     paymentFeeMyr,
     amountMyr,
+    paidBy,
   };
 }
 
