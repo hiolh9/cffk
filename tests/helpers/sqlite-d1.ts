@@ -60,25 +60,28 @@ class SqliteD1Statement {
   }
 }
 
-export function createTestDatabase() {
+export function createTestDatabase(options: { fullAccountingSchema?: boolean } = {}) {
   const sqlite = new Database(":memory:");
   sqlite.run("PRAGMA foreign_keys = ON");
-  for (const migrationName of [
+  const migrationNames = [
     "0000_initial.sql",
     "0001_flowery_doomsday.sql",
     "0002_glamorous_daimon_hellstrom.sql",
     "0003_normal_forge.sql",
     "0004_accounting_ledger.sql",
-    "0005_cogs_fx_split.sql",
-    "0014_optional_regional_currency.sql",
-    "0016_settlement_ledger.sql",
-    "0017_acct_refund_adjust.sql",
-    "0018_order_refund.sql",
-    "0019_general_ledger_pnl.sql",
-    "0031_accounting_accounts_journals.sql",
-    "0033_personal_purchase_myr_fee.sql",
+    ...(options.fullAccountingSchema ? [
+      "0005_cogs_fx_split.sql",
+      "0014_optional_regional_currency.sql",
+      "0016_settlement_ledger.sql",
+      "0017_acct_refund_adjust.sql",
+      "0018_order_refund.sql",
+      "0019_general_ledger_pnl.sql",
+      "0031_accounting_accounts_journals.sql",
+      "0033_personal_purchase_myr_fee.sql",
+    ] : []),
     "0035_supplier_validation_toggle.sql",
-  ]) {
+  ];
+  for (const migrationName of migrationNames) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));
     const migration = readFileSync(migrationPath, "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) {

@@ -56,7 +56,7 @@ test("rejects a fee that consumes the entire payment and mismatched MYR goods va
 
 
 test("the order-admin purchase path separates MYR fees from COGS and reimbursement retries are idempotent", async () => {
-  const { database, sqlite, close } = createTestDatabase();
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
   try {
     const now = Date.now();
     sqlite.query(
@@ -163,7 +163,7 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
 
 
 test("bank transfer retries use the source account and reference, and reject changed amounts", async () => {
-  const { database, sqlite, close } = createTestDatabase();
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
   try {
     const now = Date.now();
     for (const [accountId, accountName] of [
