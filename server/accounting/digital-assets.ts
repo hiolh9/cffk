@@ -351,6 +351,23 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     throw new Error("DIGITAL_ASSET_EVENT_TYPE_INVALID");
   }
 
+  const txHash = input.txHash?.trim() || null;
+  const externalRef = input.externalRef?.trim() || null;
+  if (txHash || (type === "SUPPLIER_TOPUP" && supplierReference)) {
+    const candidates = await db.select().from(acctDigitalAssetEvent)
+      .where(txHash ? eq(acctDigitalAssetEvent.txHash, txHash) : eq(acctDigitalAssetEvent.supplierReference, supplierReference!));
+    const duplicateEvent = candidates.find((row) =>
+      row.eventType === type
+      && row.sourceAccountId === (source?.accountId ?? null)
+      && row.destinationAccountId === (destination?.accountId ?? null)
+      && row.assetSymbol === assetSymbol
+      && row.network === network
+      && row.quantity === quantityValue
+      && (type !== "SUPPLIER_TOPUP" || row.supplierKey === (input.supplierKey || "moogold").trim().toLowerCase()),
+    );
+    if (duplicateEvent) throw new Error("DIGITAL_ASSET_EVENT_ALREADY_RECORDED");
+  }
+
   // Every wallet movement must be entered in chronological order. This keeps
   // historical FIFO lots stable rather than silently re-costing posted disposals.
   for (const accountId of new Set([source?.accountId, destination?.accountId].filter((id): id is string => Boolean(id)))) {
@@ -377,7 +394,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       eventId, input.eventDate.getTime(), type, source?.accountId ?? null, destination?.accountId ?? null, finalCounterAccountId,
       assetSymbol, network, quantityValue, destination?.assetSymbol ?? null, destination?.network ?? null,
       input.outputQuantity?.trim() || null, outputValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey,
-      supplierReference, input.externalRef?.trim() || null, input.txHash?.trim() || null, input.counterpartyAddress?.trim() || null,
+      supplierReference, externalRef, txHash, input.counterpartyAddress?.trim() || null,
       input.exchangeRateSource?.trim() || null, input.evidenceRef?.trim() || null, input.notes?.trim() || null,
       journalEntryId, now.getTime(), input.createdBy ?? null,
     ),
