@@ -87,12 +87,12 @@ test("percentage plus fixed payment fee is quoted and added to the customer tota
   method.fixedMinor = 40;
   method.feeBearer = "CUSTOMER";
   const region = config.regions.find((item) => item.code === "MY")!;
-  const [quote] = listPaymentQuotesForRegion({
+  const quote = listPaymentQuotesForRegion({
     config,
     region,
     listAmountMinor: 10_000,
     listCurrency: "MYR",
-  });
+  }).find((item) => item.methodKey === "hitpay_fpx");
   assert.equal(quote?.feeMinor, 220);
   assert.equal(quote?.chargeAmountMinor, 10_220);
 });
