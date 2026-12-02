@@ -29,6 +29,7 @@ export const acctDigitalAssetEvent = sqliteTable(
     outputNetwork: text("outputNetwork"),
     outputQuantity: text("outputQuantity"),
     outputValueMyr: real("outputValueMyr").notNull().default(0),
+    counterValueMyr: real("counterValueMyr").notNull().default(0),
     inputCostMyr: real("inputCostMyr").notNull().default(0),
     realisedGainLossMyr: real("realisedGainLossMyr").notNull().default(0),
     supplierKey: text("supplierKey"),
