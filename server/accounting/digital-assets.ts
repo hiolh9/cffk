@@ -234,6 +234,13 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_MYR_VALUE_REQUIRED");
     assetSymbol = destination!.assetSymbol!;
     network = destination!.network!;
+    if (type === "OPENING_BALANCE") {
+      const [existingOpening] = await db.select({ movementId: acctDigitalAssetMovement.movementId })
+        .from(acctDigitalAssetMovement)
+        .where(eq(acctDigitalAssetMovement.accountId, destination!.accountId))
+        .limit(1);
+      if (existingOpening) throw new Error("DIGITAL_ASSET_OPENING_ALREADY_RECORDED");
+    }
     assertFiatQuantityPrecision(destination!, quantity);
     counterValueMyr = type === "RECEIPT"
       ? amountCents(Number(input.counterValueMyr) > 0 ? Number(input.counterValueMyr) : outputValueMyr) / 100
@@ -271,7 +278,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     outputValueMyr = inputCostMyr;
     movementOut = { account: source!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
-    movementIn = { account: destination!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
+    movementIn = { account: destination!, asset: assetSymbol, network: destination!.network!, quantity: quantityValue, bookValueMyr: inputCostMyr };
     journalLines.push(
       { accountId: destination!.accountId, debit: inputCostMyr, credit: 0, memo: "Digital asset transferred in" },
       { accountId: source!.accountId, debit: 0, credit: inputCostMyr, memo: "Digital asset transferred out" },
@@ -398,21 +405,32 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
   const txHash = input.txHash?.trim() || null;
   const externalRef = input.externalRef?.trim() || null;
   const supplierRefForDuplicate = input.supplierReference?.trim() || null;
-  if (txHash || (type === "SUPPLIER_TOPUP" && supplierRefForDuplicate)) {
-    const candidates = await db.select().from(acctDigitalAssetEvent)
-      .where(txHash ? eq(acctDigitalAssetEvent.txHash, txHash) : eq(acctDigitalAssetEvent.supplierReference, supplierRefForDuplicate!));
-    const duplicateEvent = candidates.find((row) =>
-      row.eventType === type
-      && row.sourceAccountId === (source?.accountId ?? null)
-      && row.destinationAccountId === (destination?.accountId ?? null)
-      && row.assetSymbol === assetSymbol
-      && row.network === network
-      && row.quantity === quantityValue
-      && (type !== "RECEIPT" || Math.abs(Number(row.counterValueMyr) - counterValueMyr) < 0.005)
-      && (type !== "SUPPLIER_TOPUP" || row.supplierKey === (input.supplierKey || "moogold").trim().toLowerCase()),
-    );
-    if (duplicateEvent) throw new Error("DIGITAL_ASSET_EVENT_ALREADY_RECORDED");
+  const duplicateCandidates = new Map<string, typeof acctDigitalAssetEvent.$inferSelect>();
+  for (const [field, value] of [
+    ["txHash", txHash],
+    ["externalRef", externalRef],
+    ["supplierReference", type === "SUPPLIER_TOPUP" ? supplierRefForDuplicate : null],
+  ] as const) {
+    if (!value) continue;
+    const column = field === "txHash"
+      ? acctDigitalAssetEvent.txHash
+      : field === "externalRef"
+        ? acctDigitalAssetEvent.externalRef
+        : acctDigitalAssetEvent.supplierReference;
+    const matches = await db.select().from(acctDigitalAssetEvent).where(eq(column, value));
+    for (const row of matches) duplicateCandidates.set(row.eventId, row);
   }
+  const duplicateEvent = [...duplicateCandidates.values()].find((row) =>
+    row.eventType === type
+    && row.sourceAccountId === (source?.accountId ?? null)
+    && row.destinationAccountId === (destination?.accountId ?? null)
+    && row.assetSymbol === assetSymbol
+    && row.network === network
+    && row.quantity === quantityValue
+    && (type !== "RECEIPT" || Math.abs(Number(row.counterValueMyr) - counterValueMyr) < 0.005)
+    && (type !== "SUPPLIER_TOPUP" || row.supplierKey === (input.supplierKey || "moogold").trim().toLowerCase()),
+  );
+  if (duplicateEvent) throw new Error("DIGITAL_ASSET_EVENT_ALREADY_RECORDED");
 
   // Every wallet movement must be entered in chronological order. This keeps
   // historical FIFO lots stable rather than silently re-costing posted disposals.
