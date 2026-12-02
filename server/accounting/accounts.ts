@@ -300,7 +300,8 @@ export async function createBankTransfer(
     toBankAccountId: string;
     amountMyr: number;
     transferDate: Date;
-    reference?: string | null;
+    /** Required bank statement reference; used as the idempotency key for this source account. */
+    reference: string;
     notes?: string | null;
     createdBy?: string | null;
   },
@@ -308,9 +309,11 @@ export async function createBankTransfer(
   const fromId = input.fromBankAccountId.trim();
   const toId = input.toBankAccountId.trim();
   const amountMyr = round2(Number(input.amountMyr));
+  const reference = input.reference.trim();
   if (!fromId || !toId || fromId === toId) throw new Error("BANK_TRANSFER_ACCOUNTS_INVALID");
   if (!Number.isFinite(amountMyr) || amountMyr <= 0) throw new Error("BANK_TRANSFER_AMOUNT_INVALID");
   if (Number.isNaN(input.transferDate.getTime())) throw new Error("BANK_TRANSFER_DATE_INVALID");
+  if (!reference || reference.length > 200) throw new Error("BANK_TRANSFER_REFERENCE_REQUIRED");
 
   const db = createDrizzleDb(database);
   const [fromBank] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, fromId)).limit(1);
@@ -322,31 +325,55 @@ export async function createBankTransfer(
     throw new Error("BANK_TRANSFER_DESTINATION_INVALID");
   }
 
-  const transferId = makeId("BTR");
-  const journalEntryId = makeId("JRN");
-  await writeBalancedJournal(database, {
-    entryId: journalEntryId,
+  const sourceId = `${fromId}:${reference.toUpperCase()}`;
+  const result = await writeBalancedJournal(database, {
     entryDate: input.transferDate,
     sourceType: "BANK_TRANSFER",
-    sourceId: transferId,
-    description: input.reference?.trim()
-      ? `Bank transfer ${input.reference.trim()}`
-      : `Transfer from ${fromBank.accountName} to ${toBank.accountName}`,
+    sourceId,
+    description: `Bank transfer ${reference}`,
     createdBy: input.createdBy,
     lines: [
       { accountId: toId, debitMyr: amountMyr, memo: input.notes?.trim() || "Funds received into destination bank" },
       { accountId: fromId, creditMyr: amountMyr, memo: input.notes?.trim() || "Funds sent from source bank" },
     ],
   });
+
+  // Verify the stored payload after writeBalancedJournal returns too: on a
+  // concurrent retry it may find an entry created after our first request.
+  const [entry] = await db.select({
+    entryId: acctJournalEntry.entryId,
+    entryDate: acctJournalEntry.entryDate,
+  }).from(acctJournalEntry).where(and(
+    eq(acctJournalEntry.sourceType, "BANK_TRANSFER"),
+    eq(acctJournalEntry.sourceId, sourceId),
+  )).limit(1);
+  const lines = entry
+    ? await db.select().from(acctJournalLine).where(eq(acctJournalLine.entryId, entry.entryId))
+    : [];
+  const destinationLine = lines.find((line) => line.accountId === toId);
+  const sourceLine = lines.find((line) => line.accountId === fromId);
+  const matches = Boolean(
+    entry &&
+    entry.entryDate.getTime() === input.transferDate.getTime() &&
+    lines.length === 2 &&
+    destinationLine &&
+    sourceLine &&
+    Math.abs(Number(destinationLine.debitMyr) - amountMyr) < 0.009 &&
+    Number(destinationLine.creditMyr) === 0 &&
+    Math.abs(Number(sourceLine.creditMyr) - amountMyr) < 0.009 &&
+    Number(sourceLine.debitMyr) === 0
+  );
+  if (!matches || !entry) throw new Error("BANK_TRANSFER_REFERENCE_REUSED");
+
   return {
-    transferId,
-    journalEntryId,
+    transferId: sourceId,
+    journalEntryId: entry.entryId,
     fromBankAccountId: fromId,
     toBankAccountId: toId,
     amountMyr,
+    alreadyRecorded: result.alreadyRecorded,
   };
 }
-
 
 /**
  * Record business money transferred to the proprietor's personal account
@@ -641,45 +668,125 @@ export async function listPersonalPurchases(database: D1Database) {
 
 export async function reimbursePersonalPurchase(
   database: D1Database,
-  input: { purchaseId: string; bankAccountId: string; amountMyr: number; reimbursementDate: Date; reference?: string | null; createdBy?: string | null },
+  input: {
+    purchaseId: string;
+    bankAccountId: string;
+    amountMyr: number;
+    reimbursementDate: Date;
+    /** Required bank statement reference; prevents the same repayment being posted twice. */
+    reference: string;
+    createdBy?: string | null;
+  },
 ) {
   const db = createDrizzleDb(database);
   const amountMyr = round2(Number(input.amountMyr));
-  if (!Number.isFinite(amountMyr) || amountMyr <= 0) throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_AMOUNT_INVALID");
+  const reference = input.reference.trim();
+  if (!Number.isFinite(amountMyr) || amountMyr <= 0) {
+    throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_AMOUNT_INVALID");
+  }
+  if (Number.isNaN(input.reimbursementDate.getTime())) {
+    throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_DATE_INVALID");
+  }
+  if (!reference || reference.length > 200) {
+    throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_REFERENCE_REQUIRED");
+  }
+
   const [purchase] = await db.select().from(acctPersonalPurchase)
     .where(eq(acctPersonalPurchase.purchaseId, input.purchaseId)).limit(1);
   if (!purchase || purchase.paidBy !== "OWNER") throw new Error("PERSONAL_PURCHASE_NOT_FOUND");
-  const outstanding = round2(Number(purchase.amountMyr) - Number(purchase.reimbursementMyr || 0));
-  if (amountMyr > outstanding + 0.009) throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_EXCEEDS_OUTSTANDING");
-  const [bank] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, input.bankAccountId)).limit(1);
-  if (!bank || bank.accountType !== "BANK" || !bank.isActive) throw new Error("PERSONAL_PURCHASE_BANK_INVALID");
+
+  const [bank] = await db.select().from(acctAccount)
+    .where(eq(acctAccount.accountId, input.bankAccountId.trim())).limit(1);
+  if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+    throw new Error("PERSONAL_PURCHASE_BANK_INVALID");
+  }
+
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
-  const reimbursementId = makeId("PPR");
-  const journalEntryId = makeId("JRN");
-  const now = new Date();
+  const sourceId = `${bank.accountId}:${reference.toUpperCase()}`;
+  const [existing] = await db.select({
+    entryId: acctJournalEntry.entryId,
+    entryDate: acctJournalEntry.entryDate,
+    description: acctJournalEntry.description,
+  }).from(acctJournalEntry).where(and(
+    eq(acctJournalEntry.sourceType, "PERSONAL_PURCHASE_REIMBURSEMENT"),
+    eq(acctJournalEntry.sourceId, sourceId),
+  )).limit(1);
+
+  if (existing) {
+    const lines = await db.select().from(acctJournalLine)
+      .where(eq(acctJournalLine.entryId, existing.entryId));
+    const ownerLine = lines.find((line) => line.accountId === ownerAccountId);
+    const bankLine = lines.find((line) => line.accountId === bank.accountId);
+    const matches = Boolean(
+      existing.description.includes(purchase.purchaseId) &&
+      existing.entryDate.getTime() === input.reimbursementDate.getTime() &&
+      lines.length === 2 &&
+      ownerLine &&
+      bankLine &&
+      Math.abs(Number(ownerLine.debitMyr) - amountMyr) < 0.009 &&
+      Number(ownerLine.creditMyr) === 0 &&
+      Math.abs(Number(bankLine.creditMyr) - amountMyr) < 0.009 &&
+      Number(bankLine.debitMyr) === 0
+    );
+    if (!matches) throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_REFERENCE_REUSED");
+    const reimbursedMyr = round2(Number(purchase.reimbursementMyr || 0));
+    return {
+      reimbursementId: sourceId,
+      journalEntryId: existing.entryId,
+      reimbursedMyr,
+      outstandingMyr: round2(Number(purchase.amountMyr) - reimbursedMyr),
+      alreadyRecorded: true,
+    };
+  }
+
+  const outstanding = round2(Number(purchase.amountMyr) - Number(purchase.reimbursementMyr || 0));
+  if (amountMyr > outstanding + 0.009) {
+    throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_EXCEEDS_OUTSTANDING");
+  }
+
   const nextReimbursed = round2(Number(purchase.reimbursementMyr || 0) + amountMyr);
-  const description = `Reimburse owner for ${purchase.supplierName} / ${purchase.orderNo}`;
+  const description = `Reimburse owner for ${purchase.purchaseId} — ${purchase.supplierName} / ${purchase.orderNo} — ${reference}`;
+  const now = new Date();
+  const journalEntryId = makeId("JRN");
   const batchResult = await database.batch([
     database.prepare(
       "UPDATE acctPersonalPurchase SET reimbursementMyr = ?, reimbursedAt = ?, updatedAt = ? WHERE purchaseId = ? AND paidBy = 'OWNER' AND COALESCE(reimbursementMyr, 0) = ? AND amountMyr - COALESCE(reimbursementMyr, 0) >= ?",
     ).bind(
       nextReimbursed,
       nextReimbursed >= Number(purchase.amountMyr) - 0.009 ? input.reimbursementDate.getTime() : null,
-      now.getTime(), purchase.purchaseId, Number(purchase.reimbursementMyr || 0), amountMyr,
+      now.getTime(),
+      purchase.purchaseId,
+      Number(purchase.reimbursementMyr || 0),
+      amountMyr,
     ),
     database.prepare(
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) SELECT ?, ?, ?, ?, ?, ?, ? WHERE changes() = 1",
-    ).bind(journalEntryId, input.reimbursementDate.getTime(), "PERSONAL_PURCHASE_REIMBURSEMENT", reimbursementId, description, now.getTime(), input.createdBy ?? null),
+    ).bind(
+      journalEntryId,
+      input.reimbursementDate.getTime(),
+      "PERSONAL_PURCHASE_REIMBURSEMENT",
+      sourceId,
+      description,
+      now.getTime(),
+      input.createdBy ?? null,
+    ),
     database.prepare(
       "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, 0, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
-    ).bind(journalEntryId, ownerAccountId, amountMyr, input.reference?.trim() || "Clear owner current-account balance", journalEntryId),
+    ).bind(journalEntryId, ownerAccountId, amountMyr, `Clear owner current account — ${reference}`, journalEntryId),
     database.prepare(
       "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
-    ).bind(journalEntryId, bank.accountId, amountMyr, "Business bank reimbursement to owner", journalEntryId),
+    ).bind(journalEntryId, bank.accountId, amountMyr, `Business bank reimbursement — ${reference}`, journalEntryId),
   ]);
+
   const changed = batchResult[0]?.meta?.changes;
   if (typeof changed === "number" && changed !== 1) {
     throw new Error("PERSONAL_PURCHASE_REIMBURSEMENT_CONFLICT");
   }
-  return { reimbursementId, journalEntryId, reimbursedMyr: nextReimbursed, outstandingMyr: round2(Number(purchase.amountMyr) - nextReimbursed) };
+  return {
+    reimbursementId: sourceId,
+    journalEntryId,
+    reimbursedMyr: nextReimbursed,
+    outstandingMyr: round2(Number(purchase.amountMyr) - nextReimbursed),
+    alreadyRecorded: false,
+  };
 }

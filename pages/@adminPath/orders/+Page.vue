@@ -164,12 +164,12 @@
                       <p v-if="purchase.receiptUrl" class="mt-1 break-all text-muted-foreground">凭证：{{ purchase.receiptUrl }}</p>
                       <div v-if="purchase.paidBy === 'OWNER'" class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                         <span>已报销 RM {{ Number(purchase.reimbursementMyr).toFixed(2) }} · 未报销 RM {{ Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr)).toFixed(2) }}</span>
-                        <Button v-if="Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009" size="sm" variant="outline" :disabled="reimbursingPurchaseId === purchase.purchaseId || !reimbursementBankAccountId" @click="reimbursePurchase(purchase)">
+                        <Button v-if="Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009" size="sm" variant="outline" :disabled="reimbursingPurchaseId === purchase.purchaseId || !reimbursementBankAccountId || !reimbursementReference.trim()" @click="reimbursePurchase(purchase)">
                           {{ reimbursingPurchaseId === purchase.purchaseId ? '报销中...' : '全额报销' }}
                         </Button>
                       </div>
                     </div>
-                    <div v-if="detail.personalPurchases.some((purchase) => purchase.paidBy === 'OWNER' && Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009)" class="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                    <div v-if="detail.personalPurchases.some((purchase) => purchase.paidBy === 'OWNER' && Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009)" class="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
                       <Select :model-value="reimbursementBankAccountId || 'NONE'" @update:model-value="reimbursementBankAccountId = $event === 'NONE' ? '' : String($event)">
                         <SelectTrigger><SelectValue placeholder="选择报销付款银行" /></SelectTrigger>
                         <SelectContent>
@@ -177,7 +177,8 @@
                           <SelectItem v-for="bank in accountingBankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</SelectItem>
                         </SelectContent>
                       </Select>
-                      <span class="text-xs text-muted-foreground">报销会减少 Owner Current Account，不会再次计入成本。</span>
+                      <Input v-model="reimbursementReference" placeholder="本次公司银行转账流水参考编号（必填）" />
+                      <span class="text-xs text-muted-foreground sm:col-span-2">每次报销填写实际银行流水参考编号。相同银行和参考号重复提交会识别为同一笔，不会重复冲减 Owner Current Account。</span>
                     </div>
                   </div>
                   <p v-else class="text-sm text-muted-foreground">该订单尚未录入人工采购成本。</p>
@@ -299,6 +300,7 @@ const accountingBankAccounts = ref<Array<{ accountId: string; accountName: strin
 const savingPurchase = ref(false);
 const reimbursingPurchaseId = ref<string | null>(null);
 const reimbursementBankAccountId = ref("");
+const reimbursementReference = ref("");
 const purchaseForm = reactive({
   supplierName: "淘宝",
   supplierOrderRef: "",
@@ -401,6 +403,11 @@ async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases
     toast.error("请先选择公司付款银行");
     return;
   }
+  const reference = reimbursementReference.value.trim();
+  if (!reference) {
+    toast.error("请填写本次报销的银行流水参考编号");
+    return;
+  }
   const outstanding = Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr));
   if (outstanding <= 0) return;
   reimbursingPurchaseId.value = purchase.purchaseId;
@@ -410,7 +417,9 @@ async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases
       bankAccountId: reimbursementBankAccountId.value,
       amountMyr: outstanding,
       reimbursementDate: new Date().toISOString(),
+      reference,
     }));
+    reimbursementReference.value = "";
     toast.success("老板垫付款已从公司银行报销，未重复计入成本");
     if (detail.value) await showDetail(detail.value.order.id);
     await loadOrders();

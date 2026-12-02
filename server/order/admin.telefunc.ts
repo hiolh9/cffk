@@ -406,6 +406,7 @@ async function internalOnReimbursePersonalPurchase(input: {
   bankAccountId: string;
   amountMyr: number;
   reimbursementDate: string;
+  reference: string;
 }) {
   const { database, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
