@@ -3,6 +3,8 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { card, order, productSku, siteSetting } from "@/database/drizzle/schema";
 import { appError } from "@/lib/app-error";
 import { resolveCheckoutContextFromRequest } from "@/server/currency/resolve";
+import { parseRegionalPricesJson } from "@/lib/currency";
+import { isJsonFormEmail } from "@/lib/json-form-values";
 import { getHitpayRegionMethodByChannel } from "@/lib/region/hitpay";
 import { normalizeOrderEmail } from "@/lib/local-orders";
 import { reportUnexpectedServerError } from "@/server/error-handling";
@@ -101,6 +103,51 @@ export class PaymentFlowService {
     if (!provider) appError("PAYMENT_PROVIDER_NOT_AVAILABLE");
     const channel = input.paymentChannel ?? provider.channels[0];
     if (provider.channels.length > 0 && (!channel || !provider.channels.includes(channel))) appError("PAYMENT_CHANNEL_INVALID");
+
+    let unitPriceOverrideMinor: number | undefined;
+    if (provider.provider === "PAYMEGATE") {
+      const paymentCurrency = String(input.currency || "MYR").toUpperCase();
+      const paymegateConfig = JSON.parse(provider.configJson) as { currencies?: unknown };
+      if (!Array.isArray(paymegateConfig.currencies) || !paymegateConfig.currencies.includes(paymentCurrency)) {
+        appError("PAYMEGATE_CURRENCY_NOT_SUPPORTED");
+      }
+      if (input.contactType !== "EMAIL" || !isJsonFormEmail(String(input.contactValue ?? "").trim())) {
+        appError("PAYMEGATE_EMAIL_REQUIRED");
+      }
+
+      const requestContext = this.runtime as CheckoutRequestContext;
+      const [settings] = await createDrizzleDb(this.database)
+        .select({ regionsConfigJson: siteSetting.regionsConfigJson, defaultCurrency: siteSetting.defaultCurrency })
+        .from(siteSetting)
+        .where(eq(siteSetting.id, 1))
+        .limit(1);
+      const checkout = resolveCheckoutContextFromRequest({
+        request: requestContext.request,
+        regionsConfigJson: settings?.regionsConfigJson ?? null,
+      });
+      const isConfiguredFallback = checkout.region.priceFallback !== "HIDE"
+        && paymentCurrency === checkout.region.priceFallback;
+      if (paymentCurrency !== checkout.currency && !isConfiguredFallback) {
+        appError("PAYMEGATE_CURRENCY_NOT_AVAILABLE");
+      }
+
+      const [skuPrice] = await createDrizzleDb(this.database)
+        .select({ price: productSku.price, regionalPricesJson: productSku.regionalPricesJson })
+        .from(productSku)
+        .where(and(eq(productSku.id, input.productSkuId), eq(productSku.productId, input.productId), eq(productSku.status, "ACTIVE")))
+        .limit(1);
+      if (!skuPrice) appError("PRODUCT_SKU_NOT_AVAILABLE");
+      const baseCurrency = String(settings?.defaultCurrency || "MYR").toUpperCase();
+      const regionalPrices = parseRegionalPricesJson(skuPrice.regionalPricesJson);
+      unitPriceOverrideMinor = paymentCurrency === baseCurrency
+        ? skuPrice.price
+        : regionalPrices[paymentCurrency as keyof typeof regionalPrices];
+      if (!Number.isSafeInteger(unitPriceOverrideMinor) || (unitPriceOverrideMinor ?? 0) <= 0) {
+        appError("PAYMEGATE_REGIONAL_PRICE_REQUIRED");
+      }
+      input = { ...input, currency: paymentCurrency };
+    }
+
     const paymentFeeQuote = await resolveHitpayFeeQuote(
       this.database,
       { ...input, paymentChannel: channel },
@@ -117,7 +164,7 @@ export class PaymentFlowService {
       if (Number.isFinite(skuId) && skuId > 0) {
         const [sku] = await db.select({ price: productSku.price }).from(productSku).where(eq(productSku.id, skuId)).limit(1);
         if (sku) {
-          const baseAmount = Math.max(0, Number(sku.price) * qty);
+          const baseAmount = Math.max(0, (unitPriceOverrideMinor ?? Number(sku.price)) * qty);
           const customerFee = paymentFeeQuote?.feeBearer === "CUSTOMER"
             ? paymentFeeQuote.pricingMode === "ADD_PERCENT" || paymentFeeQuote.pricingMode === "ADD_PERCENT_FIXED"
               ? Math.ceil((baseAmount * Math.max(0, Math.floor(paymentFeeQuote.percentBps ?? 0))) / 10_000)
@@ -133,7 +180,7 @@ export class PaymentFlowService {
         }
       }
     }
-    const created = await createOrder(this.database, { ...input, paymentChannel: channel, paymentFeeQuote, allowPendingPayment: true } as CreateOrderInput, ownerUserId);
+    const created = await createOrder(this.database, { ...input, paymentChannel: channel, paymentFeeQuote, ...(unitPriceOverrideMinor !== undefined ? { unitPriceOverrideMinor } : {}), allowPendingPayment: true } as CreateOrderInput, ownerUserId);
     if (input.formValues && typeof input.formValues === "object" && Object.keys(input.formValues).length) {
   try {
     await this.database
@@ -166,7 +213,7 @@ export class PaymentFlowService {
       const site = await getSiteSettings(this.database);
       const urls = resolvePaymentUrls(provider.provider, site.siteUrl, config);
       const adapter = definition.createAdapter(config);
-      const result = await adapter.create({ orderNo: created.orderNo, amount: created.amount, subject: `订单 ${created.orderNo}`, email: input.contactType === "EMAIL" ? input.contactValue : undefined, channel, notifyUrl: urls.notifyUrl, returnUrl: paymentReturnUrl(urls.returnUrl, created.orderNo) });
+      const result = await adapter.create({ orderNo: created.orderNo, amount: created.amount, subject: `订单 ${created.orderNo}`, email: input.contactType === "EMAIL" ? input.contactValue : undefined, channel, currency: String(input.currency || "MYR").toUpperCase(), notifyUrl: urls.notifyUrl, returnUrl: paymentReturnUrl(urls.returnUrl, created.orderNo) });
       await repository.completeAttempt(attemptId, result.paymentOrderNo);
       await logs.writeBestEffort({ orderId: created.id, provider: provider.provider, orderNo: created.orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "CREATE", verifyStatus: "PENDING", payload: result });
       return { ...created, payment: result };
@@ -184,7 +231,7 @@ export class PaymentFlowService {
     if (!orderNo.trim() || !access) appError("ORDER_NOT_FOUND");
     const db = createDrizzleDb(this.database);
     const [record] = await db
-      .select({ id: order.id, orderNo: order.orderNo, amount: order.amount, quantity: order.quantity, productId: order.productId, productSkuId: order.productSkuId, deliveryType: order.deliveryTypeSnapshot, physicalStockReserved: order.physicalStockReserved, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel })
+      .select({ id: order.id, orderNo: order.orderNo, amount: order.amount, quantity: order.quantity, productId: order.productId, productSkuId: order.productSkuId, deliveryType: order.deliveryTypeSnapshot, physicalStockReserved: order.physicalStockReserved, paymentProvider: order.paymentProvider, paymentChannel: order.paymentChannel, currency: order.currency })
       .from(order)
       .where(and(eq(order.orderNo, orderNo.trim()), access, eq(order.status, "PENDING"), eq(order.paymentStatus, "UNPAID")))
       .limit(1);
@@ -211,7 +258,7 @@ export class PaymentFlowService {
       const config = JSON.parse(provider.configJson) as Record<string, unknown>;
       const site = await getSiteSettings(this.database);
       const urls = resolvePaymentUrls(provider.provider, site.siteUrl, config);
-      const payment = await definition.createAdapter(config).create({ orderNo: record.orderNo, amount: record.amount, subject: `订单 ${record.orderNo}`, channel: record.paymentChannel as PaymentChannel | undefined, notifyUrl: urls.notifyUrl, returnUrl: paymentReturnUrl(urls.returnUrl, record.orderNo) });
+      const payment = await definition.createAdapter(config).create({ orderNo: record.orderNo, amount: record.amount, subject: `订单 ${record.orderNo}`, channel: record.paymentChannel as PaymentChannel | undefined, currency: record.currency, notifyUrl: urls.notifyUrl, returnUrl: paymentReturnUrl(urls.returnUrl, record.orderNo) });
       await repository.completeAttempt(attemptId, payment.paymentOrderNo);
       await new PaymentLogService(this.database).writeBestEffort({ orderId: record.id, provider: provider.provider, orderNo: record.orderNo, paymentOrderNo: payment.paymentOrderNo, eventType: "RESUME", verifyStatus: "PENDING", payload: payment });
       return { orderNo: record.orderNo, amount: record.amount, paymentStatus: "UNPAID", payment };
