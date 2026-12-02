@@ -62,12 +62,12 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
     sqlite.query(
       `INSERT INTO "order" (
         "orderNo", "invoiceNo", "productNameSnapshot", "unitPrice", "quantity",
-        "amount", "currency", "paymentProvider", "deliveryTypeSnapshot", "status",
+        "amount", "paymentProvider", "deliveryTypeSnapshot", "status",
         "paymentStatus", "paidAt", "createdAt", "updatedAt"
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       "ORD-ACCOUNTING-TEST", "INV-ACCOUNTING-TEST", "Digital top-up", 10000, 1,
-      10000, "MYR", "ADMIN_MANUAL", "MANUAL", "PAID", "PAID", now, now, now,
+      10000, "ADMIN_MANUAL", "MANUAL", "PAID", "PAID", now, now, now,
     );
     const orderRow = sqlite.query(
       `SELECT id FROM "order" WHERE "orderNo" = ?`,

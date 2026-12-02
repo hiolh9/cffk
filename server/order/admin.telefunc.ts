@@ -422,7 +422,7 @@ async function internalOnReimbursePersonalPurchase(input: {
       actorUserId: adminUserId,
       action: "ACCT_PERSONAL_PURCHASE_REIMBURSE",
       entityType: "acctPersonalPurchase",
-      entityId: result.purchaseId,
+      entityId: input.purchaseId,
       after: result,
     });
     return result;
