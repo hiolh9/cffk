@@ -7,7 +7,8 @@ import { enforceSecurityRateLimit } from "@/server/security/rate-limit";
 import { assertStepUp } from "@/server/security/step-up";
 import { appError } from "@/lib/app-error";
 import { productSku, productV2, supplierAccount, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
-import { createSupplierAdapter } from "./providers/factory";
+import { createSupplierAdapter, createSupplierAdapterFromAccount } from "./providers/factory";
+import { MoogoldAdapter } from "./providers/moogold";
 import { loadSupplierCredentials, sealCredentials, credentialsConfigured } from "./credentials";
 import {
   normalizeLegacyProtocolVersion,
@@ -247,4 +248,45 @@ export const onTestSupplierAccount = telefuncAction(async (input: unknown) => {
     note: account.provider,
   });
   return result;
+});
+
+
+/**
+ * Create a MooGold USDT-TRC20 reload request. This returns a one-time
+ * deposit address only; Sparkpay never signs or broadcasts the transfer.
+ */
+export const onCreateMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string }) => {
+  const { database, db, adminUserId } = await requireAdminSecure();
+  const supplierAccountId = String(input?.supplierAccountId ?? "").trim();
+  const amountUsdt = String(input?.amountUsdt ?? "").trim();
+  if (!supplierAccountId || !/^(?:0|[1-9]\\d{0,9})(?:\\.\\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
+    appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  }
+  await assertStepUp(database, adminUserId);
+  const [account] = await db.select().from(supplierAccount)
+    .where(and(
+      eq(supplierAccount.id, supplierAccountId),
+      eq(supplierAccount.provider, "moogold"),
+      eq(supplierAccount.enabled, true),
+    )).limit(1);
+  if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  const result = await adapter.reloadBalance(amountUsdt);
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "MOOGOLD_CRYPTO_RELOAD_REQUEST_CREATED",
+    entityType: "supplierAccount",
+    entityId: account.id,
+    after: {
+      supplierOrderId: result.orderId,
+      amount: result.amount,
+      paymentMethod: result.paymentMethod,
+      network: result.network,
+      walletCurrency: result.walletCurrency,
+      paymentAddress: result.paymentAddress,
+    },
+    note: "Created MooGold reload request only; no blockchain transaction was sent.",
+  });
+  return { ...result, supplierAccountId: account.id, supplierAccountName: account.name };
 });
