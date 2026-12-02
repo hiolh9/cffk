@@ -48,7 +48,7 @@
             <option value="OPENING_BALANCE">期初余额</option><option value="RECEIPT">收到数字资产 / Paymegate 提现</option><option value="TRANSFER">钱包转账</option><option value="EXCHANGE">币币兑换</option><option value="SALE">卖币换 MYR</option><option value="SUPPLIER_TOPUP">USDT 充值供应商</option><option value="FIAT_WITHDRAWAL">Luno MYR 提现到银行</option><option value="FEE">手续费</option>
           </select>
         </div>
-        <div class="grid gap-1"><label class="text-xs font-medium">发生日期</label><Input v-model="eventForm.eventDate" type="date" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">发生日期</label><Input v-model="eventForm.eventDate" type="datetime-local" /></div>
         <div class="grid gap-1"><label class="text-xs font-medium">数量（转出 / 收到的原币）</label><Input v-model="eventForm.quantity" inputmode="decimal" placeholder="例如 25.50" /></div>
       </div>
 
@@ -113,10 +113,10 @@
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[1000px] text-sm">
-          <thead class="text-left text-muted-foreground"><tr><th class="py-2">日期</th><th>动作</th><th>来源</th><th>目标</th><th>资产 / 网络</th><th>数量</th><th class="text-right">MYR 估值</th><th>参考 / Tx Hash</th></tr></thead>
+          <thead class="text-left text-muted-foreground"><tr><th class="py-2">日期</th><th>动作</th><th>来源</th><th>目标</th><th>资产 / 网络</th><th>数量 / 网络变化</th><th class="text-right">MYR 估值</th><th>参考 / Tx Hash</th></tr></thead>
           <tbody>
             <tr v-for="e in events" :key="e.eventId" class="border-t align-top">
-              <td class="py-2 whitespace-nowrap">{{ e.eventDate.slice(0,10) }}</td><td>{{ eventLabel(e.eventType) }}</td><td>{{ e.sourceAccountName || "—" }}</td><td>{{ e.destinationAccountName || "—" }}</td><td>{{ e.assetSymbol }} / {{ e.network }}</td><td class="font-mono">{{ e.quantity }}<span v-if="e.outputQuantity"> → {{ e.outputQuantity }} {{ e.outputAssetSymbol }}</span></td><td class="text-right tabular-nums">{{ money(e.outputValueMyr || e.inputCostMyr) }}</td><td class="max-w-[240px] break-all font-mono text-xs">{{ e.txHash || e.externalRef || e.supplierReference || "—" }}</td>
+              <td class="py-2 whitespace-nowrap">{{ e.eventDate.slice(0,10) }}</td><td>{{ eventLabel(e.eventType) }}</td><td>{{ e.sourceAccountName || "—" }}</td><td>{{ e.destinationAccountName || "—" }}</td><td>{{ e.assetSymbol }} / {{ e.network }}</td><td class="font-mono">{{ e.quantity }}<span v-if="e.outputQuantity"> → {{ e.outputQuantity }} {{ e.outputAssetSymbol }} / {{ e.outputNetwork }}</span><span v-else-if="e.eventType === 'TRANSFER' && e.outputNetwork"> → {{ e.outputNetwork }}</span></td><td class="text-right tabular-nums">{{ money(e.outputValueMyr || e.inputCostMyr) }}</td><td class="max-w-[240px] break-all font-mono text-xs">{{ e.txHash || e.externalRef || e.supplierReference || "—" }}</td>
             </tr>
             <tr v-if="!events.length"><td colspan="8" class="py-6 text-center text-muted-foreground">暂无数字资产流水</td></tr>
           </tbody>
@@ -141,7 +141,8 @@ type AssetAccount = { accountId: string; accountName: string; providerKey: strin
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
 type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
-function todayKL() { return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }); }
+function localDateTime() { const date = new Date(); date.setMinutes(date.getMinutes() - date.getTimezoneOffset()); return date.toISOString().slice(0, 16); }
+function todayKL() { return localDateTime().slice(0, 10); }
 const accounts = ref<AssetAccount[]>([]);
 const contraAccounts = ref<ContraAccount[]>([]);
 const events = ref<AssetEvent[]>([]);
@@ -150,7 +151,7 @@ const loading = ref(false), savingAccount = ref(false), savingEvent = ref(false)
 const reloadResult = ref<null | { orderId: string; paymentAddress: string; amount: string; walletCurrency: string }>(null);
 const accountForm = reactive({ accountName: "", providerKey: "METAMASK", assetSymbol: "USDT", network: "TRC20", walletAddress: "", notes: "" });
 const eventForm = reactive({
-  eventType: "RECEIPT", eventDate: todayKL(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
+  eventType: "RECEIPT", eventDate: localDateTime(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
   outputQuantity: "", outputValueMyr: 0, assetSymbol: "USD", network: "OFFCHAIN", supplierKey: "moogold", supplierReference: "",
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
@@ -165,7 +166,7 @@ const needsCounter = computed(() => ["OPENING_BALANCE","RECEIPT","FIAT_WITHDRAWA
 
 function accountLabel(a: AssetAccount) { return [a.accountName, a.assetSymbol, a.network].filter(Boolean).join(" · "); }
 function money(v: number) { return Number(v || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
-function eventLabel(type: string) { return ({ OPENING_BALANCE:"期初余额", RECEIPT:"收到资产", TRANSFER:"钱包转账", EXCHANGE:"币币兑换", SALE:"出售换 MYR", SUPPLIER_TOPUP:"供应商充值", FIAT_WITHDRAWAL:"法币提现", FEE:"手续费" } as Record<string,string>)[type] || type; }
+function eventLabel(type: string) { return ({ OPENING_BALANCE:"期初余额", RECEIPT:"收到资产", TRANSFER:"钱包转账 / 跨链桥接", EXCHANGE:"币币兑换", SALE:"出售换 MYR", SUPPLIER_TOPUP:"供应商充值", FIAT_WITHDRAWAL:"法币提现", FEE:"手续费" } as Record<string,string>)[type] || type; }
 
 async function load() {
   loading.value = true;
@@ -204,7 +205,7 @@ async function saveEvent() {
   savingEvent.value = true;
   try {
     await runTelefunc(() => onCreateDigitalAssetEvent({
-      eventDate: eventForm.eventDate + "T12:00:00+08:00",
+      eventDate: new Date(eventForm.eventDate).toISOString(),
       eventType: eventForm.eventType as never,
       sourceAccountId: eventForm.sourceAccountId || null,
       destinationAccountId: eventForm.destinationAccountId || null,
