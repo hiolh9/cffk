@@ -600,7 +600,7 @@ export class MoogoldAdapter implements SupplierAdapter {
    */
   async reloadBalance(amountInput: string) {
     const amount = String(amountInput ?? "").trim();
-    if (!/^(?:0|[1-9]\\d{0,9})(?:\\.\\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
+    if (!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
       throw new SupplierDomainError("moogold_reload_amount_invalid", 400, "A positive USDT amount with at most 2 decimals is required");
     }
     const body = await this.reqFlat("user/reload_balance", {
@@ -612,10 +612,10 @@ export class MoogoldAdapter implements SupplierAdapter {
     const paymentAddress = pick(raw, ["payment_address", "paymentAddress", "address"]) ?? pick(isRec(body) ? body : {}, ["payment_address", "paymentAddress", "address"]);
     const returnedAmount = pick(raw, ["amount", "payable_amount", "payableAmount"]) ?? pick(isRec(body) ? body : {}, ["amount", "payable_amount", "payableAmount"]);
     const walletCurrency = (pick(raw, ["wallet_currency", "walletCurrency", "currency"]) ?? pick(isRec(body) ? body : {}, ["wallet_currency", "walletCurrency", "currency"]) ?? "").toUpperCase();
-    if (!orderId || !/^\\d+$/.test(orderId) || !paymentAddress || !/^T[1-9A-HJ-NP-Za-km-z]{25,36}$/.test(paymentAddress) || walletCurrency !== "USD" || !returnedAmount) {
+    if (!orderId || !/^\d+$/.test(orderId) || !paymentAddress || !/^T[1-9A-HJ-NP-Za-km-z]{25,36}$/.test(paymentAddress) || walletCurrency !== "USD" || !returnedAmount) {
       throw new SupplierDomainError("moogold_reload_response_invalid", 502, "MooGold reload order response is missing a valid order ID, TRON address, amount or wallet currency");
     }
-    const amountMatch = /^(\\d+(?:\\.\\d{1,2})?)\\s*USDT$/i.exec(returnedAmount.trim());
+    const amountMatch = /^(\d+(?:\.\d{1,2})?)\s*USDT$/i.exec(returnedAmount.trim());
     const normalizedRequested = Number(amount).toFixed(2);
     if (!amountMatch || Number(amountMatch[1]).toFixed(2) !== normalizedRequested) {
       throw new SupplierDomainError("moogold_reload_amount_mismatch", 502, "MooGold returned a reload amount that does not match the request");
