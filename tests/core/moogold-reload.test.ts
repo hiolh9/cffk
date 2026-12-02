@@ -57,6 +57,12 @@ test("MooGold reload rejects invalid amounts and mismatched provider amounts", a
     }), { status: 200, headers: { "content-type": "application/json" } }),
   });
 
-  await assert.rejects(() => adapter.reloadBalance("0"), /moogold_reload_amount_invalid/);
-  await assert.rejects(() => adapter.reloadBalance("10.00"), /moogold_reload_amount_mismatch/);
+  await assert.rejects(
+    () => adapter.reloadBalance("0"),
+    (error: unknown) => error instanceof Error && "code" in error && error.code === "moogold_reload_amount_invalid",
+  );
+  await assert.rejects(
+    () => adapter.reloadBalance("10.00"),
+    (error: unknown) => error instanceof Error && "code" in error && error.code === "moogold_reload_amount_mismatch",
+  );
 });
