@@ -228,7 +228,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     network = destination!.network!;
     assertFiatQuantityPrecision(destination!, quantity);
     counterValueMyr = type === "RECEIPT"
-      ? amountCents(Number(input.counterValueMyr ?? outputValueMyr)) / 100
+      ? amountCents(Number(input.counterValueMyr) > 0 ? Number(input.counterValueMyr) : outputValueMyr) / 100
       : outputValueMyr;
     if (counterValueMyr <= 0) throw new Error("DIGITAL_ASSET_COUNTER_VALUE_REQUIRED");
     realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(counterValueMyr));
@@ -481,6 +481,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     eventType: type,
     inputCostMyr,
     outputValueMyr,
+    counterValueMyr,
     realisedGainLossMyr,
     alreadyRecorded: false,
   };
@@ -553,7 +554,7 @@ export async function exportDigitalAssetEventsCsv(database: D1Database, from: Da
   for (const row of filtered) {
     lines.push([
       row.eventId, row.eventDate.toISOString(), row.eventType, row.sourceAccountId, row.destinationAccountId, row.counterAccountId,
-      row.assetSymbol, row.network, row.quantity, row.outputAssetSymbol, row.outputNetwork, row.outputQuantity, row.outputValueMyr,
+      row.assetSymbol, row.network, row.quantity, row.outputAssetSymbol, row.outputNetwork, row.outputQuantity, row.outputValueMyr, row.counterValueMyr,
       row.inputCostMyr, row.realisedGainLossMyr, row.supplierKey, row.supplierReference, row.externalRef, row.txHash,
       row.counterpartyAddress, row.exchangeRateSource, row.evidenceRef, row.notes,
     ].map(escape).join(","));
