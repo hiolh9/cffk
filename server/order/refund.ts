@@ -60,7 +60,7 @@ export async function refundAdminOrder(
     appError("SUPPLIER_ORDER_FULL_REFUND_REQUIRED");
   }
   const type = input.type === "VOID" ? "VOID" : "REFUND";
-  if (type === "VOID" && !isFull) appError("ACCT_REFUND_AMOUNT_INVALID");
+  if (type === "VOID" && (!isFull || alreadyMajor > 0)) appError("ACCT_REFUND_AMOUNT_INVALID");
   const orderIdKey = (record.invoiceNo || record.orderNo || "").trim();
   const [accountingSale] = orderIdKey
     ? await db.select({

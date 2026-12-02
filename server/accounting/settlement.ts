@@ -257,8 +257,10 @@ export async function createAcctSettlement(
     .where(inArray(acctSettlementOrder.orderId, orderIds));
   if (linked.length) throw new Error(`SETTLEMENT_ORDER_ALREADY_LINKED:${linked.map((l) => l.orderId).join(",")}`);
 
+  // Partial refunds recorded before payout have already reduced gateway clearing.
+  // Only the remaining net receivable is included in this payout's clearing amount.
   const totals = computeSettlementTotals({
-    revenuesMyr: sales.map((s) => s.revenueMyr),
+    revenuesMyr: sales.map((sale) => round2(Number(sale.revenueMyr) - Number(sale.refundMyr ?? 0))),
     bankReceivedMyr: input.bankReceivedMyr,
     gatewayFeeMyr: input.gatewayFeeMyr,
   });

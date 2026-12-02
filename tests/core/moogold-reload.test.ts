@@ -66,3 +66,23 @@ test("MooGold reload rejects invalid amounts and mismatched provider amounts", a
     (error: unknown) => error instanceof Error && "code" in error && error.code === "moogold_reload_amount_mismatch",
   );
 });
+
+
+test("MooGold user/balance is always reported as MYR even if legacy account settings say USD", async () => {
+  const adapter = new MoogoldAdapter({
+    baseUrl: "https://moogold.com",
+    partnerId: "partner-test",
+    secretKey: "secret-test",
+    currency: "USD",
+    currencyDecimals: 0,
+    fetcher: async () => new Response(JSON.stringify({ balance: "123.45" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  });
+  assert.deepEqual(await adapter.testConnection(), {
+    siteName: "MooGold",
+    balance: { amountMinor: "12345", currency: "MYR" },
+    raw: { balance: "123.45" },
+  });
+});

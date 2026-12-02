@@ -99,7 +99,7 @@
             <Input v-model="form.notes" placeholder="可选" />
           </div>
           <p class="text-xs text-muted-foreground">
-            已选 {{ selectedIds.length }} 笔 · Gross {{ previewGross.toFixed(2) }} · Realised FX
+            已选 {{ selectedIds.length }} 笔 · Net receivable after refunds {{ previewGross.toFixed(2) }} · Realised FX
             {{ previewRealised.toFixed(2) }}
           </p>
           <Button :disabled="saving || !selectedIds.length || !form.gatewayAccountId || !form.bankAccountId" @click="createSettlement">
@@ -287,6 +287,7 @@ type SaleRow = {
   originalAmount: number;
   transactionFxRate: number;
   revenueMyr: number;
+  refundMyr: number | null;
 };
 
 const unsettled = ref<SaleRow[]>([]);
@@ -343,7 +344,7 @@ const refundForm = reactive({
 });
 
 const previewGross = computed(() =>
-  unsettled.value.filter((r) => selectedIds.value.includes(r.orderId)).reduce((s, r) => s + Number(r.revenueMyr), 0),
+  unsettled.value.filter((r) => selectedIds.value.includes(r.orderId)).reduce((s, r) => s + Number(r.revenueMyr) - Number(r.refundMyr ?? 0), 0),
 );
 const previewRealised = computed(
   () => Number(form.bankReceivedMyr || 0) + Number(form.gatewayFeeMyr || 0) - previewGross.value,
