@@ -443,7 +443,41 @@ export async function createOwnerClearingTransfer(
       { accountId: bankId, creditMyr: amountMyr, memo: "Business bank transfer " + reference },
     ],
   });
-  return { transferId: sourceId, journalEntryId: result.entryId, amountMyr, alreadyRecorded: result.alreadyRecorded };
+
+  // Verify the journal after posting as well. Two concurrent requests can both
+  // pass the initial lookup; the source unique key ensures only one is stored,
+  // and this post-write check prevents a retry from accepting a different amount.
+  const [posted] = await db.select({ entryId: acctJournalEntry.entryId })
+    .from(acctJournalEntry)
+    .where(and(
+      eq(acctJournalEntry.sourceType, "OWNER_CLEARING_TRANSFER"),
+      eq(acctJournalEntry.sourceId, sourceId),
+    )).limit(1);
+  const postedLines = posted
+    ? await db.select().from(acctJournalLine).where(eq(acctJournalLine.entryId, posted.entryId))
+    : [];
+  const postedClearingLine = postedLines.find((line) => line.accountId === clearingAccountId);
+  const postedBankLine = postedLines.find((line) => line.accountId === bankId);
+  const postedMatches = Boolean(
+    posted &&
+    postedLines.length === 2 &&
+    postedClearingLine &&
+    postedBankLine &&
+    Math.abs(Number(postedClearingLine.debitMyr) - amountMyr) < 0.009 &&
+    Number(postedClearingLine.creditMyr) === 0 &&
+    Math.abs(Number(postedBankLine.creditMyr) - amountMyr) < 0.009 &&
+    Number(postedBankLine.debitMyr) === 0
+  );
+  if (!postedMatches || !posted) {
+    throw new Error("OWNER_CLEARING_TRANSFER_REFERENCE_REUSED");
+  }
+
+  return {
+    transferId: sourceId,
+    journalEntryId: posted.entryId,
+    amountMyr,
+    alreadyRecorded: result.alreadyRecorded,
+  };
 }
 
 export async function recordPaidSaleJournal(

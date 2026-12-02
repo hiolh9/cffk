@@ -78,6 +78,7 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
       "0019_general_ledger_pnl.sql",
       "0031_accounting_accounts_journals.sql",
       "0033_personal_purchase_myr_fee.sql",
+      "0036_digital_asset_ledger.sql",
     ] : []),
     "0035_supplier_validation_toggle.sql",
   ];
