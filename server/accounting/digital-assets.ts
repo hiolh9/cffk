@@ -37,7 +37,7 @@ function fromCents(value: number) {
   return Math.round(value) / 100;
 }
 
-function parseQuantity(value: string) {
+export function parseDigitalAssetQuantity(value: string) {
   const text = String(value ?? "").trim();
   const match = /^(\d{1,24})(?:\.(\d{1,18}))?$/.exec(text);
   if (!match) throw new Error("DIGITAL_ASSET_QUANTITY_INVALID");
@@ -46,7 +46,7 @@ function parseQuantity(value: string) {
   return units;
 }
 
-function quantityText(units: bigint) {
+export function formatDigitalAssetQuantity(units: bigint) {
   const whole = units / SCALE;
   const fraction = (units % SCALE).toString().padStart(18, "0").replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : whole.toString();
@@ -118,9 +118,9 @@ async function getLastMovementDate(db: ReturnType<typeof createDrizzleDb>, accou
   return row?.eventDate ?? null;
 }
 
-type FifoLot = { remaining: bigint; valueCents: bigint };
+export type DigitalAssetFifoLot = { remaining: bigint; valueCents: bigint };
 
-function consumeLots(lots: FifoLot[], wanted: bigint) {
+export function consumeDigitalAssetFifoLots(lots: DigitalAssetFifoLot[], wanted: bigint) {
   let remaining = wanted;
   let cost = 0n;
   for (const lot of lots) {
@@ -161,11 +161,11 @@ async function consumeFifo(
 
   const lots: FifoLot[] = [];
   for (const row of rows) {
-    const units = parseQuantity(row.quantity);
+    const units = parseDigitalAssetQuantity(row.quantity);
     if (row.direction === "IN") {
       lots.push({ remaining: units, valueCents: BigInt(amountCents(Number(row.bookValueMyr))) });
     } else {
-      consumeLots(lots, units);
+      consumeDigitalAssetFifoLots(lots, units);
     }
   }
   return fromCents(consumeLots(lots, quantity));
@@ -181,7 +181,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
   const db = createDrizzleDb(database);
   if (Number.isNaN(input.eventDate.getTime())) throw new Error("DIGITAL_ASSET_DATE_INVALID");
   const quantity = parseQuantity(input.quantity);
-  const quantityValue = quantityText(quantity);
+  const quantityValue = formatDigitalAssetQuantity(quantity);
   const type = input.eventType;
   const source = await getDigitalAccount(db, input.sourceAccountId);
   const destination = await getDigitalAccount(db, input.destinationAccountId);
