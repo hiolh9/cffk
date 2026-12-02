@@ -350,13 +350,12 @@ export async function createDigitalAssetEvent(database: D1Database, input: Event
       if (contra!.accountType !== "GATEWAY_CLEARING" || outputValueMyr <= 0) {
         throw new Error("DIGITAL_ASSET_FEE_ACCOUNT_INVALID");
       }
-      if (!input.outputQuantity) throw new Error("DIGITAL_ASSET_FEE_QUANTITY_REQUIRED");
       assetSymbol = validateSymbol(input.assetSymbol ?? "");
       network = validateNetwork(input.network ?? "OFFCHAIN");
       counterAccountId = contra!.accountId;
       const expenseId = await ensureSystemAccount(database, "SYS-PAYMENT-FEE");
       journalLines.push(
-        { accountId: expenseId, debit: outputValueMyr, credit: 0, memo: `Paymegate / gateway fee ${input.outputQuantity} ${assetSymbol}` },
+        { accountId: expenseId, debit: outputValueMyr, credit: 0, memo: `Paymegate / gateway fee ${quantityValue} ${assetSymbol}` },
         { accountId: contra!.accountId, debit: 0, credit: outputValueMyr, memo: "Gateway fee deducted from clearing balance" },
       );
     }
@@ -382,6 +381,9 @@ export async function createDigitalAssetEvent(database: D1Database, input: Event
   const supplierReference = type === "SUPPLIER_TOPUP" ? input.supplierReference?.trim() || null : null;
   const statements: D1PreparedStatement[] = [
     database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, 'DIGITAL_ASSET_EVENT', ?, ?, ?, ?)",
+    ).bind(journalEntryId, input.eventDate.getTime(), eventId, description.slice(0, 500), now.getTime(), input.createdBy ?? null),
+    database.prepare(
       "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       eventId, input.eventDate.getTime(), type, source?.accountId ?? null, destination?.accountId ?? null, finalCounterAccountId,
@@ -391,9 +393,6 @@ export async function createDigitalAssetEvent(database: D1Database, input: Event
       input.exchangeRateSource?.trim() || null, input.evidenceRef?.trim() || null, input.notes?.trim() || null,
       journalEntryId, now.getTime(), input.createdBy ?? null,
     ),
-    database.prepare(
-      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, 'DIGITAL_ASSET_EVENT', ?, ?, ?, ?)",
-    ).bind(journalEntryId, input.eventDate.getTime(), eventId, description.slice(0, 500), now.getTime(), input.createdBy ?? null),
     ...journalLines.map((line) => database.prepare(
       "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, ?, ?)",
     ).bind(journalEntryId, line.accountId, line.debit, line.credit, line.memo)),
