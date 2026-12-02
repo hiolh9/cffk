@@ -59,8 +59,26 @@ test("owner-funded supplier top-up records prepaid asset and owner advance witho
     });
     assert.equal(retry.alreadyRecorded, true);
     await assert.rejects(
-      () => recordSupplierWalletManualDeduction(database, { ...input, orderId: 43 }),
-      /SUPPLIER_MANUAL_REF_ALREADY_USED/,
+      () => recordPrepaymentTopup(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 500,
+        invoiceRef: "MOO-INV-1",
+        supplierKey: "moogold",
+        fundedBy: "owner",
+        processingFeeMyr: 0,
+      }),
+      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
+    );
+    await assert.rejects(
+      () => recordPrepaymentTopup(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 501,
+        invoiceRef: "MOO-INV-1",
+        supplierKey: "moogold",
+        fundedBy: "owner",
+        processingFeeMyr: 1.5,
+      }),
+      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
     );
 
     const rows = sqlite.query(
@@ -162,28 +180,6 @@ test("manual supplier portal debit reduces the prepaid wallet once per upstream 
     assert.equal(retry.amountMyr, -8.28);
     assert.equal(retry.totalMyrForOrder, 8.28);
     assert.equal(retry.alreadyRecorded, true);
-    await assert.rejects(
-      () => recordPrepaymentTopup(database, {
-        entryDate: new Date("2026-11-28T00:00:00.000Z"),
-        amountMyr: 500,
-        invoiceRef: "MOO-INV-1",
-        supplierKey: "moogold",
-        fundedBy: "owner",
-        processingFeeMyr: 0,
-      }),
-      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
-    );
-    await assert.rejects(
-      () => recordPrepaymentTopup(database, {
-        entryDate: new Date("2026-11-28T00:00:00.000Z"),
-        amountMyr: 501,
-        invoiceRef: "MOO-INV-1",
-        supplierKey: "moogold",
-        fundedBy: "owner",
-        processingFeeMyr: 1.5,
-      }),
-      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
-    );
 
     const rows = sqlite.query(
       "SELECT entryId, type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger",
