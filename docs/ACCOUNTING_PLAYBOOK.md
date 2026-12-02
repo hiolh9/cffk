@@ -224,7 +224,8 @@ MYR 账户必须使用 `FIAT` 网络。账户建立后，第一次录入真实�
 1. Paymegate 订单成功后，Sparkpay 原本的销售账会按订单 AUD/USD 和交易日汇率记录销售收入。
 2. 只有在 Paymegate Wallet / Payout 记录确认实际发出了多少 USDT/USDC，以及链上已到账后，才用「收到资产 / Paymegate 提现」登记。
 3. 目标选择实际钱包、资产和网络；对方会计账户选择对应的 Paymegate Clearing。
-4. 输入实际到账数量、按到账日可核实汇率换算的 MYR 账面价值，并保留 Paymegate payout reference、链上 Tx Hash 和截图。
+4. 输入实际到账数量、按到账日可核实汇率换算的「收到资产 MYR 估值」，并填写「冲减 Paymegate Clearing 的 MYR 账面金额」（按 Paymegate payout statement / 已扣网关手续费后的清算金额）。保留 Paymegate payout reference、链上 Tx Hash 和截图。
+5. 两个 MYR 金额不一定相等：收到币的公允价值记入钱包资产；Clearing 金额用于冲减网关应收余额。差额由系统记入已实现汇兑 / 数字资产损益，不重复记销售收入。清算账户余额不足时系统会拒绝这笔抵扣。
 
 这笔是「网关清算资产 → 钱包数字资产」的转移，不是第二次销售收入。
 
