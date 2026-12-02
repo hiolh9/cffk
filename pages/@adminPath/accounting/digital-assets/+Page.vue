@@ -15,7 +15,7 @@
         <div class="grid gap-1"><label class="text-xs font-medium">账户名称</label><Input v-model="accountForm.accountName" placeholder="例如 MetaMask 主钱包 - USDT" /></div>
         <div class="grid gap-1"><label class="text-xs font-medium">平台 / 保管方</label>
           <select v-model="accountForm.providerKey" class="h-9 rounded-md border bg-background px-3 text-sm">
-            <option value="PAYMEGATE">Paymegate</option><option value="METAMASK">MetaMask</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他</option>
+            <option value="PAYMEGATE">Paymegate</option><option value="METAMASK">MetaMask</option><option value="TRONLINK">TronLink</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他</option>
           </select>
         </div>
         <div class="grid gap-1"><label class="text-xs font-medium">资产代码</label><Input v-model="accountForm.assetSymbol" placeholder="USDT / USDC / ETH / MYR" /></div>
