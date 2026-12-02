@@ -259,7 +259,7 @@ export const onCreateMooGoldReload = telefuncAction(async (input: { supplierAcco
   const { database, db, adminUserId } = await requireAdminSecure();
   const supplierAccountId = String(input?.supplierAccountId ?? "").trim();
   const amountUsdt = String(input?.amountUsdt ?? "").trim();
-  if (!supplierAccountId || !/^(?:0|[1-9]\\d{0,9})(?:\\.\\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
+  if (!supplierAccountId || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
     appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   }
   await assertStepUp(database, adminUserId);
