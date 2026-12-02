@@ -52,10 +52,6 @@ function quantityText(units: bigint) {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
-function accountLabel(account: AccountRow) {
-  return `${account.accountName} · ${account.assetSymbol || account.currency}${account.network ? ` / ${account.network}` : ""}`;
-}
-
 function validateSymbol(value: string) {
   const normalized = value.trim().toUpperCase();
   if (!/^[A-Z0-9]{2,12}$/.test(normalized)) throw new Error("DIGITAL_ASSET_SYMBOL_INVALID");
@@ -190,17 +186,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Event
   const source = await getDigitalAccount(db, input.sourceAccountId);
   const destination = await getDigitalAccount(db, input.destinationAccountId);
   const counter = await getDigitalAccount(db, input.counterAccountId);
-
-  const nonDigitalCounter = input.counterAccountId
-    ? await getDigitalAccount(db, input.counterAccountId)
-    : null;
-  let contra: AccountRow | null = null;
-  if (input.counterAccountId && !nonDigitalCounter) {
-    const [row] = await db.select().from(acctAccount)
-      .where(and(eq(acctAccount.accountId, input.counterAccountId), eq(acctAccount.isActive, true)))
-      .limit(1);
-    contra = row ?? null;
-  }
+  const contra: AccountRow | null = counter && counter.accountType !== "DIGITAL_ASSET" ? counter : null;
   const assertContra = () => {
     if (!contra || contra.accountType === "DIGITAL_ASSET") throw new Error("DIGITAL_ASSET_COUNTER_ACCOUNT_INVALID");
   };
