@@ -185,8 +185,11 @@ function eventLabel(type: string) { return ({ OPENING_BALANCE:"期初余额", RE
 async function load() {
   loading.value = true;
   try {
-    const [ledger, accountResult, suppliers] = await Promise.all([
-      runTelefunc(() => onGetDigitalAssetLedger()),
+    // Load the ledger first: it ensures the system contra accounts exist.
+    // Only then fetch the account list so the first page load includes Owner Current
+    // and Supplier Prepaid in the contra-account selector.
+    const ledger = await runTelefunc(() => onGetDigitalAssetLedger());
+    const [accountResult, suppliers] = await Promise.all([
       runTelefunc(() => onListAcctAccounts()),
       runTelefunc(() => onListSupplierAccounts({ page: 1, pageSize: 50 })),
     ]);
