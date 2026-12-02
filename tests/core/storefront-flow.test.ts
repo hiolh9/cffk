@@ -3,7 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import type { Database } from "bun:sqlite";
 import { processOrderEvents } from "../../server/email/order-events.ts";
-import { createOrder, confirmOrderPayment, getOrderForQuery } from "../../server/order/service.ts";
+import { createOrder, confirmOrderPayment, getOrderForQuery, processPendingAutomaticDeliveries } from "../../server/order/service.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1.ts";
 
 type FlowIdentity = {
@@ -65,7 +65,12 @@ async function runStorefrontFlow(identity: FlowIdentity) {
   }, identity.ownerUserId);
   expect(created).toMatchObject({ amount: 1, originalAmount: 1000, discountAmount: 999, discountCode });
 
-  expect(await confirmOrderPayment(context.database, created.id)).toEqual({ outcome: "CONFIRMED" });
+  expect(await confirmOrderPayment(context.database, created.id)).toEqual({ outcome: "DELIVERY_PENDING" });
+  expect(await processPendingAutomaticDeliveries(context.database)).toEqual({
+    attempted: 1,
+    delivered: 1,
+    failed: 0,
+  });
   const order = context.sqlite.query("SELECT ownerUserId, status, paymentStatus, deliveryStatus, invoiceNo FROM `order` WHERE id = ?").get(created.id) as { ownerUserId: string | null; status: string; paymentStatus: string; deliveryStatus: string; invoiceNo: string | null };
   expect(order).toMatchObject({ ownerUserId: identity.ownerUserId, status: "DELIVERED", paymentStatus: "PAID", deliveryStatus: "DELIVERED" });
   expect(order.invoiceNo).toMatch(/^INV-\d{4}-\d{6}$/);

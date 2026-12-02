@@ -88,7 +88,6 @@ export async function fetchSupplierCatalog(
   pageSize = DEFAULT_PAGE_SIZE,
   forceRefresh = false,
   fixieUrl?: string,
-  runtime?: { fetcher?: typeof fetch; relayUrl?: string; relaySecret?: string },
 ) {
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
   const safePage = Math.max(1, page);
@@ -216,6 +215,7 @@ export async function syncSupplierSource(
   db: SupplierDb,
   source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
   fixieUrl?: string,
+  runtime?: { fetcher?: typeof fetch; relayUrl?: string; relaySecret?: string },
 ) {
   await ensureSyncSettings(db, { lastStartedAt: new Date(), lastStatus: "running", lastError: null });
   try {
