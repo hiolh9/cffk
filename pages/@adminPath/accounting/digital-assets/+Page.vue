@@ -1,0 +1,259 @@
+<template>
+  <section class="flex w-full flex-col gap-6">
+    <AdminPageHeader />
+    <div class="rounded-lg border bg-card p-4 text-sm">
+      <p class="font-semibold">用途与记账边界</p>
+      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会连接钱包私钥，也不会替你签名或广播链上交易。请先核对平台/链上凭证，再登记流水。</p>
+    </div>
+
+    <section class="rounded-xl border bg-card p-4 space-y-4">
+      <div>
+        <h2 class="text-base font-semibold">1. 账户 / 钱包</h2>
+        <p class="text-xs text-muted-foreground">每个账户代表一个平台或地址内的一种币及一种网络。例如 MetaMask · USDT · Ethereum 与 MetaMask · USDT · TRON 应分别建立。</p>
+      </div>
+      <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">账户名称</label><Input v-model="accountForm.accountName" placeholder="例如 MetaMask 主钱包 - USDT" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">平台 / 保管方</label>
+          <select v-model="accountForm.providerKey" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="PAYMEGATE">Paymegate</option><option value="METAMASK">MetaMask</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他</option>
+          </select>
+        </div>
+        <div class="grid gap-1"><label class="text-xs font-medium">资产代码</label><Input v-model="accountForm.assetSymbol" placeholder="USDT / USDC / ETH / MYR" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">网络</label><Input v-model="accountForm.network" placeholder="TRC20 / ETHEREUM / BASE / FIAT" /></div>
+        <div class="grid gap-1 md:col-span-2"><label class="text-xs font-medium">钱包地址 / 账户标识（可选）</label><Input v-model="accountForm.walletAddress" placeholder="0x… / T… / Luno account reference" /></div>
+        <div class="grid gap-1 md:col-span-3"><label class="text-xs font-medium">备注</label><Input v-model="accountForm.notes" placeholder="账户用途、归属及凭证说明" /></div>
+      </div>
+      <div class="flex flex-wrap gap-2"><Button :disabled="savingAccount" @click="saveAccount">{{ savingAccount ? "保存中..." : "创建数字资产账户" }}</Button><Button variant="outline" :disabled="loading" @click="load">刷新账户与流水</Button></div>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[700px] text-sm">
+          <thead class="text-left text-muted-foreground"><tr><th class="py-2">账户</th><th>平台</th><th>资产 / 网络</th><th>数量余额</th><th class="text-right">账面价值 (MYR)</th><th>地址</th></tr></thead>
+          <tbody>
+            <tr v-for="a in accounts" :key="a.accountId" class="border-t">
+              <td class="py-2 font-medium">{{ a.accountName }}</td><td>{{ a.providerKey }}</td><td>{{ a.assetSymbol }} / {{ a.network }}</td><td class="font-mono">{{ a.balanceQuantity }}</td><td class="text-right tabular-nums">{{ money(a.balanceMyr) }}</td><td class="max-w-[220px] truncate font-mono text-xs">{{ a.walletAddress || "—" }}</td>
+            </tr>
+            <tr v-if="!accounts.length"><td colspan="6" class="py-6 text-center text-muted-foreground">尚未建立数字资产账户</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="rounded-xl border bg-card p-4 space-y-4">
+      <div>
+        <h2 class="text-base font-semibold">2. 记录资金动作</h2>
+        <p class="text-xs text-muted-foreground">数量按代币实际精度录入；MYR 估值须根据交易当时的可核实价格 / 汇率填写。链上 Gas Fee 另记为一笔 FEE。</p>
+      </div>
+      <div class="grid gap-3 md:grid-cols-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">动作</label>
+          <select v-model="eventForm.eventType" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="OPENING_BALANCE">期初余额</option><option value="RECEIPT">收到数字资产 / Paymegate 提现</option><option value="TRANSFER">钱包转账</option><option value="EXCHANGE">币币兑换</option><option value="SALE">卖币换 MYR</option><option value="SUPPLIER_TOPUP">USDT 充值供应商</option><option value="FIAT_WITHDRAWAL">Luno MYR 提现到银行</option><option value="FEE">手续费</option>
+          </select>
+        </div>
+        <div class="grid gap-1"><label class="text-xs font-medium">发生日期</label><Input v-model="eventForm.eventDate" type="date" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">数量（转出 / 收到的原币）</label><Input v-model="eventForm.quantity" inputmode="decimal" placeholder="例如 25.50" /></div>
+      </div>
+
+      <div v-if="needsSource" class="grid gap-1 md:max-w-xl"><label class="text-xs font-medium">来源账户</label>
+        <select v-model="eventForm.sourceAccountId" class="h-9 rounded-md border bg-background px-3 text-sm"><option value="">选择来源账户</option><option v-for="a in accounts" :key="a.accountId" :value="a.accountId">{{ accountLabel(a) }}</option></select>
+      </div>
+      <div v-if="needsDestination" class="grid gap-1 md:max-w-xl"><label class="text-xs font-medium">目标数字资产账户</label>
+        <select v-model="eventForm.destinationAccountId" class="h-9 rounded-md border bg-background px-3 text-sm"><option value="">选择目标账户</option><option v-for="a in accounts" :key="a.accountId" :value="a.accountId">{{ accountLabel(a) }}</option></select>
+      </div>
+      <div v-if="needsCounter" class="grid gap-1 md:max-w-xl"><label class="text-xs font-medium">对方会计账户（例如 Paymegate Clearing / Luno MYR / 银行）</label>
+        <select v-model="eventForm.counterAccountId" class="h-9 rounded-md border bg-background px-3 text-sm"><option value="">选择会计账户</option><option v-for="a in contraAccounts" :key="a.accountId" :value="a.accountId">{{ a.accountName }} · {{ a.accountType }}</option></select>
+      </div>
+
+      <div v-if="eventForm.eventType === 'EXCHANGE' || eventForm.eventType === 'SALE'" class="grid gap-3 md:grid-cols-3 rounded-md bg-muted/40 p-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">实际收到数量</label><Input v-model="eventForm.outputQuantity" inputmode="decimal" placeholder="例如 24.98" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">实际收到价值 (MYR)</label><Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="成交金额或收到资产的 MYR 估值" /></div>
+        <p class="self-end text-xs text-muted-foreground md:col-span-1">SALE 的目标账户必须是 Luno MYR / FIAT 账户；EXCHANGE 的目标账户为收到的新币种及网络。</p>
+      </div>
+      <div v-if="eventForm.eventType === 'OPENING_BALANCE' || eventForm.eventType === 'RECEIPT' || eventForm.eventType === 'SUPPLIER_TOPUP'" class="grid gap-1 md:max-w-sm">
+        <label class="text-xs font-medium">{{ eventForm.eventType === 'SUPPLIER_TOPUP' ? '供应商预存入账价值 (MYR)' : '收到资产 / 期初资产价值 (MYR)' }}</label>
+        <Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="按发生日估值" />
+      </div>
+      <div v-if="eventForm.eventType === 'FEE' && !eventForm.sourceAccountId" class="grid gap-3 md:grid-cols-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">手续费币种</label><Input v-model="eventForm.assetSymbol" placeholder="USD / AUD / USDT" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">手续费网络 / 类型</label><Input v-model="eventForm.network" placeholder="OFFCHAIN / ETHEREUM / TRC20" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">手续费折合 MYR</label><Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" /></div>
+      </div>
+      <div v-if="eventForm.eventType === 'SUPPLIER_TOPUP'" class="grid gap-3 md:grid-cols-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">供应商</label><Input v-model="eventForm.supplierKey" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">MooGold Reload Order ID / 参考号</label><Input v-model="eventForm.supplierReference" /></div>
+        <p class="self-end text-xs text-muted-foreground">此动作会将 USDT 资产转入供应商预付款资产；不会立即计入 COGS。</p>
+      </div>
+      <div class="grid gap-3 md:grid-cols-2">
+        <div class="grid gap-1"><label class="text-xs font-medium">交易哈希 / 平台流水号</label><Input v-model="eventForm.txHash" placeholder="Blockchain Tx Hash 或 Paymegate / Luno reference" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">对方地址（可选）</label><Input v-model="eventForm.counterpartyAddress" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">估值来源</label><Input v-model="eventForm.exchangeRateSource" placeholder="Luno trade history / exchange receipt / quoted rate" /></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">凭证链接 / 文件编号</label><Input v-model="eventForm.evidenceRef" /></div>
+        <div class="grid gap-1 md:col-span-2"><label class="text-xs font-medium">备注</label><Input v-model="eventForm.notes" placeholder="例如链上确认数、成交单号、付款用途、相关订单号" /></div>
+      </div>
+      <div class="flex flex-wrap gap-2"><Button :disabled="savingEvent" @click="saveEvent">{{ savingEvent ? "记账中..." : "记录这笔数字资产流水" }}</Button><span class="self-center text-xs text-muted-foreground">所有登记都会生成审计记录及平衡的 MYR 分录。</span></div>
+    </section>
+
+    <section class="rounded-xl border bg-card p-4 space-y-4">
+      <div><h2 class="text-base font-semibold">3. 生成 MooGold USDT-TRC20 Reload 订单</h2><p class="text-xs text-muted-foreground">只向 MooGold 请求单次充值地址和应付金额。此步骤不会发送任何 USDT。请务必在外部钱包选择 TRON / TRC20 网络并核对地址、金额后自行转账。</p></div>
+      <div class="grid gap-3 md:grid-cols-3">
+        <div class="grid gap-1"><label class="text-xs font-medium">MooGold 供应商账户</label><select v-model="reloadForm.supplierAccountId" class="h-9 rounded-md border bg-background px-3 text-sm"><option value="">选择账户</option><option v-for="s in moogoldAccounts" :key="s.id" :value="s.id">{{ s.name }}</option></select></div>
+        <div class="grid gap-1"><label class="text-xs font-medium">充值金额 (USDT)</label><Input v-model="reloadForm.amountUsdt" inputmode="decimal" placeholder="例如 50.00" /></div>
+        <div class="flex items-end"><Button :disabled="creatingReload" @click="createReload">{{ creatingReload ? "请求中..." : "向 MooGold 创建充值订单" }}</Button></div>
+      </div>
+      <div v-if="reloadResult" class="rounded-md border p-3 space-y-2 text-sm">
+        <div class="flex flex-wrap gap-2 justify-between"><p class="font-semibold">充值订单已创建（尚未付款）</p><p class="font-mono">Order ID: {{ reloadResult.orderId }}</p></div>
+        <p>支付网络：<strong>TRON / TRC20</strong> · 应付：<strong>{{ reloadResult.amount }}</strong> · 钱包币种：{{ reloadResult.walletCurrency }}</p>
+        <div class="break-all rounded bg-muted p-2 font-mono text-xs">{{ reloadResult.paymentAddress }}</div>
+        <div class="flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="copy(reloadResult.paymentAddress)">复制充值地址</Button><Button size="sm" variant="outline" @click="copy(reloadResult.amount)">复制金额</Button><Button size="sm" variant="outline" @click="copy(reloadResult.orderId)">复制订单号</Button></div>
+        <p class="text-xs text-muted-foreground">转账并确认 MooGold 入账后，在上方「记录资金动作」选择「USDT 充值供应商」，填写实际转出数量、MYR 账面价值、Reload Order ID 及链上 Tx Hash。</p>
+      </div>
+    </section>
+
+    <section class="rounded-xl border bg-card p-4 space-y-3">
+      <div class="flex flex-wrap items-end justify-between gap-2"><div><h2 class="text-base font-semibold">4. 流水历史</h2><p class="text-xs text-muted-foreground">最多显示最近 300 笔。完整历史可按日期导出 CSV。</p></div>
+        <div class="flex flex-wrap items-end gap-2"><div class="grid gap-1"><label class="text-xs">开始</label><Input v-model="exportStart" type="date" /></div><div class="grid gap-1"><label class="text-xs">结束</label><Input v-model="exportEnd" type="date" /></div><Button size="sm" variant="outline" :disabled="exporting" @click="exportCsv">{{ exporting ? "导出中..." : "导出 CSV" }}</Button></div>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[1000px] text-sm">
+          <thead class="text-left text-muted-foreground"><tr><th class="py-2">日期</th><th>动作</th><th>来源</th><th>目标</th><th>资产 / 网络</th><th>数量</th><th class="text-right">MYR 估值</th><th>参考 / Tx Hash</th></tr></thead>
+          <tbody>
+            <tr v-for="e in events" :key="e.eventId" class="border-t align-top">
+              <td class="py-2 whitespace-nowrap">{{ e.eventDate.slice(0,10) }}</td><td>{{ eventLabel(e.eventType) }}</td><td>{{ e.sourceAccountName || "—" }}</td><td>{{ e.destinationAccountName || "—" }}</td><td>{{ e.assetSymbol }} / {{ e.network }}</td><td class="font-mono">{{ e.quantity }}<span v-if="e.outputQuantity"> → {{ e.outputQuantity }} {{ e.outputAssetSymbol }}</span></td><td class="text-right tabular-nums">{{ money(e.outputValueMyr || e.inputCostMyr) }}</td><td class="max-w-[240px] break-all font-mono text-xs">{{ e.txHash || e.externalRef || e.supplierReference || "—" }}</td>
+            </tr>
+            <tr v-if="!events.length"><td colspan="8" class="py-6 text-center text-muted-foreground">暂无数字资产流水</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from "vue";
+import { toast } from "vue-sonner";
+import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
+import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
+import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
+import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
+
+type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
+type ContraAccount = { accountId: string; accountName: string; accountType: string };
+type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
+
+function todayKL() { return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" }); }
+const accounts = ref<AssetAccount[]>([]);
+const contraAccounts = ref<ContraAccount[]>([]);
+const events = ref<AssetEvent[]>([]);
+const moogoldAccounts = ref<Array<{ id: string; name: string }>>([]);
+const loading = ref(false), savingAccount = ref(false), savingEvent = ref(false), creatingReload = ref(false), exporting = ref(false);
+const reloadResult = ref<null | { orderId: string; paymentAddress: string; amount: string; walletCurrency: string }>(null);
+const accountForm = reactive({ accountName: "", providerKey: "METAMASK", assetSymbol: "USDT", network: "TRC20", walletAddress: "", notes: "" });
+const eventForm = reactive({
+  eventType: "RECEIPT", eventDate: todayKL(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
+  outputQuantity: "", outputValueMyr: 0, assetSymbol: "USD", network: "OFFCHAIN", supplierKey: "moogold", supplierReference: "",
+  txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
+});
+const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
+const exportStart = ref(todayKL().slice(0,7) + "-01");
+const exportEnd = ref(todayKL());
+
+const needsSource = computed(() => ["TRANSFER","EXCHANGE","SALE","SUPPLIER_TOPUP","FIAT_WITHDRAWAL","FEE"].includes(eventForm.eventType));
+const needsDestination = computed(() => ["OPENING_BALANCE","RECEIPT","TRANSFER","EXCHANGE","SALE"].includes(eventForm.eventType));
+const needsCounter = computed(() => ["OPENING_BALANCE","RECEIPT","FIAT_WITHDRAWAL"].includes(eventForm.eventType) || (eventForm.eventType === "FEE" && !eventForm.sourceAccountId));
+
+function accountLabel(a: AssetAccount) { return [a.accountName, a.assetSymbol, a.network].filter(Boolean).join(" · "); }
+function money(v: number) { return Number(v || 0).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function eventLabel(type: string) { return ({ OPENING_BALANCE:"期初余额", RECEIPT:"收到资产", TRANSFER:"钱包转账", EXCHANGE:"币币兑换", SALE:"出售换 MYR", SUPPLIER_TOPUP:"供应商充值", FIAT_WITHDRAWAL:"法币提现", FEE:"手续费" } as Record<string,string>)[type] || type; }
+
+async function load() {
+  loading.value = true;
+  try {
+    const [ledger, accountResult, suppliers] = await Promise.all([
+      runTelefunc(() => onGetDigitalAssetLedger()),
+      runTelefunc(() => onListAcctAccounts()),
+      runTelefunc(() => onListSupplierAccounts({ page: 1, pageSize: 50 })),
+    ]);
+    accounts.value = ledger.accounts || [];
+    events.value = ledger.events || [];
+    contraAccounts.value = (accountResult.items || []).filter((a: ContraAccount) => a.isActive !== false && a.accountType !== "DIGITAL_ASSET").map((a: ContraAccount) => ({ accountId: a.accountId, accountName: a.accountName, accountType: a.accountType }));
+    moogoldAccounts.value = (suppliers.items || []).filter((a: { id: string; name: string; provider: string; enabled: boolean }) => a.provider === "moogold" && a.enabled).map((a: { id: string; name: string }) => ({ id: a.id, name: a.name }));
+    if (!reloadForm.supplierAccountId && moogoldAccounts.value.length) reloadForm.supplierAccountId = moogoldAccounts.value[0]!.id;
+  } catch (e) { toast.error(userErrorMessage(e, "读取数字资产账本失败")); }
+  finally { loading.value = false; }
+}
+
+async function saveAccount() {
+  if (!accountForm.accountName.trim() || !accountForm.assetSymbol.trim() || !accountForm.network.trim()) { toast.error("请填写账户名称、资产代码和网络"); return; }
+  savingAccount.value = true;
+  try {
+    await runTelefunc(() => onCreateDigitalAssetAccount({ ...accountForm }));
+    toast.success("数字资产账户已创建");
+    accountForm.accountName = ""; accountForm.walletAddress = ""; accountForm.notes = "";
+    await load();
+  } catch (e) { toast.error(userErrorMessage(e, "建立账户失败")); }
+  finally { savingAccount.value = false; }
+}
+
+async function saveEvent() {
+  if (!eventForm.quantity.trim()) { toast.error("请填写数量"); return; }
+  if (needsSource.value && !eventForm.sourceAccountId) { toast.error("请选择来源账户"); return; }
+  if (needsDestination.value && !eventForm.destinationAccountId) { toast.error("请选择目标账户"); return; }
+  if (needsCounter.value && !eventForm.counterAccountId) { toast.error("请选择对应的会计账户"); return; }
+  savingEvent.value = true;
+  try {
+    await runTelefunc(() => onCreateDigitalAssetEvent({
+      eventDate: eventForm.eventDate + "T12:00:00+08:00",
+      eventType: eventForm.eventType as never,
+      sourceAccountId: eventForm.sourceAccountId || null,
+      destinationAccountId: eventForm.destinationAccountId || null,
+      counterAccountId: eventForm.counterAccountId || null,
+      quantity: eventForm.quantity,
+      outputQuantity: eventForm.outputQuantity || null,
+      outputValueMyr: Number(eventForm.outputValueMyr) || 0,
+      assetSymbol: eventForm.assetSymbol,
+      network: eventForm.network,
+      supplierKey: eventForm.supplierKey,
+      supplierReference: eventForm.supplierReference,
+      externalRef: eventForm.txHash || "",
+      txHash: eventForm.txHash,
+      counterpartyAddress: eventForm.counterpartyAddress,
+      exchangeRateSource: eventForm.exchangeRateSource,
+      evidenceRef: eventForm.evidenceRef,
+      notes: eventForm.notes,
+    }));
+    toast.success("数字资产流水已记录");
+    eventForm.quantity = ""; eventForm.outputQuantity = ""; eventForm.outputValueMyr = 0; eventForm.txHash = ""; eventForm.supplierReference = ""; eventForm.notes = ""; eventForm.evidenceRef = "";
+    await load();
+  } catch (e) { toast.error(userErrorMessage(e, "数字资产流水记录失败")); }
+  finally { savingEvent.value = false; }
+}
+
+async function createReload() {
+  if (!reloadForm.supplierAccountId || !reloadForm.amountUsdt.trim()) { toast.error("请选择 MooGold 账户并填写 USDT 金额"); return; }
+  creatingReload.value = true; reloadResult.value = null;
+  try {
+    reloadResult.value = await runTelefunc(() => onCreateMooGoldReload({ ...reloadForm })) as typeof reloadResult.value;
+    toast.success("MooGold Reload 订单已创建，请核对 TRC20 收款信息");
+  } catch (e) { toast.error(userErrorMessage(e, "创建 MooGold Reload 失败")); }
+  finally { creatingReload.value = false; }
+}
+
+async function copy(value: string) {
+  try { await navigator.clipboard.writeText(value); toast.success("已复制"); }
+  catch { toast.error("复制失败，请手动选择文字"); }
+}
+
+async function exportCsv() {
+  exporting.value = true;
+  try {
+    const result = await runTelefunc(() => onExportDigitalAssetLedger({ startDate: exportStart.value, endDate: exportEnd.value }));
+    const url = URL.createObjectURL(new Blob([result.csv || ""], { type: "text/csv;charset=utf-8" }));
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `Sparkpay-digital-assets-${exportStart.value}-to-${exportEnd.value}.csv`; anchor.click(); URL.revokeObjectURL(url);
+    toast.success("数字资产流水 CSV 已导出");
+  } catch (e) { toast.error(userErrorMessage(e, "导出失败")); }
+  finally { exporting.value = false; }
+}
+
+onMounted(() => { void load(); });
+</script>
