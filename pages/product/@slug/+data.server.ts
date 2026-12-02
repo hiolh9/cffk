@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { siteSetting } from "@/database/drizzle/schema";
 import { getPublicProductDetail } from "@/server/catalog/public";
-import { getEnabledPaymentProviders } from "@/server/payment/config";
+import { getEnabledPaymentProvider, getEnabledPaymentProviders } from "@/server/payment/config";
 import { resolveCheckoutContext } from "@/server/currency/resolve";
 import { HITPAY_REGION_PAYMENT_METHODS } from "@/lib/region/hitpay";
 import { withServerDataErrorHandling } from "@/server/error-handling";
@@ -48,6 +48,46 @@ function hitpayMethodsFor(input: {
   });
 }
 
+function paymegateMethodsFor(input: {
+  region: ReturnType<typeof resolveCheckoutContext>["region"];
+  config: ReturnType<typeof resolveCheckoutContext>["config"];
+  provider: Awaited<ReturnType<typeof getEnabledPaymentProvider>> | null;
+  currency: string;
+}) {
+  if (!input.provider || input.provider.provider !== "PAYMEGATE" || input.provider.configStatus !== "valid") return [];
+  let currencies: string[] = [];
+  try {
+    const parsed = JSON.parse(input.provider.configJson) as { currencies?: unknown };
+    if (Array.isArray(parsed.currencies)) currencies = parsed.currencies.filter((value): value is string => typeof value === "string");
+  } catch { return []; }
+
+  const methods = [
+    { key: "paymegate_aud", currency: "AUD", label: "Visa / Mastercard / Google Pay (AUD)" },
+    { key: "paymegate_usd", currency: "USD", label: "Visa / Mastercard / Google Pay (USD)" },
+  ] as const;
+  return methods.flatMap((method) => {
+    if (method.currency !== input.currency || !currencies.includes(method.currency)) return [];
+    if (!input.region.paymentMethodKeys.includes(method.key)) return [];
+    const fee = input.config.paymentMethods.find((candidate) =>
+      candidate.key === method.key
+      && candidate.enabled
+      && candidate.chargeCurrency === input.currency
+      && (!candidate.regionCodes?.length || candidate.regionCodes.includes(input.region.code)),
+    );
+    if (!fee) return [];
+    return [{
+      key: method.key,
+      name: fee.label || method.label,
+      provider: "PAYMEGATE" as const,
+      currency: fee.chargeCurrency,
+      pricingMode: fee.pricingMode,
+      percentBps: fee.percentBps ?? 0,
+      fixedMinor: fee.fixedMinor ?? 0,
+      feeBearer: fee.feeBearer,
+    }];
+  });
+}
+
 export async function data(pageContext: {
   routeParams: { slug: string };
   headers?: HeaderBag;
@@ -67,20 +107,29 @@ export async function data(pageContext: {
 
     const paymentProviders = await getEnabledPaymentProviders(env.DB);
     const hitpayProvider = paymentProviders.find((provider) => provider.provider === "HITPAY");
+    const paymegateProvider = await getEnabledPaymentProvider(env.DB, "PAYMEGATE");
     let product = await getPublicProductDetail(env.DB, pageContext.routeParams.slug, checkout.currency);
     if (!product) throw render(404);
 
-    let paymentMethods = hitpayMethodsFor({
-      region: checkout.region,
-      config: checkout.config,
-      provider: hitpayProvider,
-      currency: product.currency,
-    });
+    let paymentMethods = [
+      ...hitpayMethodsFor({
+        region: checkout.region,
+        config: checkout.config,
+        provider: hitpayProvider,
+        currency: product.currency,
+      }),
+      ...paymegateMethodsFor({
+        region: checkout.region,
+        config: checkout.config,
+        provider: paymegateProvider,
+        currency: product.currency,
+      }),
+    ];
 
     // If a region's selected price currency has no configured HitPay method,
     // honour the administrator's region price fallback rather than showing a
     // checkout that cannot be paid. HIDE intentionally keeps methods hidden.
-    if (!paymentMethods.length && hitpayProvider && checkout.region.priceFallback !== "HIDE"
+    if (!paymentMethods.length && (hitpayProvider || paymegateProvider) && checkout.region.priceFallback !== "HIDE"
       && checkout.region.priceFallback !== product.currency) {
       const fallbackProduct = await getPublicProductDetail(
         env.DB,
@@ -88,12 +137,20 @@ export async function data(pageContext: {
         checkout.region.priceFallback,
       );
       if (fallbackProduct) {
-        const fallbackMethods = hitpayMethodsFor({
-          region: checkout.region,
-          config: checkout.config,
-          provider: hitpayProvider,
-          currency: fallbackProduct.currency,
-        });
+        const fallbackMethods = [
+          ...hitpayMethodsFor({
+            region: checkout.region,
+            config: checkout.config,
+            provider: hitpayProvider,
+            currency: fallbackProduct.currency,
+          }),
+          ...paymegateMethodsFor({
+            region: checkout.region,
+            config: checkout.config,
+            provider: paymegateProvider,
+            currency: fallbackProduct.currency,
+          }),
+        ];
         if (fallbackMethods.length) {
           product = fallbackProduct;
           paymentMethods = fallbackMethods;
