@@ -100,9 +100,8 @@ jobs:
         if: always()
         run: bunx vike build
 
-      - name: Run complete core suite (informational)
+      - name: Run complete core suite
         run: bun run test
-        continue-on-error: true
 
 
   baseline:

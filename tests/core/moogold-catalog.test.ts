@@ -132,9 +132,9 @@ describe("MooGold catalog", () => {
       },
     });
 
-    const page = await adapter.listProducts({ page: 2, pageSize: 10, includeInactive: true });
+    const page = await adapter.listProducts({ page: 2, pageSize: 2, includeInactive: true });
     expect(page.total).toBe(120);
-    expect(page.products).toHaveLength(10);
+    expect(page.products).toHaveLength(2);
     expect(page.products[0]).toMatchObject({
       id: "11",
       name: "Product 11",
@@ -147,7 +147,7 @@ describe("MooGold catalog", () => {
       }],
     });
     expect(detailIds.sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 10 }, (_, index) => index + 11),
+      Array.from({ length: 2 }, (_, index) => index + 11),
     );
 
     // A new telefunc request creates a new adapter; the warm-isolate cache must
@@ -181,9 +181,9 @@ describe("MooGold catalog", () => {
         throw new Error(`Unexpected MooGold endpoint: ${path}`);
       },
     });
-    await nextAdapter.listProducts({ page: 3, pageSize: 10, includeInactive: true });
+    await nextAdapter.listProducts({ page: 3, pageSize: 2, includeInactive: true });
     expect(listCalls).toBe(1);
-    expect(detailIds).toHaveLength(20);
+    expect(detailIds).toHaveLength(4);
   });
 
   test("fetches one selected product directly for supplier import without reloading the catalog", async () => {

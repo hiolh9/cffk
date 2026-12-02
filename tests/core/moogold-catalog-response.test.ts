@@ -88,6 +88,7 @@ describe("MooGold catalog response handling", () => {
     expect(result.total).toBe(1);
     expect(result.products[0]?.id).toBe("50-1");
     expect(result.warnings).toHaveLength(1);
+    expect(listCall).toBe(2);
     expect(result.warnings?.[0]).toContain("MooGold category 51");
     expect(result.warnings?.[0]).toContain("non-JSON content");
   });
