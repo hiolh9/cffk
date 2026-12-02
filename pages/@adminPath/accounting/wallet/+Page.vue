@@ -108,7 +108,7 @@
           </select>
         </label>
         <div class="flex items-end">
-          <button type="button" class="h-9 rounded-lg bg-brand px-3 text-sm font-medium text-white" :disabled="busy || refreshingMoogold || !moogoldSelectedAccountId" @click="refreshMoogoldReconciliation">
+          <button type="button" class="h-9 rounded-lg bg-brand px-3 text-sm font-medium text-white" :disabled="busy || refreshingMoogold || !moogoldSelectedAccountId || moogoldAccounts.length !== 1" @click="refreshMoogoldReconciliation">
             {{ refreshingMoogold ? "读取 MooGold 余额中..." : "刷新 API 余额并核对" }}
           </button>
         </div>
@@ -131,7 +131,8 @@
         </div>
       </div>
       <p v-if="!moogoldAccounts.length" class="text-xs text-muted-foreground">尚未配置可用的 MooGold 供应商账户。</p>
-      <p v-else-if="selectedMoogoldAccount && selectedMoogoldAccount.currency !== 'MYR'" class="text-xs text-muted-foreground">该账户仍有旧币种缓存，尚不能当作 MYR 显示。请刷新 API 余额以校正为 MYR。</p>
+      <p v-else-if="moogoldAccounts.length > 1" class="text-xs text-destructive">目前配置了多个 MooGold API 账户，但内部钱包账本按供应商代码 moogold 汇总，没有按 supplierAccount ID 分账。为避免把总账余额错误地与单一 API 账户比较，暂不计算差额。</p>
+      <p v-else-if="selectedMoogoldAccount && (selectedMoogoldAccount.currency !== 'MYR' || selectedMoogoldAccount.currencyDecimals !== 2)" class="text-xs text-muted-foreground">该账户仍有旧币种缓存，尚不能当作 MYR 显示。请刷新 API 余额以校正为 MYR。</p>
       <p v-else class="text-xs text-muted-foreground">刷新会调用所选账户的 MooGold user/balance API，并保存最新同步时间。API 余额单位固定为 MYR；这里不会再次换算成 USD。历史上使用 USD 设置的缓存值会在刷新前隐藏。</p>
     </section>
 
@@ -400,6 +401,10 @@ async function refreshMoogoldReconciliation() {
   const accountId = moogoldSelectedAccountId.value;
   if (!accountId) {
     toast.error("请先选择 MooGold 供应商账户");
+    return;
+  }
+  if (moogoldAccounts.value.length !== 1) {
+    toast.error("内部钱包账本目前按供应商汇总，配置多个 MooGold API 账户时不能逐账户核对");
     return;
   }
   refreshingMoogold.value = true;

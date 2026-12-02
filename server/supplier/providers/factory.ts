@@ -34,7 +34,8 @@ export function createSupplierAdapter(input: {
     return new MoogoldAdapter({
       ...input,
       // Explicit fetcher injection is for isolated tests only. Production always
-      // uses the signed Fly relay and never falls back to Cloudflare direct egress.
+      // uses the signed configured IPv6 relay (GCP in the current deployment) and
+      // never falls back to Cloudflare direct egress.
       fetcher: input.fetcher ?? createMoogoldRelayFetch(relayUrl!, relaySecret!),
       baseUrl: input.baseUrl || "https://moogold.com",
       partnerId: credentials.partnerId, secretKey: credentials.secretKey, categoryIds: credentials.categoryIds,
