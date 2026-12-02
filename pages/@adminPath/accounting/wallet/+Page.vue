@@ -49,6 +49,12 @@
             <option value="owner-clearing">公司资金已转入私人户口（使用 Owner Clearing）</option>
           </select>
         </label>
+        <label v-if="topup.fundedBy === 'company'" class="grid gap-1 text-sm sm:col-span-2">实际扣款的公司银行账户
+          <select v-model="topup.bankAccountId" class="h-9 rounded-md border bg-background px-2">
+            <option value="">选择实际扣款银行</option>
+            <option v-for="bank in bankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</option>
+          </select>
+        </label>
         <label class="grid gap-1 text-sm">付款渠道
           <select v-model="topup.channel" class="h-9 rounded-md border bg-background px-2">
             <option value="">（未指定）</option>
@@ -144,7 +150,7 @@ const clearingTransfer = reactive({
 type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
 
-const topup = reactive({ date: localDateToday(), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" | "owner-clearing" });
+const topup = reactive({ date: localDateToday(), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" | "owner-clearing", bankAccountId: "" });
 const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
@@ -195,6 +201,9 @@ async function loadAccountingAccounts() {
     if (!bankAccounts.value.some((item) => item.accountId === clearingTransfer.bankAccountId)) {
       clearingTransfer.bankAccountId = bankAccounts.value[0]?.accountId ?? "";
     }
+    if (!bankAccounts.value.some((item) => item.accountId === topup.bankAccountId)) {
+      topup.bankAccountId = bankAccounts.value[0]?.accountId ?? "";
+    }
   } catch {
     bankAccounts.value = [];
     ownerClearingBalanceMyr.value = 0;
@@ -230,6 +239,10 @@ async function saveOwnerClearingTransfer() {
 }
 
 async function saveTopup() {
+  if (topup.fundedBy === "company" && !topup.bankAccountId) {
+    toast.error("公司付款必须选择实际扣款的银行账户");
+    return;
+  }
   busy.value = true;
   try {
     await runTelefunc(
@@ -242,6 +255,7 @@ async function saveTopup() {
           processingFeeMyr: Number(topup.fee) || 0,
           paymentChannel: topup.channel || undefined,
           fundedBy: topup.fundedBy,
+          bankAccountId: topup.fundedBy === "company" ? topup.bankAccountId : undefined,
         }),
       { successMessage:
         topup.fundedBy === "owner"

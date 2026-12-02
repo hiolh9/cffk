@@ -1,4 +1,4 @@
-import { and, asc, eq, lt, desc, or, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gte, lt, desc, or, inArray, isNull } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
 import { order } from "@/database/drizzle/schema";
@@ -220,6 +220,56 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     return row.type === "Reimburse_Owner" ? balance - amount : balance + amount;
   }, 0));
 
+  // Legacy supplier-wallet activity is stored in acctGeneralLedger rather than
+  // journal lines. Bring only unjournaled rows into the Supplier Prepaid control
+  // account; crypto and Owner Clearing top-ups already have journals and must
+  // not be counted twice.
+  const supplierPrepaidAccount = accounts.find((account) => account.accountId === "SYS-SUPPLIER-PREPAID");
+  const supplierPrepaidFrom = supplierPrepaidAccount?.openingBalanceDate?.getTime();
+  const legacyPrepaidRows = await db.select({
+    type: acctGeneralLedger.type,
+    amountMyr: acctGeneralLedger.amountMyr,
+    entryDate: acctGeneralLedger.entryDate,
+  }).from(acctGeneralLedger).where(and(
+    isNull(acctGeneralLedger.journalEntryId),
+    inArray(acctGeneralLedger.type, [
+      "Prepayment", "Prepayment_Personal_Advance",
+      "Prepayment_Refund", "Prepayment_Consumption",
+    ]),
+    supplierPrepaidFrom !== undefined
+      ? gte(acctGeneralLedger.entryDate, new Date(supplierPrepaidFrom))
+      : undefined,
+    asOfDate ? lt(acctGeneralLedger.entryDate, asOfDate) : undefined,
+  ));
+  const legacySupplierPrepaidBalance = round2(legacyPrepaidRows.reduce((balance, row) => {
+    const amount = Math.abs(Number(row.amountMyr) || 0);
+    if (row.type === "Prepayment_Refund") return balance + amount;
+    if (row.type === "Prepayment_Consumption") return balance - amount;
+    return balance + amount;
+  }, 0));
+
+  // Older manual GL entries can identify the affected bank account directly.
+  // The signed amount convention is positive inflow / negative outflow.
+  const legacyBankRows = await db.select({
+    bankAccountId: acctGeneralLedger.bankAccountId,
+    amountMyr: acctGeneralLedger.amountMyr,
+    entryDate: acctGeneralLedger.entryDate,
+  }).from(acctGeneralLedger).where(and(
+    isNull(acctGeneralLedger.journalEntryId),
+    asOfDate ? lt(acctGeneralLedger.entryDate, asOfDate) : undefined,
+  ));
+  const legacyBankBalances = new Map<string, number>();
+  for (const row of legacyBankRows) {
+    const bankAccountId = row.bankAccountId;
+    if (!bankAccountId) continue;
+    const effectiveDate = effectiveDateByAccount.get(bankAccountId);
+    if (effectiveDate !== undefined && row.entryDate.getTime() < effectiveDate) continue;
+    legacyBankBalances.set(
+      bankAccountId,
+      round2((legacyBankBalances.get(bankAccountId) ?? 0) + Number(row.amountMyr || 0)),
+    );
+  }
+
   return accounts.map((account) => {
     const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CLEARING", "DIGITAL_ASSET", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
     const movement = netByAccount.get(account.accountId) ?? 0;
@@ -229,7 +279,9 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
       ...account,
       balanceMyr: round2(
         (openingIsEffective ? Number(account.openingBalanceMyr || 0) : 0) + signedMovement +
-        (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0),
+        (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0) +
+        (account.accountType === "SUPPLIER_PREPAID" ? legacySupplierPrepaidBalance : 0) +
+        (account.accountType === "BANK" ? (legacyBankBalances.get(account.accountId) ?? 0) : 0),
       ),
     };
   });

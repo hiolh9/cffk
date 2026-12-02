@@ -22,6 +22,7 @@ import { createAccountingAccount, createOwnerClearingTransfer, ensureSystemAccou
 export const onListAcctAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
   await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+  await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
   const items = await listAccountingAccounts(database);
   return { items };
 });
