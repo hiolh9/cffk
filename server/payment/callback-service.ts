@@ -48,7 +48,7 @@ export class PaymentCallbackService {
       && result.amount !== undefined
       && result.amount === record.amount
       && (!expectedCurrency || (result.currency !== undefined && result.currency.toUpperCase() === expectedCurrency))
-      && (provider !== "HITPAY" || (result.currency !== undefined && result.currency.toUpperCase() === String(record.currency).toUpperCase()))
+      && (!["HITPAY", "PAYMEGATE"].includes(provider) || (result.currency !== undefined && result.currency.toUpperCase() === String(record.currency).toUpperCase()))
       && record.paymentStatus !== "FAILED"
       && result.status === "PAID";
     if (!callbackMatches) {
@@ -66,6 +66,7 @@ export class PaymentCallbackService {
       paymentOrderNo: result.paymentOrderNo,
       status: result.status,
       amount: result.amount,
+      eventId: result.eventId,
       headers: input.headers,
     };
     const isFirstEvent = await claimPaymentWebhookEvent(this.database, webhookEvent);
