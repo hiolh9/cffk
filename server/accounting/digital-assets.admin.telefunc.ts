@@ -75,6 +75,7 @@ export const onCreateDigitalAssetEvent = telefuncAction(async (input: {
   quantity: string;
   outputQuantity?: string | null;
   outputValueMyr?: number;
+  counterValueMyr?: number;
   assetSymbol?: string;
   network?: string;
   supplierKey?: string;
@@ -100,6 +101,7 @@ export const onCreateDigitalAssetEvent = telefuncAction(async (input: {
     quantity: String(input.quantity ?? ""),
     outputQuantity: input.outputQuantity ?? null,
     outputValueMyr: Number(input.outputValueMyr ?? 0),
+    counterValueMyr: Number(input.counterValueMyr ?? 0),
     assetSymbol: input.assetSymbol,
     network: input.network,
     supplierKey: input.supplierKey,
