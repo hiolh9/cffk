@@ -17,6 +17,7 @@ CREATE TABLE acctDigitalAssetEvent (
   outputNetwork TEXT,
   outputQuantity TEXT,
   outputValueMyr REAL NOT NULL DEFAULT 0,
+  counterValueMyr REAL NOT NULL DEFAULT 0,
   inputCostMyr REAL NOT NULL DEFAULT 0,
   realisedGainLossMyr REAL NOT NULL DEFAULT 0,
   supplierKey TEXT,
