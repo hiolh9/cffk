@@ -46,6 +46,40 @@ test("owner-funded supplier top-up records prepaid asset and owner advance witho
     assert.equal(result.fundedBy, "owner");
     assert.equal(result.amountMyr, -500);
     assert.equal(result.ownerAdvanceIncreaseMyr, 501.5);
+    assert.equal(result.alreadyRecorded, false);
+    const retry = await recordPrepaymentTopup(database, {
+      entryDate: new Date("2026-11-28T00:00:00.000Z"),
+      amountMyr: 500,
+      invoiceRef: "MOO-INV-1",
+      supplierKey: "moogold",
+      fundedBy: "owner",
+      processingFeeMyr: 1.5,
+      paymentChannel: "tng",
+      createdBy: "admin-1",
+    });
+    assert.equal(retry.alreadyRecorded, true);
+    await assert.rejects(
+      () => recordPrepaymentTopup(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 500,
+        invoiceRef: "MOO-INV-1",
+        supplierKey: "moogold",
+        fundedBy: "owner",
+        processingFeeMyr: 0,
+      }),
+      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
+    );
+    await assert.rejects(
+      () => recordPrepaymentTopup(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 501,
+        invoiceRef: "MOO-INV-1",
+        supplierKey: "moogold",
+        fundedBy: "owner",
+        processingFeeMyr: 1.5,
+      }),
+      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
+    );
 
     const rows = sqlite.query(
       "SELECT type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger ORDER BY rowid",
@@ -81,6 +115,33 @@ test("supplier wallet refund is recorded as a positive prepaid asset credit and 
 
     assert.equal(result.type, "Prepayment_Refund");
     assert.equal(result.amountMyr, 42.75);
+    assert.equal(result.alreadyRecorded, false);
+    const retry = await recordSupplierWalletRefund(database, {
+      entryDate: new Date("2026-11-28T00:00:00.000Z"),
+      amountMyr: 42.75,
+      supplierKey: "moogold",
+      refundRef: "CREDIT-42",
+      description: "Refund for failed upstream order",
+      createdBy: "admin-1",
+    });
+    assert.equal(retry.alreadyRecorded, true);
+    await assert.rejects(
+      () => recordSupplierWalletRefund(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 43,
+        supplierKey: "moogold",
+        refundRef: "CREDIT-42",
+      }),
+      /SUPPLIER_WALLET_REFUND_REF_CONFLICT/,
+    );
+    await assert.rejects(
+      () => recordSupplierWalletRefund(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 10,
+        supplierKey: "moogold",
+      }),
+      /SUPPLIER_WALLET_REFUND_REFERENCE_REQUIRED/,
+    );
 
     const [row] = sqlite.query(
       "SELECT type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger",

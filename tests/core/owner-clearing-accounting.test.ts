@@ -18,6 +18,13 @@ function createAccountingTables(sqlite: ReturnType<typeof createTestDatabase>["s
   sqlite.run("CREATE TABLE acctJournalLine (lineId INTEGER PRIMARY KEY AUTOINCREMENT, entryId TEXT NOT NULL, accountId TEXT NOT NULL, debitMyr REAL NOT NULL DEFAULT 0, creditMyr REAL NOT NULL DEFAULT 0, memo TEXT)");
   sqlite.run("CREATE TABLE acctGeneralLedger (entryId TEXT PRIMARY KEY NOT NULL, entryDate INTEGER NOT NULL, type TEXT NOT NULL, description TEXT NOT NULL, bankAccountId TEXT, journalEntryId TEXT, amountMyr REAL NOT NULL, isTaxDeductible INTEGER NOT NULL DEFAULT 0, createdAt INTEGER NOT NULL, createdBy TEXT, updatedAt INTEGER NOT NULL)");
   sqlite.run("CREATE UNIQUE INDEX acctGeneralLedger_journalEntry_unique ON acctGeneralLedger(journalEntryId) WHERE journalEntryId IS NOT NULL");
+
+  // Account balances also reconcile supplier API wallet COGS from the supplier
+  // task ledger. This legacy test database uses the pre-COGS base schema, so
+  // add only the columns / empty join tables needed by that read-only query.
+  sqlite.run('ALTER TABLE "order" ADD COLUMN cogsSource TEXT');
+  sqlite.run('ALTER TABLE "order" ADD COLUMN cogsAmountMyrCents INTEGER NOT NULL DEFAULT 0');
+  sqlite.run('ALTER TABLE "order" ADD COLUMN fulfillmentModeSnapshot TEXT NOT NULL DEFAULT "AUTO"');
 }
 
 test("company-to-owner clearing transfer is not a drawing and supplier top-up clears it into normal prepayment", async () => {

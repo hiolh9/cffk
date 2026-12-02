@@ -244,7 +244,11 @@ async function persistSupplierDelivery(
     eq(order.paymentStatus, "PAID"),
     eq(order.fulfillmentSourceSnapshot, "SUPPLIER"),
   ));
-  await enqueueOrderEvent(database, task.orderId, "DELIVERY_SUCCESS");
+  await enqueueOrderEvent(database, {
+    eventKey: `delivery-success:supplier:${supplierOrderId}`,
+    orderId: task.orderId,
+    scene: "DELIVERY_SUCCESS",
+  });
 
   try {
     await applySupplierOrderCogs(database, {

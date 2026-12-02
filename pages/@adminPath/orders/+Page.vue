@@ -158,17 +158,18 @@
                           <p class="mt-1 text-muted-foreground">{{ formatDate(purchase.purchaseDate) }} · {{ purchase.paidBy === 'OWNER' ? '老板个人垫付' : '公司账户付款' }} · {{ purchase.paymentChannel || '未注明渠道' }}</p>
                         </div>
                         <p class="shrink-0 text-sm font-semibold tabular-nums">RM {{ Number(purchase.amountMyr).toFixed(2) }}</p>
+                        <p class="mt-1 w-full text-right text-xs text-muted-foreground">商品 RM {{ (Number(purchase.amountMyr) - Number(purchase.paymentFeeMyr || 0)).toFixed(2) }} · 手续费 RM {{ Number(purchase.paymentFeeMyr || 0).toFixed(2) }}</p>
                       </div>
                       <p class="mt-2 text-muted-foreground">{{ purchase.currency }} {{ Number(purchase.originalAmount).toFixed(2) }} × {{ Number(purchase.exchangeRateToMyr).toFixed(4) }} · 发票 {{ purchase.invoiceRef || '无' }} · {{ purchase.isTaxDeductible ? '税前可扣除' : '税务加回' }}</p>
                       <p v-if="purchase.receiptUrl" class="mt-1 break-all text-muted-foreground">凭证：{{ purchase.receiptUrl }}</p>
                       <div v-if="purchase.paidBy === 'OWNER'" class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-2">
                         <span>已报销 RM {{ Number(purchase.reimbursementMyr).toFixed(2) }} · 未报销 RM {{ Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr)).toFixed(2) }}</span>
-                        <Button v-if="Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009" size="sm" variant="outline" :disabled="reimbursingPurchaseId === purchase.purchaseId || !reimbursementBankAccountId" @click="reimbursePurchase(purchase)">
+                        <Button v-if="Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009" size="sm" variant="outline" :disabled="reimbursingPurchaseId === purchase.purchaseId || !reimbursementBankAccountId || !reimbursementReference.trim()" @click="reimbursePurchase(purchase)">
                           {{ reimbursingPurchaseId === purchase.purchaseId ? '报销中...' : '全额报销' }}
                         </Button>
                       </div>
                     </div>
-                    <div v-if="detail.personalPurchases.some((purchase) => purchase.paidBy === 'OWNER' && Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009)" class="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+                    <div v-if="detail.personalPurchases.some((purchase) => purchase.paidBy === 'OWNER' && Number(purchase.amountMyr) - Number(purchase.reimbursementMyr) > 0.009)" class="grid gap-2 rounded-md bg-muted/40 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center">
                       <Select :model-value="reimbursementBankAccountId || 'NONE'" @update:model-value="reimbursementBankAccountId = $event === 'NONE' ? '' : String($event)">
                         <SelectTrigger><SelectValue placeholder="选择报销付款银行" /></SelectTrigger>
                         <SelectContent>
@@ -176,7 +177,8 @@
                           <SelectItem v-for="bank in accountingBankAccounts" :key="bank.accountId" :value="bank.accountId">{{ bank.accountName }}</SelectItem>
                         </SelectContent>
                       </Select>
-                      <span class="text-xs text-muted-foreground">报销会减少 Owner Current Account，不会再次计入成本。</span>
+                      <Input v-model="reimbursementReference" placeholder="本次公司银行转账流水参考编号（必填）" />
+                      <span class="text-xs text-muted-foreground sm:col-span-2">每次报销填写实际银行流水参考编号。相同银行和参考号重复提交会识别为同一笔，不会重复冲减 Owner Current Account。</span>
                     </div>
                   </div>
                   <p v-else class="text-sm text-muted-foreground">该订单尚未录入人工采购成本。</p>
@@ -192,7 +194,8 @@
                         <SelectContent><SelectItem value="CNY">CNY 人民币</SelectItem><SelectItem value="MYR">MYR 马币</SelectItem><SelectItem value="USD">USD 美元</SelectItem></SelectContent>
                       </Select>
                       <Input v-model.number="purchaseForm.originalAmount" type="number" min="0" step="0.01" placeholder="供应商原币金额" />
-                      <Input v-model.number="purchaseForm.amountMyr" type="number" min="0" step="0.01" placeholder="实际支付 MYR（必填）" />
+                      <Input v-model.number="purchaseForm.amountMyr" type="number" min="0" step="0.01" placeholder="实际总扣款 MYR（含手续费）" />
+                      <Input v-model.number="purchaseForm.paymentFeeMyr" type="number" min="0" step="0.01" placeholder="其中 MYR 支付 / 换汇手续费（可填 0）" />
                       <Input v-model.number="purchaseForm.exchangeRateToMyr" type="number" min="0" step="0.0001" placeholder="实际汇率（可留空自动按 MYR/原币计算）" class="sm:col-span-2" />
                       <Select :model-value="purchaseForm.paidBy" @update:model-value="purchaseForm.paidBy = $event as 'OWNER' | 'BUSINESS'">
                         <SelectTrigger><SelectValue placeholder="付款方" /></SelectTrigger>
@@ -209,7 +212,7 @@
                       <Textarea v-model="purchaseForm.notes" rows="2" placeholder="备注，例如剪映会员开通账号或购买内容" class="sm:col-span-2" />
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                      <p class="text-xs text-muted-foreground">实际 MYR 扣款金额是成本主金额；CNY 与汇率用于留存采购换汇证据。</p>
+                      <p class="text-xs text-muted-foreground">实际总扣款 = 商品成本 + MYR 支付 / 换汇手续费；系统会将手续费单独记入费用，商品金额才进入 COGS。</p>
                       <Button size="sm" :disabled="savingPurchase" @click="savePersonalPurchase">{{ savingPurchase ? '保存中...' : '保存采购并记入成本' }}</Button>
                     </div>
                   </div>
@@ -297,6 +300,7 @@ const accountingBankAccounts = ref<Array<{ accountId: string; accountName: strin
 const savingPurchase = ref(false);
 const reimbursingPurchaseId = ref<string | null>(null);
 const reimbursementBankAccountId = ref("");
+const reimbursementReference = ref("");
 const purchaseForm = reactive({
   supplierName: "淘宝",
   supplierOrderRef: "",
@@ -305,6 +309,7 @@ const purchaseForm = reactive({
   originalAmount: 0,
   exchangeRateToMyr: 0,
   amountMyr: 0,
+  paymentFeeMyr: 0,
   paidBy: "OWNER" as "OWNER" | "BUSINESS",
   paymentChannel: "TNG",
   bankAccountId: "",
@@ -340,6 +345,7 @@ function resetPurchaseForm() {
     originalAmount: 0,
     exchangeRateToMyr: 0,
     amountMyr: 0,
+    paymentFeeMyr: 0,
     paidBy: "OWNER",
     paymentChannel: "TNG",
     bankAccountId: "",
@@ -353,8 +359,8 @@ function resetPurchaseForm() {
 async function savePersonalPurchase() {
   const current = detail.value;
   if (!current) return;
-  if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0) {
-    toast.error("请填写供应商、原币金额和实际 MYR 支付金额");
+  if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0 || Number(purchaseForm.paymentFeeMyr) < 0 || Number(purchaseForm.amountMyr) <= Number(purchaseForm.paymentFeeMyr)) {
+    toast.error("请填写供应商及金额，并确保总 MYR 扣款大于手续费");
     return;
   }
   if (purchaseForm.paidBy === "BUSINESS" && !purchaseForm.bankAccountId) {
@@ -372,6 +378,7 @@ async function savePersonalPurchase() {
       originalAmount: Number(purchaseForm.originalAmount),
       exchangeRateToMyr: Number(purchaseForm.exchangeRateToMyr) > 0 ? Number(purchaseForm.exchangeRateToMyr) : undefined,
       amountMyr: Number(purchaseForm.amountMyr),
+      paymentFeeMyr: Number(purchaseForm.paymentFeeMyr),
       paidBy: purchaseForm.paidBy,
       paymentChannel: purchaseForm.paymentChannel || undefined,
       bankAccountId: purchaseForm.paidBy === "BUSINESS" ? purchaseForm.bankAccountId : undefined,
@@ -396,6 +403,11 @@ async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases
     toast.error("请先选择公司付款银行");
     return;
   }
+  const reference = reimbursementReference.value.trim();
+  if (!reference) {
+    toast.error("请填写本次报销的银行流水参考编号");
+    return;
+  }
   const outstanding = Math.max(0, Number(purchase.amountMyr) - Number(purchase.reimbursementMyr));
   if (outstanding <= 0) return;
   reimbursingPurchaseId.value = purchase.purchaseId;
@@ -405,7 +417,9 @@ async function reimbursePurchase(purchase: NonNullable<Detail["personalPurchases
       bankAccountId: reimbursementBankAccountId.value,
       amountMyr: outstanding,
       reimbursementDate: new Date().toISOString(),
+      reference,
     }));
+    reimbursementReference.value = "";
     toast.success("老板垫付款已从公司银行报销，未重复计入成本");
     if (detail.value) await showDetail(detail.value.order.id);
     await loadOrders();

@@ -57,7 +57,7 @@ function mockSupplierPublicationRefresh(balance: string, stock: number) {
 
 describe("supplier import", () => {
   test("accounts for a verified payment received after an unpaid order was closed", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -67,7 +67,7 @@ describe("supplier import", () => {
       const result = await confirmOrderPayment(database, 1);
       await recordAcctSaleFromPaidOrder(database, 1);
 
-      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+      const paidOrder = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
         status: string;
         paymentStatus: string;
         deliveryStatus: string;
@@ -83,7 +83,7 @@ describe("supplier import", () => {
   });
 
   test("blocks customer checkout when an admin-disabled SKU is opened directly", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -104,7 +104,7 @@ describe("supplier import", () => {
   });
 
   test("records payment as an exception when supplier binding was disabled before payment", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -115,7 +115,7 @@ describe("supplier import", () => {
       const result = await confirmOrderPayment(database, 1);
       await recordAcctSaleFromPaidOrder(database, 1);
 
-      const [paidOrder] = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
+      const paidOrder = sqlite.query("SELECT status, paymentStatus, deliveryStatus FROM `order` WHERE id = 1").get() as {
         status: string;
         paymentStatus: string;
         deliveryStatus: string;
@@ -132,7 +132,7 @@ describe("supplier import", () => {
   });
 
   test("records a verified late payment as a closed exception after SKU deactivation", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'INACTIVE', 0, ?, ?)").run(now, now);
@@ -158,7 +158,8 @@ describe("supplier import", () => {
       }).from(acctSale).where(eq(acctSale.sourceOrderPk, 1));
 
       expect(paidOrder).toEqual({ status: "CLOSED", paymentStatus: "PAID", deliveryStatus: "FAILED" });
-      expect(sale).toMatchObject({ orderId: "ORDER-LATE-1", revenueMyr: 1 });
+      expect(sale?.revenueMyr).toBe(1);
+      expect(sale?.orderId).toMatch(/^INV-\d{4}-\d{6}$/);
       expect(sqlite.query("SELECT id FROM supplierOrder WHERE orderId = 1").all()).toHaveLength(0);
     } finally {
       close();
@@ -166,7 +167,7 @@ describe("supplier import", () => {
   });
 
   test("imports supplier SKUs as a draft with explicit fulfillment", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -199,7 +200,7 @@ describe("supplier import", () => {
   });
 
   test("persists distinct product and variation buyer fields when importing MooGold SKUs", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -313,7 +314,7 @@ describe("supplier import", () => {
   });
 
   test("allows publication when the supplier wallet balance is zero", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -336,7 +337,7 @@ describe("supplier import", () => {
   });
 
   test("checks supplier wallet balance when an order is placed", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -357,7 +358,7 @@ describe("supplier import", () => {
   });
 
   test("rejects publication when the upstream SKU is out of stock", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -375,7 +376,7 @@ describe("supplier import", () => {
   });
 
   test("publishes supplier products without local stock limits and creates supplier orders", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -400,7 +401,7 @@ describe("supplier import", () => {
   });
 
   test("re-import refreshes the existing supplier SKU without changing its local identity", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -422,7 +423,7 @@ describe("supplier import", () => {
   });
 
   test("imports multiple upstream SKUs into one local product across D1 insert chunks", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -460,7 +461,7 @@ describe("supplier import", () => {
   });
 
   test("bulk import reuses disabled bindings and deactivates SKUs that were not selected", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -523,7 +524,7 @@ describe("supplier import", () => {
   });
 
   test("rejects an import when the supplier source has no enabled account", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       await expect(importSupplierProduct(db, { ...source, productId: "product-1", skuIds: ["sku-1"], fixedMarkupMinor: "0", markupBps: 0, publish: false }, catalogProduct)).rejects.toMatchObject({ code: "SUPPLIER_SOURCE_NO_ACCOUNT" });

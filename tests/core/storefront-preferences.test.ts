@@ -14,8 +14,8 @@ describe("browser locale detection", () => {
     expect(detectBrowserLocale(["zh-MO"])).toBe("zh-TW");
   });
 
-  test("falls back to simplified Chinese for unsupported languages", () => {
-    expect(detectBrowserLocale(["fr-FR", "ja-JP"])).toBe("zh-CN");
-    expect(detectBrowserLocale([])).toBe("zh-CN");
+  test("falls back to English when browser preferences are unsupported", () => {
+    expect(detectBrowserLocale(["fr-FR", "ja-JP"])).toBe("en-US");
+    expect(detectBrowserLocale([])).toBe("en-US");
   });
 });

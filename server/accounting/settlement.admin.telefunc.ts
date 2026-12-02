@@ -22,6 +22,7 @@ import { createAccountingAccount, createOwnerClearingTransfer, ensureSystemAccou
 export const onListAcctAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
   await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+  await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
   const items = await listAccountingAccounts(database);
   return { items };
 });
@@ -380,11 +381,12 @@ export const onReimbursePersonalPurchase = telefuncAction(async (input: {
   bankAccountId: string;
   amountMyr: number;
   reimbursementDate: string;
-  reference?: string;
+  reference: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
   const reimbursementDate = new Date(input.reimbursementDate);
   if (Number.isNaN(reimbursementDate.getTime())) appError("DATE_INVALID");
+  if (!input.reference?.trim()) appError("VALIDATION_FAILED");
   try {
     const result = await reimbursePersonalPurchase(database, { ...input, reimbursementDate, createdBy: adminUserId });
     await writeAuditLog(database, {

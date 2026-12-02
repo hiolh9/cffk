@@ -274,6 +274,25 @@ async function ensurePaidOrderInvoiceNo(database: D1Database, orderId: number) {
   }
 }
 
+async function ensurePaidOrderQueue(
+  database: D1Database,
+  orderId: number,
+  fulfillmentSource: "LOCAL" | "SUPPLIER",
+  deliveryType: "CARD_AUTO" | "FIXED_CARD" | "MANUAL" | "EXPRESS" | "SUPPLIER",
+) {
+  const now = Date.now();
+  const statements: D1PreparedStatement[] = [];
+  if (fulfillmentSource === "LOCAL" && (deliveryType === "CARD_AUTO" || deliveryType === "FIXED_CARD")) {
+    statements.push(database.prepare(
+      "INSERT INTO automaticDeliveryJob (orderId, status, attemptCount, createdAt, updatedAt) SELECT id, 'PENDING', 0, ?, ? FROM `order` WHERE id = ? AND paymentStatus = 'PAID' ON CONFLICT(orderId) DO NOTHING",
+    ).bind(now, now, orderId));
+  }
+  statements.push(database.prepare(
+    "INSERT INTO orderEvent (eventKey, orderId, scene, status, attemptCount, availableAt, createdAt, updatedAt) SELECT 'order-paid:' || id, id, 'ORDER_PAID', 'PENDING', 0, ?, ?, ? FROM `order` WHERE id = ? AND paymentStatus = 'PAID' ON CONFLICT(eventKey) DO NOTHING",
+  ).bind(now, now, now, orderId));
+  await database.batch(statements);
+}
+
 export async function confirmOrderPayment(database: D1Database, orderId: number): Promise<PaymentConfirmationResult> {
   const db = createDrizzleDb(database);
   const [record] = await db.select({
@@ -297,6 +316,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
     if (record.status === "CLOSED" && record.deliveryStatus === "FAILED") {
       return { outcome: "PAYMENT_EXCEPTION", deliveryError: "PRODUCT_OR_SKU_DISABLED" };
     }
+    await ensurePaidOrderQueue(database, orderId, record.fulfillmentSource, record.deliveryType);
     if (record.fulfillmentSource === "SUPPLIER" && record.fulfillmentMode !== "MANUAL") {
       const supplierTask = await createSupplierOrder(database, orderId);
       if (!supplierTask?.id) {
@@ -450,17 +470,7 @@ export async function confirmOrderPayment(database: D1Database, orderId: number)
   }
   // ↑↑↑
 
-  
-  if (record.fulfillmentSource === "LOCAL" && (record.deliveryType === "CARD_AUTO" || record.deliveryType === "FIXED_CARD")) {
-    statements.push(database.prepare("INSERT INTO automaticDeliveryJob (orderId, status, attemptCount, createdAt, updatedAt) SELECT id, 'PENDING', 0, ?, ? FROM `order` WHERE id = ? AND paymentStatus = 'PAID' ON CONFLICT(orderId) DO NOTHING").bind(now, now, orderId));
-  }
-  statements.push(database.prepare("INSERT INTO orderEvent (eventKey, orderId, scene, status, attemptCount, availableAt, createdAt, updatedAt) SELECT 'order-paid:' || id, id, 'ORDER_PAID', 'PENDING', 0, ?, ?, ? FROM `order` WHERE id = ? AND paymentStatus = 'PAID' ON CONFLICT(eventKey) DO NOTHING").bind(now, now, now, orderId));
-  try {
-    await database.batch(statements);
-  } catch {
-    const [current] = await db.select({ paymentStatus: order.paymentStatus }).from(order).where(eq(order.id, orderId)).limit(1);
-    if (current?.paymentStatus !== "PAID") return { outcome: "NOT_PAYABLE" };
-  }
+  await ensurePaidOrderQueue(database, orderId, record.fulfillmentSource, record.deliveryType);
 
   if (record.fulfillmentSource === "SUPPLIER" && record.fulfillmentMode !== "MANUAL") {
     const supplierTask = await createSupplierOrder(database, orderId);

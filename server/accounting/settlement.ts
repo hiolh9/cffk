@@ -34,6 +34,31 @@ function majorFromCents(cents: number, currency: string): number {
   return decimals === 0 ? cents : cents / 100;
 }
 
+export function computeRefundRevenueReversalMyr(input: {
+  saleRevenueMyr: number;
+  originalAmount: number;
+  alreadyRefundedMyr: number;
+  refundAmountMajor: number;
+  isFull: boolean;
+}) {
+  const revenue = round2(Number(input.saleRevenueMyr));
+  const originalAmount = Number(input.originalAmount);
+  const alreadyRefunded = round2(Number(input.alreadyRefundedMyr));
+  const refundAmount = Number(input.refundAmountMajor);
+  const remaining = round2(revenue - alreadyRefunded);
+  if (
+    !Number.isFinite(revenue) || revenue <= 0 ||
+    !Number.isFinite(originalAmount) || originalAmount <= 0 ||
+    !Number.isFinite(alreadyRefunded) || alreadyRefunded < 0 ||
+    !Number.isFinite(refundAmount) || refundAmount <= 0 ||
+    remaining <= 0
+  ) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  if (input.isFull) return remaining;
+  const reversal = round2(revenue * refundAmount / originalAmount);
+  if (reversal <= 0 || reversal > remaining + 0.009) throw new Error("ACCT_REFUND_AMOUNT_INVALID");
+  return Math.min(remaining, reversal);
+}
+
 export function computePaidRevenueMyr(amountMinor: number, currency: string, rateToMyr: number): number {
   if (!Number.isFinite(amountMinor) || amountMinor < 0) throw new Error("ACCOUNTING_AMOUNT_INVALID");
   if (!Number.isFinite(rateToMyr) || rateToMyr <= 0) throw new Error("ACCOUNTING_FX_RATE_INVALID");
@@ -232,8 +257,10 @@ export async function createAcctSettlement(
     .where(inArray(acctSettlementOrder.orderId, orderIds));
   if (linked.length) throw new Error(`SETTLEMENT_ORDER_ALREADY_LINKED:${linked.map((l) => l.orderId).join(",")}`);
 
+  // Partial refunds recorded before payout have already reduced gateway clearing.
+  // Only the remaining net receivable is included in this payout's clearing amount.
   const totals = computeSettlementTotals({
-    revenuesMyr: sales.map((s) => s.revenueMyr),
+    revenuesMyr: sales.map((sale) => round2(Number(sale.revenueMyr) - Number(sale.refundMyr ?? 0))),
     bankReceivedMyr: input.bankReceivedMyr,
     gatewayFeeMyr: input.gatewayFeeMyr,
   });
@@ -346,7 +373,7 @@ export async function markAcctSaleRefundOrVoid(
     .limit(1);
 
   const now = new Date();
-  const status = input.type === "VOID" ? "Voided" : "Refunded";
+  const status = input.type === "VOID" ? "Voided" : cumulativeRefundMyr >= Number(sale.revenueMyr) - 0.009 ? "Refunded" : "Success";
   const saleRevenueAccountId = await ensureSystemAccount(database, "SYS-SALES-REVENUE");
   const fxLossAccountId = await ensureSystemAccount(database, "SYS-FX-LOSS");
   const gatewayAccountId = link?.gatewayAccountId

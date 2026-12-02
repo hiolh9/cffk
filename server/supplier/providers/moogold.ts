@@ -586,8 +586,9 @@ export class MoogoldAdapter implements SupplierAdapter {
     return {
       siteName: "MooGold",
       balance: {
-        amountMinor: decimalToMinor(money(amount), this.input.currencyDecimals),
-        currency: this.input.currency,
+        // MooGold's supplier wallet balance endpoint is always denominated in MYR.
+        amountMinor: decimalToMinor(money(amount), 2),
+        currency: "MYR",
       },
       raw: body,
     };
@@ -1082,8 +1083,11 @@ export class MoogoldAdapter implements SupplierAdapter {
         if (transientUpstreamFailure) {
           // A rate-limit or transport failure is likely to affect the next
           // categories too. Stop the refresh and reuse stale IDs where possible.
-          for (const pendingCategoryId of ids.slice(index + 1)) failedCategories.add(pendingCategoryId);
-          warnings.push("Stopped the remaining category requests after a temporary MooGold upstream failure.");
+          const pendingCategoryIds = ids.slice(index + 1);
+          for (const pendingCategoryId of pendingCategoryIds) failedCategories.add(pendingCategoryId);
+          if (pendingCategoryIds.length > 0) {
+            warnings.push("Stopped the remaining category requests after a temporary MooGold upstream failure.");
+          }
           break;
         }
       }
@@ -1124,6 +1128,7 @@ export class MoogoldAdapter implements SupplierAdapter {
         lastError = cause;
         const retryable =
           cause instanceof SupplierDomainError &&
+          cause.code !== "supplier_response_not_json" &&
           (cause.status === 429 ||
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||
@@ -1292,6 +1297,7 @@ export class MoogoldAdapter implements SupplierAdapter {
         lastError = cause;
         const retryable =
           cause instanceof SupplierDomainError &&
+          cause.code !== "supplier_response_not_json" &&
           (cause.status === 429 ||
             cause.status >= 500 ||
             cause.code === "supplier_request_uncertain" ||

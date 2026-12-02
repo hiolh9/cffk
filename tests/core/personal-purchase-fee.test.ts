@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
+import { createBankTransfer, derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
+import { computeMonthlyPnL } from "../../server/accounting/pnl.ts";
+import {
+  createPersonalPurchase as createOrderPersonalPurchase,
+  reimbursePersonalPurchase as reimburseOrderPersonalPurchase,
+} from "../../server/accounting/personal-purchases.ts";
+import { createTestDatabase } from "../helpers/sqlite-d1";
 
 test("CNY purchase separates the MYR payment fee from goods cost and derives goods FX", () => {
   const result = derivePersonalPurchaseAmounts({
@@ -47,4 +53,176 @@ test("rejects a fee that consumes the entire payment and mismatched MYR goods va
     amountMyr: 105,
     paymentFeeMyr: 4,
   }), /PERSONAL_PURCHASE_MYR_AMOUNT_MISMATCH/);
+});
+
+
+test("the order-admin purchase path separates MYR fees from COGS and reimbursement retries are idempotent", async () => {
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
+  try {
+    const now = Date.now();
+    sqlite.query(
+      `INSERT INTO "order" (
+        "orderNo", "invoiceNo", "productNameSnapshot", "unitPrice", "quantity",
+        "amount", "paymentProvider", "deliveryTypeSnapshot", "status",
+        "paymentStatus", "paidAt", "createdAt", "updatedAt"
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      "ORD-ACCOUNTING-TEST", "INV-ACCOUNTING-TEST", "Digital top-up", 10000, 1,
+      10000, "ADMIN_MANUAL", "MANUAL", "PAID", "PAID", now, now, now,
+    );
+    const orderRow = sqlite.query(
+      `SELECT id FROM "order" WHERE "orderNo" = ?`,
+    ).get("ORD-ACCOUNTING-TEST") as { id: number };
+
+    const purchase = await createOrderPersonalPurchase(database, {
+      sourceOrderPk: orderRow.id,
+      supplierName: "Taobao",
+      supplierOrderRef: "TB-ACCOUNTING-TEST-001",
+      purchaseDate: new Date(now),
+      currency: "CNY",
+      originalAmount: 500,
+      amountMyr: 330,
+      paymentFeeMyr: 5,
+      paidBy: "OWNER",
+      isTaxDeductible: true,
+    });
+    assert.equal(purchase.productAmountMyr, 325);
+    assert.equal(purchase.paymentFeeMyr, 5);
+
+    const storedPurchase = sqlite.query(
+      "SELECT amountMyr, paymentFeeMyr FROM acctPersonalPurchase WHERE purchaseId = ?",
+    ).get(purchase.purchaseId) as { amountMyr: number; paymentFeeMyr: number };
+    assert.equal(storedPurchase.amountMyr, 330);
+    assert.equal(storedPurchase.paymentFeeMyr, 5);
+
+    const cogsOrder = sqlite.query(
+      `SELECT cogsAmountMyrCents FROM "order" WHERE id = ?`,
+    ).get(orderRow.id) as { cogsAmountMyrCents: number };
+    assert.equal(cogsOrder.cogsAmountMyrCents, 32500);
+
+    const journalAmounts = sqlite.query(
+      `SELECT a.accountId, SUM(l.debitMyr) AS debitMyr, SUM(l.creditMyr) AS creditMyr
+       FROM acctJournalLine l INNER JOIN acctAccount a ON a.accountId = l.accountId
+       INNER JOIN acctJournalEntry e ON e.entryId = l.entryId
+       WHERE e.sourceType = 'PERSONAL_TAOBAO_PURCHASE' GROUP BY a.accountId`,
+    ).all() as Array<{ accountId: string; debitMyr: number; creditMyr: number }>;
+    assert.equal(Number(journalAmounts.find((row) => row.accountId === "SYS-COGS")?.debitMyr), 325);
+    assert.equal(Number(journalAmounts.find((row) => row.accountId === "SYS-PAYMENT-FEE")?.debitMyr), 5);
+    assert.equal(Number(journalAmounts.find((row) => row.accountId === "SYS-OWNER-CURRENT")?.creditMyr), 330);
+
+    const yearMonth = new Date(now).toISOString().slice(0, 7);
+    const pnlBeforeReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlBeforeReimbursement.cogsMyr, 325);
+    assert.equal(pnlBeforeReimbursement.cogsPersonalAdvanceMyr, 325);
+    assert.equal(pnlBeforeReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlBeforeReimbursement.excluded.ownerAdvanceMyr, 330);
+
+    const bankNow = Date.now();
+    sqlite.query(
+      `INSERT INTO acctAccount (
+        accountId, accountType, accountName, currency, openingBalanceMyr,
+        isSystem, isActive, createdAt, updatedAt
+      ) VALUES (?, 'BANK', ?, 'MYR', 1000, 0, 1, ?, ?)`,
+    ).run("BANK-TEST-MAYBANK", "Test Maybank", bankNow, bankNow);
+
+    const reimbursementInput = {
+      purchaseId: purchase.purchaseId,
+      bankAccountId: "BANK-TEST-MAYBANK",
+      amountMyr: 100,
+      reimbursementDate: new Date(now + 1000),
+      reference: "MBB-REIMBURSE-001",
+    };
+    const first = await reimburseOrderPersonalPurchase(database, reimbursementInput);
+    assert.equal(first.reimbursedMyr, 100);
+    assert.equal(first.outstandingMyr, 230);
+    assert.equal(first.alreadyRecorded, false);
+
+    const retry = await reimburseOrderPersonalPurchase(database, {
+      ...reimbursementInput,
+      reimbursementDate: new Date(now + 5000),
+    });
+    assert.equal(retry.alreadyRecorded, true);
+    assert.equal(retry.reimbursedMyr, 100);
+    assert.equal(retry.outstandingMyr, 230);
+
+    const pnlAfterPartialReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlAfterPartialReimbursement.cogsMyr, 325);
+    assert.equal(pnlAfterPartialReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlAfterPartialReimbursement.excluded.ownerAdvanceMyr, 230);
+
+    await assert.rejects(
+      () => reimburseOrderPersonalPurchase(database, { ...reimbursementInput, amountMyr: 110 }),
+      /PERSONAL_PURCHASE_REIMBURSEMENT_REFERENCE_REUSED/,
+    );
+
+    const finalPayment = await reimburseOrderPersonalPurchase(database, {
+      ...reimbursementInput,
+      amountMyr: 230,
+      reimbursementDate: new Date(now + 2000),
+      reference: "MBB-REIMBURSE-002",
+    });
+    assert.equal(finalPayment.reimbursedMyr, 330);
+    assert.equal(finalPayment.outstandingMyr, 0);
+    assert.equal(finalPayment.alreadyRecorded, false);
+
+    const pnlAfterFullReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlAfterFullReimbursement.cogsMyr, 325);
+    assert.equal(pnlAfterFullReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlAfterFullReimbursement.excluded.ownerAdvanceMyr, 0);
+
+    const journalCount = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'PERSONAL_PURCHASE_REIMBURSEMENT'",
+    ).get() as { total: number };
+    assert.equal(journalCount.total, 2);
+  } finally {
+    close();
+  }
+});
+
+
+test("bank transfer retries use the source account and reference, and reject changed amounts", async () => {
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
+  try {
+    const now = Date.now();
+    for (const [accountId, accountName] of [
+      ["BANK-TRANSFER-SOURCE", "Source bank"],
+      ["BANK-TRANSFER-DESTINATION", "Destination bank"],
+    ]) {
+      sqlite.query(
+        `INSERT INTO acctAccount (
+          accountId, accountType, accountName, currency, openingBalanceMyr,
+          isSystem, isActive, createdAt, updatedAt
+        ) VALUES (?, 'BANK', ?, 'MYR', 0, 0, 1, ?, ?)`,
+      ).run(accountId, accountName, now, now);
+    }
+
+    const input = {
+      fromBankAccountId: "BANK-TRANSFER-SOURCE",
+      toBankAccountId: "BANK-TRANSFER-DESTINATION",
+      amountMyr: 250,
+      transferDate: new Date(now),
+      reference: "MBB-TRANSFER-001",
+    };
+    const first = await createBankTransfer(database, input);
+    assert.equal(first.alreadyRecorded, false);
+    const retry = await createBankTransfer(database, input);
+    assert.equal(retry.alreadyRecorded, true);
+    assert.equal(retry.journalEntryId, first.journalEntryId);
+
+    await assert.rejects(
+      () => createBankTransfer(database, { ...input, amountMyr: 300 }),
+      /BANK_TRANSFER_REFERENCE_REUSED/,
+    );
+
+    const count = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'BANK_TRANSFER'",
+    ).get() as { total: number };
+    assert.equal(count.total, 1);
+    const lines = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalLine WHERE entryId = ?",
+    ).get(first.journalEntryId) as { total: number };
+    assert.equal(lines.total, 2);
+  } finally {
+    close();
+  }
 });

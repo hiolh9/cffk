@@ -54,9 +54,9 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       label: "Malaysia",
       countryCodes: ["MY"],
       displayCurrency: "MYR",
-      allowedCurrencies: ["MYR"],
-      allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng", "hitpay_fpx", "hitpay_duitnow", "hitpay_touch_n_go"],
+      allowedCurrencies: ["MYR", "USD"],
+      allowUserCurrencySwitch: true,
+      paymentMethodKeys: ["manual_bank", "billplz_fpx", "billplz_tng", "hitpay_fpx", "hitpay_duitnow", "hitpay_touch_n_go", "paymegate_usd"],
       priceFallback: "MYR",
       sort: 10,
     },
@@ -214,7 +214,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       pricingMode: "PASS_THROUGH",
       feeBearer: "MERCHANT",
       enabled: true,
-      regionCodes: ["SG", "AU", "US", "REST"],
+      regionCodes: ["MY", "SG", "AU", "US", "REST"],
     },
   ],
 };
@@ -322,9 +322,20 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
         ...region.paymentMethodKeys,
         ...defaults.filter((key) => !region.paymentMethodKeys.includes(key)),
       ];
-      return paymentMethodKeys.length === region.paymentMethodKeys.length
-        ? region
-        : { ...region, paymentMethodKeys };
+      // Backfill USD as an optional customer-selected checkout currency for
+      // Malaysia. MYR remains the default display currency and local methods
+      // remain available; USD is only used when the product has a USD price.
+      const isMalaysia = region.code === "MY";
+      const allowedCurrencies = isMalaysia && !region.allowedCurrencies.includes("USD")
+        ? [...region.allowedCurrencies, "USD"]
+        : region.allowedCurrencies;
+      const allowUserCurrencySwitch = isMalaysia ? true : region.allowUserCurrencySwitch;
+      return {
+        ...region,
+        paymentMethodKeys,
+        allowedCurrencies,
+        allowUserCurrencySwitch,
+      };
     });
 
     return {

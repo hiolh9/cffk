@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vike dev",
     "build": "bun run db:generate && vike build",
-    "test": "bun test tests/core",
+    "test": "bun test --preload ./tests/helpers/mock-cloudflare-workers.ts tests/core",
     "preview": "vike build && vike preview",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",

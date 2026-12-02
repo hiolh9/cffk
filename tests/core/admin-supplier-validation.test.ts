@@ -37,7 +37,7 @@ function seedManualOrderSupplierDatabase() {
     "INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, remoteStatus, enabled, createdAt, updatedAt) VALUES (1, 1, 'moogold', 'https://moogold-validation.example', 'moogold_v1', 'MOO-PARENT-123', 'MOO-VARIATION-456', 'Test Game', '100 Diamonds', '100', '200', 'active', 1, ?, ?)",
   ).run(now, now);
 
-  return { database, close };
+  return { database, sqlite, close };
 }
 
 function makeAdapter(responseBody: unknown, capture?: (payload: Record<string, unknown>) => void) {

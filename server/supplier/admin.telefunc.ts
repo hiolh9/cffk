@@ -3,6 +3,7 @@ import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdminSecure } from "@/server/telefunc-context";
 import { assertSafeSupplierBaseUrl } from "./url-guard";
 import { writeAuditLog } from "@/server/accounting/audit";
+import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { enforceSecurityRateLimit } from "@/server/security/rate-limit";
 import { assertStepUp } from "@/server/security/step-up";
 import { appError } from "@/lib/app-error";
@@ -57,7 +58,7 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
     const edit = supplierAccountEditSchema.safeParse(input);
     if (!edit.success) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
     const [existing] = await db
-      .select({ id: supplierAccount.id, credentialsRevision: supplierAccount.credentialsRevision })
+      .select({ id: supplierAccount.id, provider: supplierAccount.provider, credentialsRevision: supplierAccount.credentialsRevision })
       .from(supplierAccount)
       .where(eq(supplierAccount.id, edit.data.id))
       .limit(1);
@@ -71,8 +72,7 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
         name: edit.data.name,
         baseUrl: edit.data.baseUrl,
         normalizedApiOrigin: origin,
-        currency: edit.data.currency,
-        currencyDecimals: edit.data.currencyDecimals,
+        ...(existing.provider === "moogold" ? { currency: "MYR", currencyDecimals: 2 } : {}),
         ...(credentials
           ? {
               credentialsJson: await sealCredentials(credentials),
@@ -110,8 +110,8 @@ export const onSaveSupplierAccount = telefuncAction(async (input: unknown) => {
       normalizedApiOrigin: origin,
       protocolVersion,
       name: data.data.name,
-      currency: data.data.currency,
-      currencyDecimals: data.data.currencyDecimals,
+      currency: data.data.provider === "moogold" ? "MYR" : data.data.currency,
+      currencyDecimals: data.data.provider === "moogold" ? 2 : data.data.currencyDecimals,
       credentialsJson: await sealCredentials(data.data.credentials),
       reserveBalanceMinor: data.data.reserveBalanceMinor,
       lowBalanceMinor: data.data.lowBalanceMinor,
@@ -231,6 +231,7 @@ export const onTestSupplierAccount = telefuncAction(async (input: unknown) => {
   await db
     .update(supplierAccount)
     .set({
+      ...(account.provider === "moogold" ? { currency: "MYR", currencyDecimals: 2 } : {}),
       balanceMinor: result.balance.amountMinor,
       balanceSyncedAt: new Date(),
       healthStatus: "healthy",
@@ -273,6 +274,15 @@ export const onCreateMooGoldReload = telefuncAction(async (input: { supplierAcco
   const adapter = await createSupplierAdapterFromAccount(account);
   if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   const result = await adapter.reloadBalance(amountUsdt);
+  // Estimate the USD wallet credit in MYR for the later confirmed supplier-credit event.
+  // Creating a reload request never posts an accounting entry.
+  let myrEstimate: { amountMyr: number; rateToMyr: number; yearMonth: string; source: string } | null = null;
+  try {
+    const fx = await resolveTransactionFxRate(database, "USD", Date.now());
+    myrEstimate = { amountMyr: round2(Number(result.requestedAmount) * fx.rate), rateToMyr: fx.rate, yearMonth: fx.yearMonth, source: fx.source };
+  } catch {
+    // Keep reload creation available if the monthly FX table has not been populated.
+  }
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "MOOGOLD_CRYPTO_RELOAD_REQUEST_CREATED",
@@ -288,5 +298,5 @@ export const onCreateMooGoldReload = telefuncAction(async (input: { supplierAcco
     },
     note: "Created MooGold reload request only; no blockchain transaction was sent.",
   });
-  return { ...result, supplierAccountId: account.id, supplierAccountName: account.name };
+  return { ...result, myrEstimate, supplierAccountId: account.id, supplierAccountName: account.name };
 });

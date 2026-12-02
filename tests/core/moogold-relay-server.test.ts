@@ -14,8 +14,8 @@ describe("MooGold relay server", () => {
     expect(parsed.username).toBe("fixie-user");
   });
 
-  test("refuses to create a production handler without a proxy", () => {
-    expect(() => createRelayHandler({ secret })).toThrow("Fixie proxy agent is required");
+  test("requires an explicit upstream transport implementation", () => {
+    expect(() => createRelayHandler({ secret })).toThrow("A configured MooGold upstream fetch implementation is required");
   });
 
   test("verifies signed request and pins upstream to moogold.com", async () => {

@@ -1,8 +1,9 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { order, supplierOrder } from "@/database/drizzle/schema";
+import { acctSale } from "@/database/drizzle/schema-settlement";
 import { createDrizzleDb } from "@/database/drizzle";
 import { appError } from "@/lib/app-error";
-import { markAcctSaleRefundOrVoid } from "@/server/accounting/settlement";
+import { computeRefundRevenueReversalMyr, markAcctSaleRefundOrVoid } from "@/server/accounting/settlement";
 import { writeAuditLog } from "@/server/accounting/audit";
 
 export async function refundAdminOrder(
@@ -59,6 +60,24 @@ export async function refundAdminOrder(
     appError("SUPPLIER_ORDER_FULL_REFUND_REQUIRED");
   }
   const type = input.type === "VOID" ? "VOID" : "REFUND";
+  if (type === "VOID" && (!isFull || alreadyMajor > 0)) appError("ACCT_REFUND_AMOUNT_INVALID");
+  const orderIdKey = (record.invoiceNo || record.orderNo || "").trim();
+  const [accountingSale] = orderIdKey
+    ? await db.select({
+        revenueMyr: acctSale.revenueMyr,
+        originalAmount: acctSale.originalAmount,
+        refundMyr: acctSale.refundMyr,
+      }).from(acctSale).where(eq(acctSale.orderId, orderIdKey)).limit(1)
+    : [];
+  const revenueReversalMyr = accountingSale
+    ? computeRefundRevenueReversalMyr({
+        saleRevenueMyr: Number(accountingSale.revenueMyr),
+        originalAmount: Number(accountingSale.originalAmount),
+        alreadyRefundedMyr: Number(accountingSale.refundMyr ?? 0),
+        refundAmountMajor: refundMajor,
+        isFull,
+      })
+    : null;
   const refundCents = currency === "JPY" ? Math.round(refundMajor) : Math.round(refundMajor * 100);
   const newRefundCents = Number(record.refundAmountCents ?? 0) + refundCents;
   const now = new Date();
@@ -101,14 +120,13 @@ export async function refundAdminOrder(
   }
 
   let accounting: unknown = null;
-  // Full refund/void: close accounting sale. Partial: order-only until final close.
-  if (!input.skipAccounting && isFull) {
-    const orderIdKey = (record.invoiceNo || record.orderNo || "").trim();
-    if (orderIdKey) {
+  // Record each partial refund immediately; keep the sale open until fully refunded.
+  if (!input.skipAccounting && revenueReversalMyr !== null && orderIdKey) {
       try {
         accounting = await markAcctSaleRefundOrVoid(database, {
           orderId: orderIdKey,
-          type: type === "VOID" ? "VOID" : "REFUND",
+          type,
+          revenueReversalMyr,
           bankImpactMyr: input.bankImpactMyr,
           note: input.reason || `order#${record.id}`,
           actorUserId: input.adminUserId,
@@ -119,7 +137,6 @@ export async function refundAdminOrder(
           console.error("order refund accounting link", msg);
         }
       }
-    }
   }
 
   await writeAuditLog(database, {

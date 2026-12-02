@@ -37,7 +37,7 @@
       </div>
     </section>
 
-    <section class="rounded-xl border bg-card p-4 space-y-4">
+    <section id="digital-asset-event-form" class="rounded-xl border bg-card p-4 space-y-4">
       <div>
         <h2 class="text-base font-semibold">2. 记录资金动作</h2>
         <p class="text-xs text-muted-foreground">数量按代币实际精度录入；MYR 估值须根据交易当时的可核实价格 / 汇率填写。链上 Gas Fee 另记为一笔 FEE。</p>
@@ -112,8 +112,10 @@
         <div class="flex flex-wrap gap-2 justify-between"><p class="font-semibold">充值订单已创建（尚未付款）</p><p class="font-mono">Order ID: {{ reloadResult.orderId }}</p></div>
         <p>支付网络：<strong>TRON / TRC20</strong> · 应付：<strong>{{ reloadResult.amount }}</strong> · 钱包币种：{{ reloadResult.walletCurrency }}</p>
         <div class="break-all rounded bg-muted p-2 font-mono text-xs">{{ reloadResult.paymentAddress }}</div>
-        <div class="flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="copy(reloadResult.paymentAddress)">复制充值地址</Button><Button size="sm" variant="outline" @click="copy(reloadResult.amount)">复制金额</Button><Button size="sm" variant="outline" @click="copy(reloadResult.orderId)">复制订单号</Button></div>
-        <p class="text-xs text-muted-foreground">转账并确认 MooGold 入账后，在上方「记录资金动作」选择「USDT 充值供应商」，填写实际转出数量、MYR 账面价值、Reload Order ID 及链上 Tx Hash。</p>
+        <div class="flex flex-wrap gap-2"><Button size="sm" variant="outline" @click="copy(reloadResult.paymentAddress)">复制充值地址</Button><Button size="sm" variant="outline" @click="copy(reloadResult.amount)">复制金额</Button><Button size="sm" variant="outline" @click="copy(reloadResult.orderId)">复制订单号</Button><Button size="sm" @click="prepareReloadTopup">供应商确认到账后，预填 Top Up 记账</Button></div>
+        <p v-if="reloadResult.myrEstimate" class="text-xs text-muted-foreground">系统参考估值：RM {{ money(reloadResult.myrEstimate.amountMyr) }}（USD/MYR {{ reloadResult.myrEstimate.rateToMyr }} · {{ reloadResult.myrEstimate.yearMonth }} · {{ reloadResult.myrEstimate.source }}）。这是估值，不代表 MooGold 已到账。</p>
+        <p v-else class="text-xs text-muted-foreground">当前没有可用 USD/MYR 月汇率，暂时无法计算 MYR 估值。</p>
+        <p class="text-xs text-muted-foreground">创建充值订单不会入账。转账并确认 MooGold 已实际到账后，点击「预填 Top Up 记账」；核对实际转出数量、MYR 估值及链上 Tx Hash，再保存。保存后系统会自动增加 MooGold MYR 预存款，不需要再录入第二笔充值。</p>
       </div>
     </section>
 
@@ -162,7 +164,7 @@ const contraAccounts = ref<ContraAccount[]>([]);
 const events = ref<AssetEvent[]>([]);
 const moogoldAccounts = ref<Array<{ id: string; name: string }>>([]);
 const loading = ref(false), savingAccount = ref(false), savingEvent = ref(false), creatingReload = ref(false), exporting = ref(false);
-const reloadResult = ref<null | { orderId: string; paymentAddress: string; amount: string; walletCurrency: string }>(null);
+const reloadResult = ref<null | { orderId: string; paymentAddress: string; amount: string; requestedAmount: string; walletCurrency: string; myrEstimate: null | { amountMyr: number; rateToMyr: number; yearMonth: string; source: string } }>(null);
 const accountForm = reactive({ accountName: "", providerKey: "METAMASK", assetSymbol: "USDT", network: "TRC20", walletAddress: "", notes: "" });
 const eventForm = reactive({
   eventType: "RECEIPT", eventDate: localDateTime(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
@@ -247,6 +249,25 @@ async function saveEvent() {
     await load();
   } catch (e) { toast.error(userErrorMessage(e, "数字资产流水记录失败")); }
   finally { savingEvent.value = false; }
+}
+
+function prepareReloadTopup() {
+  if (!reloadResult.value) return;
+  const wallet = accounts.value.find((account) => account.assetSymbol?.toUpperCase() === "USDT" && ["TRC20", "TRON"].includes(account.network?.toUpperCase() ?? ""));
+  if (!wallet) { toast.error("请先建立 USDT · TRC20 / TRON 数字资产来源账户"); return; }
+  eventForm.eventType = "SUPPLIER_TOPUP";
+  eventForm.eventDate = localDateTime();
+  eventForm.quantity = reloadResult.value.requestedAmount;
+  eventForm.sourceAccountId = wallet.accountId;
+  eventForm.supplierKey = "moogold";
+  eventForm.supplierReference = reloadResult.value.orderId;
+  eventForm.outputValueMyr = reloadResult.value.myrEstimate?.amountMyr ?? 0;
+  eventForm.exchangeRateSource = reloadResult.value.myrEstimate ? `USD/MYR ${reloadResult.value.myrEstimate.rateToMyr} (${reloadResult.value.myrEstimate.yearMonth}, ${reloadResult.value.myrEstimate.source}); verify against confirmed reload` : "";
+  eventForm.txHash = "";
+  eventForm.evidenceRef = "";
+  eventForm.notes = "MooGold Reload；请在供应商确认到账后核实并保存";
+  document.getElementById("digital-asset-event-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  toast.success("已预填充值记账资料；确认供应商到账后才保存");
 }
 
 async function createReload() {

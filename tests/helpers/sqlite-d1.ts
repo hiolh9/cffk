@@ -60,10 +60,40 @@ class SqliteD1Statement {
   }
 }
 
-export function createTestDatabase() {
+export function createTestDatabase(options: { fullAccountingSchema?: boolean } = {}) {
   const sqlite = new Database(":memory:");
   sqlite.run("PRAGMA foreign_keys = ON");
-  for (const migrationName of ["0000_initial.sql", "0001_flowery_doomsday.sql", "0002_glamorous_daimon_hellstrom.sql", "0003_normal_forge.sql", "0004_accounting_ledger.sql", "0035_supplier_validation_toggle.sql"]) {
+  const migrationNames = [
+    "0000_initial.sql",
+    "0001_flowery_doomsday.sql",
+    "0002_glamorous_daimon_hellstrom.sql",
+    "0003_normal_forge.sql",
+    "0004_accounting_ledger.sql",
+    "0014_optional_regional_currency.sql",
+    ...(options.fullAccountingSchema ? [
+      "0005_cogs_fx_split.sql",
+      "0006_product_seo_rating.sql",
+      "0016_settlement_ledger.sql",
+      "0017_acct_refund_adjust.sql",
+      "0018_order_refund.sql",
+      "0019_general_ledger_pnl.sql",
+    ] : ["0006_product_seo_rating.sql"]),
+    "0020_buyer_form_fields.sql",
+    "0021_product_seo.sql",
+    "0022_product_en_content.sql",
+    ...(options.fullAccountingSchema ? [
+      "0031_accounting_accounts_journals.sql",
+      "0032_payment_receipts_manual_fulfilment.sql",
+      "0033_personal_purchase_myr_fee.sql",
+      "0034_reconcile_payment_idempotency_tables.sql",
+    ] : []),
+    "0035_supplier_validation_toggle.sql",
+    ...(options.fullAccountingSchema ? ["0036_digital_asset_ledger.sql"] : []),
+    "0037_product_tax_category.sql",
+    "0038_product_sku_buyer_form.sql",
+    "0039_tax_center_tables.sql",
+  ];
+  for (const migrationName of migrationNames) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));
     const migration = readFileSync(migrationPath, "utf8");
     for (const statement of migration.split("--> statement-breakpoint").map((value) => value.trim()).filter(Boolean)) {

@@ -363,6 +363,7 @@ async function internalOnCreatePersonalPurchase(input: {
   originalAmount: number;
   exchangeRateToMyr?: number | null;
   amountMyr: number;
+  paymentFeeMyr?: number;
   paidBy: "OWNER" | "BUSINESS";
   paymentChannel?: string;
   bankAccountId?: string;
@@ -405,6 +406,7 @@ async function internalOnReimbursePersonalPurchase(input: {
   bankAccountId: string;
   amountMyr: number;
   reimbursementDate: string;
+  reference: string;
 }) {
   const { database, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
@@ -420,7 +422,7 @@ async function internalOnReimbursePersonalPurchase(input: {
       actorUserId: adminUserId,
       action: "ACCT_PERSONAL_PURCHASE_REIMBURSE",
       entityType: "acctPersonalPurchase",
-      entityId: result.purchaseId,
+      entityId: input.purchaseId,
       after: result,
     });
     return result;

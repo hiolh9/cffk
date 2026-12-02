@@ -215,6 +215,7 @@ export async function syncSupplierSource(
   db: SupplierDb,
   source: { provider: SupplierProvider; normalizedApiOrigin: string; protocolVersion: string },
   fixieUrl?: string,
+  runtime?: { fetcher?: typeof fetch; relayUrl?: string; relaySecret?: string },
 ) {
   await ensureSyncSettings(db, { lastStartedAt: new Date(), lastStatus: "running", lastError: null });
   try {
@@ -255,7 +256,12 @@ export async function syncSupplierSource(
       )
       .limit(500);
 
-    const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
+    const adapter = await createSupplierAdapterFromAccount(account, {
+      fixieUrl,
+      fetcher: runtime?.fetcher,
+      relayUrl: runtime?.relayUrl,
+      relaySecret: runtime?.relaySecret,
+    });
     let updated = 0;
     let buyerProductsChecked = 0;
     let buyerFormsUpdated = 0;
