@@ -603,9 +603,10 @@ export class MoogoldAdapter implements SupplierAdapter {
     if (!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amount) || Number(amount) <= 0) {
       throw new SupplierDomainError("moogold_reload_amount_invalid", 400, "A positive USDT amount with at most 2 decimals is required");
     }
+    const normalizedRequested = Number(amount).toFixed(2);
     const body = await this.reqFlat("user/reload_balance", {
       payment_method: "usdt-trc20-payment-gateway",
-      amount,
+      amount: normalizedRequested,
     });
     const raw = unwrap(body);
     const orderId = pick(raw, ["order_id", "orderId", "id"]) ?? pick(isRec(body) ? body : {}, ["order_id", "orderId", "id"]);
@@ -616,7 +617,6 @@ export class MoogoldAdapter implements SupplierAdapter {
       throw new SupplierDomainError("moogold_reload_response_invalid", 502, "MooGold reload order response is missing a valid order ID, TRON address, amount or wallet currency");
     }
     const amountMatch = /^(\d+(?:\.\d{1,2})?)\s*USDT$/i.exec(returnedAmount.trim());
-    const normalizedRequested = Number(amount).toFixed(2);
     if (!amountMatch || Number(amountMatch[1]).toFixed(2) !== normalizedRequested) {
       throw new SupplierDomainError("moogold_reload_amount_mismatch", 502, "MooGold returned a reload amount that does not match the request");
     }
