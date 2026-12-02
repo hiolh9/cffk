@@ -127,7 +127,8 @@ export async function previewDiscount(
   const regionalPrices = parseRegionalPricesJson(item.regionalPricesJson);
   const unitPrice = currency === baseCurrency ? item.price : regionalPrices[currency as keyof typeof regionalPrices];
   if (!Number.isSafeInteger(unitPrice) || (unitPrice ?? 0) <= 0) appError("REGIONAL_PRICE_REQUIRED");
-  const result = await validateDiscountForItem(db, { ...item, price: unitPrice }, quantity, input.discountCode);
+  const resolvedUnitPrice = unitPrice as number;
+  const result = await validateDiscountForItem(db, { ...item, price: resolvedUnitPrice }, quantity, input.discountCode);
   return {
     code: result.code,
     originalAmount: formatCentsAsYuan(result.originalAmount),
