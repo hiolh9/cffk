@@ -168,7 +168,7 @@ async function consumeFifo(
       consumeDigitalAssetFifoLots(lots, units);
     }
   }
-  return fromCents(consumeLots(lots, quantity));
+  return fromCents(consumeDigitalAssetFifoLots(lots, quantity));
 }
 
 function assertBalanced(lines: Array<{ accountId: string; debit: number; credit: number }>) {
@@ -180,7 +180,7 @@ function assertBalanced(lines: Array<{ accountId: string; debit: number; credit:
 export async function createDigitalAssetEvent(database: D1Database, input: DigitalAssetEventInput) {
   const db = createDrizzleDb(database);
   if (Number.isNaN(input.eventDate.getTime())) throw new Error("DIGITAL_ASSET_DATE_INVALID");
-  const quantity = parseQuantity(input.quantity);
+  const quantity = parseDigitalAssetQuantity(input.quantity);
   const quantityValue = formatDigitalAssetQuantity(quantity);
   const type = input.eventType;
   const source = await getDigitalAccount(db, input.sourceAccountId);
@@ -246,7 +246,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     assertSource();
     assertDestination();
     if (!input.outputQuantity) throw new Error("DIGITAL_ASSET_OUTPUT_QUANTITY_REQUIRED");
-    const outputQuantity = parseQuantity(input.outputQuantity);
+    const outputQuantity = parseDigitalAssetQuantity(input.outputQuantity);
     if (type === "SALE" && (destination!.assetSymbol !== "MYR" || destination!.network !== "FIAT")) {
       throw new Error("DIGITAL_ASSET_SALE_DESTINATION_MUST_BE_MYR");
     }
@@ -263,11 +263,11 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       account: destination!,
       asset: destination!.assetSymbol!,
       network: destination!.network!,
-      quantity: quantityText(outputQuantity),
+      quantity: formatDigitalAssetQuantity(outputQuantity),
       bookValueMyr: outputValueMyr,
     };
     journalLines.push(
-      { accountId: destination!.accountId, debit: outputValueMyr, credit: 0, memo: `Received ${quantityText(outputQuantity)} ${destination!.assetSymbol}` },
+      { accountId: destination!.accountId, debit: outputValueMyr, credit: 0, memo: `Received ${formatDigitalAssetQuantity(outputQuantity)} ${destination!.assetSymbol}` },
       { accountId: source!.accountId, debit: 0, credit: inputCostMyr, memo: `Disposed ${quantityValue} ${assetSymbol} at FIFO book cost` },
     );
     if (realisedGainLossMyr > 0) {
@@ -312,7 +312,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     assetSymbol = "MYR";
     network = "FIAT";
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
-    const amountMyr = fromCents(amountCents(Number(quantityText(quantity))));
+    const amountMyr = fromCents(amountCents(Number(formatDigitalAssetQuantity(quantity))));
     if (Math.abs(inputCostMyr - amountMyr) > 0.01) throw new Error("DIGITAL_ASSET_FIAT_BALANCE_MISMATCH");
     movementOut = { account: source!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
     counterAccountId = contra!.accountId;
@@ -457,7 +457,7 @@ export async function listDigitalAssetLedger(database: D1Database) {
   for (const movement of movements) {
     const key = movement.accountId;
     const current = totals.get(key) ?? { units: 0n, valueMyr: 0 };
-    const units = parseQuantity(movement.quantity);
+    const units = parseDigitalAssetQuantity(movement.quantity);
     current.units += movement.direction === "IN" ? units : -units;
     current.valueMyr += movement.direction === "IN" ? Number(movement.bookValueMyr) : -Number(movement.bookValueMyr);
     totals.set(key, current);
@@ -472,7 +472,7 @@ export async function listDigitalAssetLedger(database: D1Database) {
       network: account.network,
       walletAddress: account.walletAddress,
       notes: account.notes,
-      balanceQuantity: quantityText(balance.units),
+      balanceQuantity: formatDigitalAssetQuantity(balance.units),
       balanceMyr: fromCents(amountCents(Math.abs(balance.valueMyr))) * Math.sign(balance.valueMyr),
     };
   });
