@@ -64,6 +64,12 @@ function validateNetwork(value: string) {
   return normalized;
 }
 
+function assertFiatQuantityPrecision(account: AccountRow, quantity: bigint) {
+  if (account.assetSymbol === "MYR" && quantity % (SCALE / 100n) !== 0n) {
+    throw new Error("DIGITAL_ASSET_FIAT_PRECISION_INVALID");
+  }
+}
+
 export async function createDigitalAssetAccount(
   database: D1Database,
   input: { accountName: string; providerKey: string; assetSymbol: string; network: string; walletAddress?: string | null; notes?: string | null; createdBy?: string | null },
@@ -218,6 +224,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_MYR_VALUE_REQUIRED");
     assetSymbol = destination!.assetSymbol!;
     network = destination!.network!;
+    assertFiatQuantityPrecision(destination!, quantity);
     movementIn = { account: destination!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: outputValueMyr };
     counterAccountId = contra!.accountId;
     journalLines.push(
@@ -234,6 +241,8 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     }
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
+    assertFiatQuantityPrecision(source!, quantity);
+    assertFiatQuantityPrecision(destination!, quantity);
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     outputValueMyr = inputCostMyr;
     movementOut = { account: source!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
@@ -256,6 +265,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_OUTPUT_VALUE_REQUIRED");
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
+    assertFiatQuantityPrecision(source!, quantity);
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(inputCostMyr));
     movementOut = { account: source!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
@@ -287,6 +297,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_PREPAYMENT_VALUE_REQUIRED");
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
+    assertFiatQuantityPrecision(source!, quantity);
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(inputCostMyr));
     movementOut = { account: source!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
@@ -311,6 +322,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     }
     assetSymbol = "MYR";
     network = "FIAT";
+    assertFiatQuantityPrecision(source!, quantity);
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     const amountMyr = fromCents(amountCents(Number(formatDigitalAssetQuantity(quantity))));
     if (Math.abs(inputCostMyr - amountMyr) > 0.01) throw new Error("DIGITAL_ASSET_FIAT_BALANCE_MISMATCH");
@@ -325,6 +337,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       assertSource();
       assetSymbol = source.assetSymbol!;
       network = source.network!;
+      assertFiatQuantityPrecision(source, quantity);
       inputCostMyr = await consumeFifo(db, source.accountId, assetSymbol, network, quantity);
       movementOut = { account: source, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
       const expenseId = await ensureSystemAccount(database, "SYS-PAYMENT-FEE");
