@@ -231,13 +231,13 @@ export async function buildMonthlyExportPack(
       [
         "Event_ID", "Event_Date", "Event_Type", "Source_Account", "Destination_Account", "Counter_Account",
         "Asset", "Network", "Quantity", "Output_Asset", "Output_Network", "Output_Quantity",
-        "Output_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference",
+        "Output_Value_MYR", "Counter_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference",
         "External_Reference", "Tx_Hash", "Counterparty_Address", "FX_Source", "Evidence", "Notes", "Journal_Entry_ID",
       ],
       digitalAssetEvents.map((r) => [
         r.eventId, r.eventDate, r.eventType, r.sourceAccountId, r.destinationAccountId, r.counterAccountId,
         r.assetSymbol, r.network, r.quantity, r.outputAssetSymbol, r.outputNetwork, r.outputQuantity,
-        r.outputValueMyr, r.inputCostMyr, r.realisedGainLossMyr, r.supplierKey, r.supplierReference,
+        r.outputValueMyr, r.counterValueMyr, r.inputCostMyr, r.realisedGainLossMyr, r.supplierKey, r.supplierReference,
         r.externalRef, r.txHash, r.counterpartyAddress, r.exchangeRateSource, r.evidenceRef, r.notes, r.journalEntryId,
       ]),
     ),
