@@ -7,7 +7,7 @@ import { createTestDatabase } from "../helpers/sqlite-d1";
 
 describe("catalog product deletion", () => {
   test("removes an imported supplier product and its binding when it has no orders", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = new Date();
@@ -27,7 +27,7 @@ describe("catalog product deletion", () => {
   });
 
   test("keeps a closed unpaid order snapshot when its product is deleted", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const db = createDrizzleDb(database);
       const now = Date.now();

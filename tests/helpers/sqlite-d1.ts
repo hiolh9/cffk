@@ -69,10 +69,10 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
     "0002_glamorous_daimon_hellstrom.sql",
     "0003_normal_forge.sql",
     "0004_accounting_ledger.sql",
+    "0014_optional_regional_currency.sql",
     ...(options.fullAccountingSchema ? [
       "0005_cogs_fx_split.sql",
       "0006_product_seo_rating.sql",
-      "0014_optional_regional_currency.sql",
       "0016_settlement_ledger.sql",
       "0017_acct_refund_adjust.sql",
       "0018_order_refund.sql",

@@ -40,7 +40,7 @@ describe("supplier fulfillment", () => {
       await expect(refundAdminOrder(database, { orderId: 1, refundAmountMajor: 1, adminUserId: "admin", skipAccounting: true }))
         .rejects.toMatchObject({ code: "SUPPLIER_ORDER_RECONCILIATION_REQUIRED" });
 
-      const [current] = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
+      const current = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
         paymentStatus: string;
         status: string;
       };
@@ -61,8 +61,8 @@ describe("supplier fulfillment", () => {
       sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, quantity, totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 1, '100', 'MYR', '{\"upstreamSkuId\":\"sku-1\"}', 'pending', ?, ?)").run(now, now);
 
       const result = await refundAdminOrder(database, { orderId: 1, refundAmountMajor: 1, adminUserId: "admin", skipAccounting: true });
-      const [task] = sqlite.query("SELECT state FROM supplierOrder WHERE id = 1").get() as { state: string };
-      const [current] = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
+      const task = sqlite.query("SELECT state FROM supplierOrder WHERE id = 1").get() as { state: string };
+      const current = sqlite.query("SELECT paymentStatus, status FROM `order` WHERE id = 1").get() as {
         paymentStatus: string;
         status: string;
       };

@@ -169,7 +169,7 @@ describe("supplier catalog sync", () => {
         },
       ]);
 
-      const result = await syncSupplierSource(db, source);
+      const result = await syncSupplierSource(db, source, undefined, { fetcher: globalThis.fetch });
 
       const [updatedProduct] = await db.select().from(productV2).where(eq(productV2.id, localProduct!.id));
       const updatedSkus = await db.select().from(productSku).where(eq(productSku.productId, localProduct!.id));

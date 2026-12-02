@@ -88,6 +88,7 @@ export async function fetchSupplierCatalog(
   pageSize = DEFAULT_PAGE_SIZE,
   forceRefresh = false,
   fixieUrl?: string,
+  runtime?: { fetcher?: typeof fetch; relayUrl?: string; relaySecret?: string },
 ) {
   const size = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
   const safePage = Math.max(1, page);
@@ -255,7 +256,12 @@ export async function syncSupplierSource(
       )
       .limit(500);
 
-    const adapter = await createSupplierAdapterFromAccount(account, { fixieUrl });
+    const adapter = await createSupplierAdapterFromAccount(account, {
+      fixieUrl,
+      fetcher: runtime?.fetcher,
+      relayUrl: runtime?.relayUrl,
+      relaySecret: runtime?.relaySecret,
+    });
     let updated = 0;
     let buyerProductsChecked = 0;
     let buyerFormsUpdated = 0;
