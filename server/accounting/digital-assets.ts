@@ -174,7 +174,7 @@ async function consumeFifo(
     ))
     .orderBy(asc(acctDigitalAssetEvent.eventDate), asc(acctDigitalAssetMovement.movementId));
 
-  const lots: FifoLot[] = [];
+  const lots: DigitalAssetFifoLot[] = [];
   for (const row of rows) {
     const units = parseDigitalAssetQuantity(row.quantity);
     if (row.direction === "IN") {
