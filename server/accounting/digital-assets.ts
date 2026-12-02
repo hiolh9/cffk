@@ -353,9 +353,10 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
 
   const txHash = input.txHash?.trim() || null;
   const externalRef = input.externalRef?.trim() || null;
-  if (txHash || (type === "SUPPLIER_TOPUP" && supplierReference)) {
+  const supplierRefForDuplicate = input.supplierReference?.trim() || null;
+  if (txHash || (type === "SUPPLIER_TOPUP" && supplierRefForDuplicate)) {
     const candidates = await db.select().from(acctDigitalAssetEvent)
-      .where(txHash ? eq(acctDigitalAssetEvent.txHash, txHash) : eq(acctDigitalAssetEvent.supplierReference, supplierReference!));
+      .where(txHash ? eq(acctDigitalAssetEvent.txHash, txHash) : eq(acctDigitalAssetEvent.supplierReference, supplierRefForDuplicate!));
     const duplicateEvent = candidates.find((row) =>
       row.eventType === type
       && row.sourceAccountId === (source?.accountId ?? null)
