@@ -16,6 +16,7 @@ import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { acctGeneralLedger, acctJournalEntry, acctJournalLine } from "@/database/drizzle/schema-settlement";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { ensureSystemAccount, listAccountingAccounts } from "./accounts";
 import { round2 } from "@/server/accounting/fx";
 
@@ -588,13 +589,34 @@ async function calculateWalletBalanceBefore(
   supplierKey: string,
 ): Promise<number> {
   const [topups, refunds, platformFees, apiDeductions, manualDeductions] = await Promise.all([
-    sumGlBefore(database, cutoff, supplierKey, "topup"),
+    Promise.all([
+      sumGlBefore(database, cutoff, supplierKey, "topup"),
+      sumDigitalAssetSupplierTopups(database, supplierKey, { to: cutoff }),
+    ]).then(([legacy, digital]) => round2(legacy + digital)),
     sumGlBefore(database, cutoff, supplierKey, "refund"),
     sumGlBefore(database, cutoff, supplierKey, "platform_fee"),
     sumApiCogsMyr(database, supplierKey, { to: cutoff }),
     sumGlBefore(database, cutoff, supplierKey, "manual_deduction"),
   ]);
   return round2(topups + refunds - platformFees - apiDeductions - manualDeductions);
+}
+
+export async function sumDigitalAssetSupplierTopups(
+  database: D1Database,
+  supplierKey: string,
+  range: { from?: Date; to: Date },
+): Promise<number> {
+  const db = createDrizzleDb(database);
+  const conditions = [
+    eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
+    eq(acctDigitalAssetEvent.supplierKey, supplierKey.trim().toLowerCase()),
+    lt(acctDigitalAssetEvent.eventDate, range.to),
+  ];
+  if (range.from) conditions.push(gte(acctDigitalAssetEvent.eventDate, range.from));
+  const rows = await db.select({ value: acctDigitalAssetEvent.outputValueMyr })
+    .from(acctDigitalAssetEvent)
+    .where(and(...conditions));
+  return round2(rows.reduce((sum, row) => sum + Number(row.value ?? 0), 0));
 }
 
 export type WalletStatement = {
@@ -622,7 +644,13 @@ export async function buildSupplierWalletStatement(
       ? round2(openingBalanceOverride)
       : await calculateWalletBalanceBefore(database, from, supplierKey);
 
-  const topupMyr = await sumGl(database, yearMonth, supplierKey, "topup");
+  const [legacyTopupMyr, digitalAssetTopupMyr] = await Promise.all([
+    sumGl(database, yearMonth, supplierKey, "topup"),
+    sumDigitalAssetSupplierTopups(database, supplierKey, { from, to }),
+  ]);
+  // Crypto reloads are recorded as SUPPLIER_TOPUP digital-asset events, not as
+  // a second manual GL top-up. Include them in the same supplier statement.
+  const topupMyr = round2(legacyTopupMyr + digitalAssetTopupMyr);
   const refundsMyr = await sumGl(database, yearMonth, supplierKey, "refund");
   const platformFeesMyr = await sumGl(database, yearMonth, supplierKey, "platform_fee");
   const apiDeductionsMyr = await sumApiCogsMyr(database, supplierKey, { from, to });

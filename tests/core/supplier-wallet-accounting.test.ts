@@ -6,6 +6,7 @@ import {
   recordPrepaymentTopup,
   recordSupplierWalletRefund,
   recordSupplierWalletManualDeduction,
+  sumDigitalAssetSupplierTopups,
 } from "../../server/accounting/supplier-wallet.ts";
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
@@ -135,6 +136,49 @@ test("manual supplier portal debit reduces the prepaid wallet once per upstream 
       () => recordSupplierWalletManualDeduction(database, { ...input, orderId: 43 }),
       /SUPPLIER_MANUAL_REF_ALREADY_USED/,
     );
+  } finally {
+    close();
+  }
+});
+
+
+function createDigitalAssetEventTable(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
+  sqlite.run(`
+    CREATE TABLE acctDigitalAssetEvent (
+      eventId TEXT PRIMARY KEY NOT NULL,
+      eventDate INTEGER NOT NULL,
+      eventType TEXT NOT NULL,
+      outputValueMyr REAL NOT NULL DEFAULT 0,
+      supplierKey TEXT,
+      supplierReference TEXT
+    )
+  `);
+}
+
+test("MooGold crypto reloads appear in the supplier prepaid statement by MYR value and supplier reference", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createDigitalAssetEventTable(sqlite);
+    sqlite.query("INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, outputValueMyr, supplierKey, supplierReference) VALUES (?, ?, 'SUPPLIER_TOPUP', ?, ?, ?)").run(
+      "DAE-MOO-1", new Date("2026-12-01T10:00:00.000Z").getTime(), 4400, "moogold", "3914381",
+    );
+    sqlite.query("INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, outputValueMyr, supplierKey, supplierReference) VALUES (?, ?, 'SUPPLIER_TOPUP', ?, ?, ?)").run(
+      "DAE-OTHER-1", new Date("2026-12-01T10:00:00.000Z").getTime(), 900, "other-supplier", "OTHER-1",
+    );
+    sqlite.query("INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, outputValueMyr, supplierKey, supplierReference) VALUES (?, ?, 'SUPPLIER_TOPUP', ?, ?, ?)").run(
+      "DAE-MOO-OLD", new Date("2026-11-30T23:59:59.000Z").getTime(), 300, "moogold", "OLD-1",
+    );
+
+    const month = await sumDigitalAssetSupplierTopups(database, "moogold", {
+      from: new Date("2026-12-01T00:00:00.000Z"),
+      to: new Date("2027-01-01T00:00:00.000Z"),
+    });
+    const yearToDate = await sumDigitalAssetSupplierTopups(database, "moogold", {
+      to: new Date("2027-01-01T00:00:00.000Z"),
+    });
+
+    assert.equal(month, 4400);
+    assert.equal(yearToDate, 4700);
   } finally {
     close();
   }
