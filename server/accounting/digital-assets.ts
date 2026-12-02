@@ -15,6 +15,7 @@ export type DigitalAssetEventInput = {
   quantity: string;
   outputQuantity?: string | null;
   outputValueMyr?: number;
+  counterValueMyr?: number;
   assetSymbol?: string;
   network?: string;
   supplierKey?: string | null;
@@ -211,6 +212,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
   let network = source?.network || destination?.network || "";
   let inputCostMyr = 0;
   let outputValueMyr = amountCents(Number(input.outputValueMyr ?? 0)) / 100;
+  let counterValueMyr = 0;
   let realisedGainLossMyr = 0;
   let movementOut: { account: AccountRow; asset: string; network: string; quantity: string; bookValueMyr: number } | null = null;
   let movementIn: { account: AccountRow; asset: string; network: string; quantity: string; bookValueMyr: number } | null = null;
@@ -225,12 +227,24 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     assetSymbol = destination!.assetSymbol!;
     network = destination!.network!;
     assertFiatQuantityPrecision(destination!, quantity);
+    counterValueMyr = type === "RECEIPT"
+      ? amountCents(Number(input.counterValueMyr ?? outputValueMyr)) / 100
+      : outputValueMyr;
+    if (counterValueMyr <= 0) throw new Error("DIGITAL_ASSET_COUNTER_VALUE_REQUIRED");
+    realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(counterValueMyr));
     movementIn = { account: destination!, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: outputValueMyr };
     counterAccountId = contra!.accountId;
     journalLines.push(
       { accountId: destination!.accountId, debit: outputValueMyr, credit: 0, memo: `${type} ${quantityValue} ${assetSymbol}` },
-      { accountId: contra!.accountId, debit: 0, credit: outputValueMyr, memo: type === "RECEIPT" ? "Funds received from settlement / external account" : "Opening digital asset balance" },
+      { accountId: contra!.accountId, debit: 0, credit: counterValueMyr, memo: type === "RECEIPT" ? "Clear gateway / counter-account balance" : "Opening digital asset balance" },
     );
+    if (realisedGainLossMyr > 0) {
+      const gainId = await ensureSystemAccount(database, "SYS-FX-GAIN");
+      journalLines.push({ accountId: gainId, debit: 0, credit: realisedGainLossMyr, memo: "Digital asset received above clearing book value" });
+    } else if (realisedGainLossMyr < 0) {
+      const lossId = await ensureSystemAccount(database, "SYS-FX-LOSS");
+      journalLines.push({ accountId: lossId, debit: Math.abs(realisedGainLossMyr), credit: 0, memo: "Digital asset received below clearing book value" });
+    }
   } else if (type === "TRANSFER") {
     assertSource();
     assertDestination();
@@ -377,6 +391,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       && row.assetSymbol === assetSymbol
       && row.network === network
       && row.quantity === quantityValue
+      && (type !== "RECEIPT" || Math.abs(Number(row.counterValueMyr) - counterValueMyr) < 0.005)
       && (type !== "SUPPLIER_TOPUP" || row.supplierKey === (input.supplierKey || "moogold").trim().toLowerCase()),
     );
     if (duplicateEvent) throw new Error("DIGITAL_ASSET_EVENT_ALREADY_RECORDED");
@@ -403,11 +418,11 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, 'DIGITAL_ASSET_EVENT', ?, ?, ?, ?)",
     ).bind(journalEntryId, input.eventDate.getTime(), eventId, description.slice(0, 500), now.getTime(), input.createdBy ?? null),
     database.prepare(
-      "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       eventId, input.eventDate.getTime(), type, source?.accountId ?? null, destination?.accountId ?? null, finalCounterAccountId,
       assetSymbol, network, quantityValue, destination?.assetSymbol ?? null, destination?.network ?? null,
-      input.outputQuantity?.trim() || null, outputValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey,
+      input.outputQuantity?.trim() || null, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey,
       supplierReference, externalRef, txHash, input.counterpartyAddress?.trim() || null,
       input.exchangeRateSource?.trim() || null, input.evidenceRef?.trim() || null, input.notes?.trim() || null,
       journalEntryId, now.getTime(), input.createdBy ?? null,
@@ -529,7 +544,7 @@ export async function exportDigitalAssetEventsCsv(database: D1Database, from: Da
     .where(and(gte(acctDigitalAssetEvent.eventDate, from), lt(acctDigitalAssetEvent.eventDate, to)))
     .orderBy(asc(acctDigitalAssetEvent.eventDate));
   const filtered = rows;
-  const headers = ["Event_ID", "Date", "Type", "Source_Account", "Destination_Account", "Counter_Account", "Asset", "Network", "Quantity", "Output_Asset", "Output_Network", "Output_Quantity", "Output_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference", "External_Reference", "Tx_Hash", "Counterparty_Address", "FX_Source", "Evidence", "Notes"];
+  const headers = ["Event_ID", "Date", "Type", "Source_Account", "Destination_Account", "Counter_Account", "Asset", "Network", "Quantity", "Output_Asset", "Output_Network", "Output_Quantity", "Output_Value_MYR", "Counter_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference", "External_Reference", "Tx_Hash", "Counterparty_Address", "FX_Source", "Evidence", "Notes"];
   const lines = [headers.join(",")];
   const escape = (value: unknown) => {
     const text = value === null || value === undefined ? "" : String(value);
