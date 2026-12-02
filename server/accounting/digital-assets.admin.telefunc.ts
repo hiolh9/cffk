@@ -2,6 +2,8 @@ import { telefuncAction } from "@/server/telefunc-action";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { writeAuditLog } from "./audit";
+import { assertStepUp } from "@/server/security/step-up";
+import { ensureSystemAccount } from "./accounts";
 import {
   createDigitalAssetAccount,
   createDigitalAssetEvent,
@@ -24,6 +26,10 @@ function failDigitalAsset(cause: unknown): never {
 
 export const onGetDigitalAssetLedger = telefuncAction(async () => {
   const { database } = requireAdmin();
+  await Promise.all([
+    ensureSystemAccount(database, "SYS-OWNER-CURRENT"),
+    ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID"),
+  ]);
   return listDigitalAssetLedger(database);
 });
 
@@ -36,6 +42,7 @@ export const onCreateDigitalAssetAccount = telefuncAction(async (input: {
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
   try {
     const result = await createDigitalAssetAccount(database, {
       accountName: String(input?.accountName ?? ""),
@@ -80,6 +87,7 @@ export const onCreateDigitalAssetEvent = telefuncAction(async (input: {
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
   if (!input || !EVENT_TYPES.has(input.eventType)) appError("DIGITAL_ASSET_EVENT_TYPE_INVALID");
   const eventDate = new Date(input.eventDate);
   if (Number.isNaN(eventDate.getTime())) appError("DATE_INVALID");
