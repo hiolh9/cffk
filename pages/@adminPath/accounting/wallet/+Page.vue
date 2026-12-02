@@ -131,7 +131,8 @@
         </div>
       </div>
       <p v-if="!moogoldAccounts.length" class="text-xs text-muted-foreground">尚未配置可用的 MooGold 供应商账户。</p>
-      <p v-else class="text-xs text-muted-foreground">刷新会调用所选账户的 MooGold user/balance API，并保存最新同步时间。API 余额单位固定为 MYR；这里不会再次换算成 USD。</p>
+      <p v-else-if="selectedMoogoldAccount && selectedMoogoldAccount.currency !== 'MYR'" class="text-xs text-muted-foreground">该账户仍有旧币种缓存，尚不能当作 MYR 显示。请刷新 API 余额以校正为 MYR。</p>
+      <p v-else class="text-xs text-muted-foreground">刷新会调用所选账户的 MooGold user/balance API，并保存最新同步时间。API 余额单位固定为 MYR；这里不会再次换算成 USD。历史上使用 USD 设置的缓存值会在刷新前隐藏。</p>
     </section>
 
     <section class="space-y-3 rounded-xl border p-4">
@@ -192,7 +193,15 @@ const selectedMoogoldAccount = computed(() =>
 );
 const selectedMoogoldBalanceMyr = computed(() => {
   const account = selectedMoogoldAccount.value;
-  if (!account || account.balanceMinor === null || account.balanceMinor === "") return null;
+  // Older MooGold cached values may have been stored under legacy USD settings.
+  // Never present those cached figures as MYR until a successful MYR API refresh.
+  if (
+    !account ||
+    account.currency !== "MYR" ||
+    account.currencyDecimals !== 2 ||
+    account.balanceMinor === null ||
+    account.balanceMinor === ""
+  ) return null;
   const minor = Number(account.balanceMinor);
   if (!Number.isFinite(minor)) return null;
   return minor / (10 ** account.currencyDecimals);
