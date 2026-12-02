@@ -81,7 +81,7 @@ export async function createDigitalAssetAccount(
   const network = validateNetwork(input.network);
   const walletAddress = input.walletAddress?.trim() || null;
   if (!accountName || accountName.length > 100) throw new Error("DIGITAL_ASSET_ACCOUNT_NAME_INVALID");
-  if (!["PAYMEGATE", "METAMASK", "LUNO", "MOOGOLD", "OTHER"].includes(providerKey)) throw new Error("DIGITAL_ASSET_PROVIDER_INVALID");
+  if (!["PAYMEGATE", "METAMASK", "TRONLINK", "LUNO", "MOOGOLD", "OTHER"].includes(providerKey)) throw new Error("DIGITAL_ASSET_PROVIDER_INVALID");
   if (walletAddress && walletAddress.length > 200) throw new Error("DIGITAL_ASSET_ADDRESS_INVALID");
   if (assetSymbol === "MYR" && network !== "FIAT") throw new Error("DIGITAL_ASSET_FIAT_NETWORK_INVALID");
 
