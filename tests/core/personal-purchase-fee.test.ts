@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { createBankTransfer, derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
+import { computeMonthlyPnL } from "../../server/accounting/pnl.ts";
 import {
   createPersonalPurchase as createOrderPersonalPurchase,
   reimbursePersonalPurchase as reimburseOrderPersonalPurchase,
@@ -109,6 +110,13 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
     assert.equal(Number(journalAmounts.find((row) => row.accountId === "SYS-PAYMENT-FEE")?.debitMyr), 5);
     assert.equal(Number(journalAmounts.find((row) => row.accountId === "SYS-OWNER-CURRENT")?.creditMyr), 330);
 
+    const yearMonth = new Date(now).toISOString().slice(0, 7);
+    const pnlBeforeReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlBeforeReimbursement.cogsMyr, 325);
+    assert.equal(pnlBeforeReimbursement.cogsPersonalAdvanceMyr, 325);
+    assert.equal(pnlBeforeReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlBeforeReimbursement.excluded.ownerAdvanceMyr, 330);
+
     const bankNow = Date.now();
     sqlite.query(
       `INSERT INTO acctAccount (
@@ -137,6 +145,11 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
     assert.equal(retry.reimbursedMyr, 100);
     assert.equal(retry.outstandingMyr, 230);
 
+    const pnlAfterPartialReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlAfterPartialReimbursement.cogsMyr, 325);
+    assert.equal(pnlAfterPartialReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlAfterPartialReimbursement.excluded.ownerAdvanceMyr, 230);
+
     await assert.rejects(
       () => reimburseOrderPersonalPurchase(database, { ...reimbursementInput, amountMyr: 110 }),
       /PERSONAL_PURCHASE_REIMBURSEMENT_REFERENCE_REUSED/,
@@ -151,6 +164,11 @@ test("the order-admin purchase path separates MYR fees from COGS and reimburseme
     assert.equal(finalPayment.reimbursedMyr, 330);
     assert.equal(finalPayment.outstandingMyr, 0);
     assert.equal(finalPayment.alreadyRecorded, false);
+
+    const pnlAfterFullReimbursement = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnlAfterFullReimbursement.cogsMyr, 325);
+    assert.equal(pnlAfterFullReimbursement.glExpensesMyr, 5);
+    assert.equal(pnlAfterFullReimbursement.excluded.ownerAdvanceMyr, 0);
 
     const journalCount = sqlite.query(
       "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'PERSONAL_PURCHASE_REIMBURSEMENT'",
