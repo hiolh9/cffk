@@ -219,3 +219,76 @@ test("digital asset wallet opening, cross-network transfer and token exchange po
     close();
   }
 });
+
+
+test("confirmed MooGold crypto top-up posts one MYR supplier prepayment GL row and a balanced journal", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createDigitalAssetTables(sqlite);
+    sqlite.run(`CREATE TABLE acctGeneralLedger (
+      entryId TEXT PRIMARY KEY NOT NULL,
+      entryDate INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      journalEntryId TEXT,
+      amountMyr REAL NOT NULL,
+      isTaxDeductible INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL,
+      createdBy TEXT,
+      updatedAt INTEGER NOT NULL
+    )`);
+    const ownerCurrentId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+    const wallet = await createDigitalAssetAccount(database, {
+      accountName: "MetaMask USDT",
+      providerKey: "METAMASK",
+      assetSymbol: "USDT",
+      network: "TRON",
+    });
+    await createDigitalAssetEvent(database, {
+      eventDate: new Date("2026-12-01T01:00:00.000Z"),
+      eventType: "OPENING_BALANCE",
+      destinationAccountId: wallet.accountId,
+      counterAccountId: ownerCurrentId,
+      quantity: "100",
+      outputValueMyr: 400,
+      externalRef: "MOO-TOPUP-OPENING",
+    });
+
+    const result = await createDigitalAssetEvent(database, {
+      eventDate: new Date("2026-12-01T02:00:00.000Z"),
+      eventType: "SUPPLIER_TOPUP",
+      sourceAccountId: wallet.accountId,
+      quantity: "10",
+      outputValueMyr: 42,
+      supplierKey: "moogold",
+      supplierReference: "3914381",
+      txHash: "tron-tx-moogold-3914381",
+      externalRef: "3914381",
+      exchangeRateSource: "Verified MooGold reload receipt",
+      evidenceRef: "receipt://moogold/3914381",
+    });
+
+    assert.equal(result.inputCostMyr, 40);
+    assert.equal(result.realisedGainLossMyr, 2);
+    const gl = sqlite.query(
+      "SELECT type, amountMyr, description, journalEntryId FROM acctGeneralLedger WHERE type = 'Prepayment'",
+    ).all() as Array<{ type: string; amountMyr: number; description: string; journalEntryId: string }>;
+    assert.equal(gl.length, 1);
+    assert.equal(gl[0]?.amountMyr, -42);
+    assert.ok(gl[0]?.description.includes("[supplier:moogold]"));
+    assert.ok(gl[0]?.description.includes("[crypto-topup]"));
+    assert.equal(gl[0]?.journalEntryId, result.journalEntryId);
+
+    const journal = sqlite.query(
+      "SELECT SUM(debitMyr) AS debit, SUM(creditMyr) AS credit FROM acctJournalLine WHERE entryId = ?",
+    ).get(result.journalEntryId) as { debit: number; credit: number };
+    assert.ok(Math.abs(journal.debit - journal.credit) < 0.009);
+
+    const stored = sqlite.query(
+      "SELECT supplierKey, supplierReference, outputValueMyr FROM acctDigitalAssetEvent WHERE eventId = ?",
+    ).get(result.eventId) as { supplierKey: string; supplierReference: string; outputValueMyr: number };
+    assert.deepEqual(stored, { supplierKey: "moogold", supplierReference: "3914381", outputValueMyr: 42 });
+  } finally {
+    close();
+  }
+});
