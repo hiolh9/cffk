@@ -248,17 +248,6 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
     }
   }
 
-  // Crypto-funded supplier reloads are supplier prepayments (balance-sheet assets),
-  // not operating expenses. Include them in the prepayment reconciliation total.
-  const [digitalSupplierPrepayments] = await db.select({
-    total: sql<number>`coalesce(sum(${acctDigitalAssetEvent.outputValueMyr}), 0)`,
-  }).from(acctDigitalAssetEvent).where(and(
-    eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
-    gte(acctDigitalAssetEvent.eventDate, from),
-    lt(acctDigitalAssetEvent.eventDate, to),
-  ));
-  prepaymentsMyr = round2(prepaymentsMyr + Number(digitalSupplierPrepayments?.total ?? 0));
-
   // Owner current-account balance is cumulative up to this month-end,
   // not merely the movement posted during the selected month.
   const ownerRowsToDate = await db
