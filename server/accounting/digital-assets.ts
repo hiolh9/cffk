@@ -331,9 +331,13 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey) || !supplierReference || supplierReference.length > 160) {
       throw new Error("DIGITAL_ASSET_SUPPLIER_REFERENCE_REQUIRED");
     }
+    if (!input.txHash?.trim()) throw new Error("DIGITAL_ASSET_SUPPLIER_TX_HASH_REQUIRED");
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_PREPAYMENT_VALUE_REQUIRED");
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
+    if (assetSymbol.toUpperCase() !== "USDT" || !["TRON", "TRC20"].includes(network.toUpperCase())) {
+      throw new Error("DIGITAL_ASSET_SUPPLIER_TOPUP_ASSET_INVALID");
+    }
     assertFiatQuantityPrecision(source!, quantity);
     inputCostMyr = await consumeFifo(db, source!.accountId, assetSymbol, network, quantity);
     realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(inputCostMyr));

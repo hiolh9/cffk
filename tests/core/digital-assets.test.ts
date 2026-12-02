@@ -254,6 +254,19 @@ test("confirmed MooGold crypto top-up posts one MYR supplier prepayment GL row a
       externalRef: "MOO-TOPUP-OPENING",
     });
 
+    await assert.rejects(
+      () => createDigitalAssetEvent(database, {
+        eventDate: new Date("2026-12-01T02:00:00.000Z"),
+        eventType: "SUPPLIER_TOPUP",
+        sourceAccountId: wallet.accountId,
+        quantity: "10",
+        outputValueMyr: 42,
+        supplierKey: "moogold",
+        supplierReference: "3914381",
+      }),
+      /DIGITAL_ASSET_SUPPLIER_TX_HASH_REQUIRED/,
+    );
+
     const result = await createDigitalAssetEvent(database, {
       eventDate: new Date("2026-12-01T02:00:00.000Z"),
       eventType: "SUPPLIER_TOPUP",
