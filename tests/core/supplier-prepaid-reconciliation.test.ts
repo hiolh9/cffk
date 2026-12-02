@@ -87,15 +87,82 @@ test("legacy supplier GL movements reconcile to Supplier Prepaid and the selecte
     });
     assert.equal(clearingTopup.alreadyRecorded, false);
 
+    // One API order reduces supplier prepaid by the applied local wallet COGS.
+    // A MANUAL-mode order is deliberately excluded from API wallet deductions.
+    const now = Date.now();
+    sqlite.query(
+      `INSERT INTO "product_v2" (name, slug, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?)`,
+    ).run("Supplier test product", "supplier-wallet-test", now, now);
+    const product = sqlite.query(
+      `SELECT id FROM "product_v2" WHERE slug = ?`,
+    ).get("supplier-wallet-test") as { id: number };
+    sqlite.query(
+      `INSERT INTO "productSku" (productId, name, price, fulfillmentSource, deliveryType, createdAt, updatedAt)
+       VALUES (?, ?, ?, 'SUPPLIER', 'SUPPLIER', ?, ?)`,
+    ).run(product.id, "Supplier test SKU", 1000, now, now);
+    const sku = sqlite.query(
+      `SELECT id FROM "productSku" WHERE productId = ?`,
+    ).get(product.id) as { id: number };
+    sqlite.query(
+      `INSERT INTO supplierBinding (
+        productSkuId, provider, normalizedApiOrigin, protocolVersion,
+        upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName,
+        referenceCostMinor, maxCostMinor, enabled, createdAt, updatedAt
+      ) VALUES (?, 'moogold', 'https://api.moogold.com', 'v1', 'P1', 'S1',
+        'Supplier test product', 'Supplier test SKU', '2500', '3000', 1, ?, ?)`,
+    ).run(sku.id, now, now);
+    const binding = sqlite.query(
+      "SELECT id FROM supplierBinding WHERE productSkuId = ?",
+    ).get(sku.id) as { id: number };
+    const apiOrderAt = new Date("2026-11-16T00:00:00.000Z").getTime();
+    sqlite.query(
+      `INSERT INTO "order" (
+        orderNo, productNameSnapshot, unitPrice, quantity, amount, paymentProvider,
+        fulfillmentModeSnapshot, fulfillmentSourceSnapshot, deliveryTypeSnapshot,
+        status, paymentStatus, paidAt, cogsSource, cogsAmountMyrCents, createdAt, updatedAt
+      ) VALUES (?, ?, 2500, 1, 2500, 'PAYMEGATE', 'AUTO', 'SUPPLIER', 'SUPPLIER',
+        'DELIVERED', 'PAID', ?, 'LOCAL_PREPAID', 2500, ?, ?)`,
+    ).run("ORD-API-COGS-01", "Supplier API order", apiOrderAt, now, now);
+    const apiOrder = sqlite.query(
+      `SELECT id FROM "order" WHERE orderNo = ?`,
+    ).get("ORD-API-COGS-01") as { id: number };
+    sqlite.query(
+      `INSERT INTO supplierOrder (
+        orderId, productSkuId, supplierBindingId, quantity, quotedUnitCostMinor,
+        totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt
+      ) VALUES (?, ?, ?, 1, '2500', '2500', 'MYR', '{}', 'supplied', ?, ?)`,
+    ).run(apiOrder.id, sku.id, binding.id, now, now);
+
+    const manualOrderAt = new Date("2026-11-17T00:00:00.000Z").getTime();
+    sqlite.query(
+      `INSERT INTO "order" (
+        orderNo, productNameSnapshot, unitPrice, quantity, amount, paymentProvider,
+        fulfillmentModeSnapshot, fulfillmentSourceSnapshot, deliveryTypeSnapshot,
+        status, paymentStatus, paidAt, cogsSource, cogsAmountMyrCents, createdAt, updatedAt
+      ) VALUES (?, ?, 1000, 1, 1000, 'ADMIN_MANUAL', 'MANUAL', 'SUPPLIER', 'SUPPLIER',
+        'DELIVERED', 'PAID', ?, 'LOCAL_PREPAID', 1000, ?, ?)`,
+    ).run("ORD-MANUAL-COGS-01", "Manual supplier order", manualOrderAt, now, now);
+    const manualOrder = sqlite.query(
+      `SELECT id FROM "order" WHERE orderNo = ?`,
+    ).get("ORD-MANUAL-COGS-01") as { id: number };
+    sqlite.query(
+      `INSERT INTO supplierOrder (
+        orderId, productSkuId, supplierBindingId, quantity, quotedUnitCostMinor,
+        totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt
+      ) VALUES (?, ?, ?, 1, '1000', '1000', 'MYR', '{}', 'supplied', ?, ?)`,
+    ).run(manualOrder.id, sku.id, binding.id, now, now);
+
     const items = await listAccountingAccounts(database);
     const balance = (accountId: string) => Number(items.find((item) => item.accountId === accountId)?.balanceMyr ?? 0);
     assert.equal(balance(bank.accountId), 398.5);
-    assert.equal(balance("SYS-SUPPLIER-PREPAID"), 694.47);
+    assert.equal(balance("SYS-SUPPLIER-PREPAID"), 669.47);
     assert.equal(balance("SYS-OWNER-CURRENT"), 1102);
     assert.equal(balance("SYS-OWNER-CLEARING"), 40);
 
     const statement = await buildSupplierWalletStatement(database, "2026-11", "moogold");
-    assert.equal(statement.closingBalanceMyr, 694.47);
+    assert.equal(statement.closingBalanceMyr, 669.47);
+    assert.equal(statement.apiDeductionsMyr, 25);
     assert.equal(statement.closingBalanceMyr, balance("SYS-SUPPLIER-PREPAID"));
   } finally {
     close();

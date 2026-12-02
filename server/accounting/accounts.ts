@@ -1,7 +1,7 @@
-import { and, asc, eq, gte, lt, desc, or, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, gte, lt, desc, or, inArray, isNull, isNotNull, ne } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount, acctGeneralLedger, acctJournalEntry, acctJournalLine, acctPersonalPurchase, acctSale } from "@/database/drizzle/schema-settlement";
-import { order } from "@/database/drizzle/schema";
+import { order, supplierBinding, supplierOrder } from "@/database/drizzle/schema";
 import { round2 } from "./fx";
 
 export type UserAccountType = "BANK" | "GATEWAY_CLEARING";
@@ -248,6 +248,31 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
     return balance + amount;
   }, 0));
 
+  // API supplier orders debit the supplier's prepaid wallet when their COGS
+  // is applied to the paid order. They are represented by order COGS plus a
+  // supplierOrder task, not a legacy Prepayment_Consumption GL row. Match the
+  // supplier-wallet statement rules: LOCAL_PREPAID only, AUTO tasks only, and
+  // one supplierOrder per order (enforced by supplierOrder_order_unique).
+  const apiCogsRows = await db.select({
+    cogsAmountMyrCents: order.cogsAmountMyrCents,
+  }).from(supplierOrder)
+    .innerJoin(order, eq(order.id, supplierOrder.orderId))
+    .innerJoin(supplierBinding, eq(supplierBinding.id, supplierOrder.supplierBindingId))
+    .where(and(
+      eq(order.cogsSource, "LOCAL_PREPAID"),
+      ne(order.fulfillmentModeSnapshot, "MANUAL"),
+      isNotNull(order.paidAt),
+      supplierPrepaidFrom !== undefined
+        ? gte(order.paidAt, new Date(supplierPrepaidFrom))
+        : undefined,
+      asOfDate ? lt(order.paidAt, asOfDate) : undefined,
+    ));
+  const apiSupplierCogsMyr = round2(apiCogsRows.reduce((sum, row) => {
+    const cents = Number(row.cogsAmountMyrCents ?? 0);
+    return Number.isFinite(cents) && cents > 0 ? sum + cents / 100 : sum;
+  }, 0));
+  const supplierPrepaidBalanceFromAllSources = round2(legacySupplierPrepaidBalance - apiSupplierCogsMyr);
+
   // Older manual GL entries can identify the affected bank account directly.
   // The signed amount convention is positive inflow / negative outflow.
   const legacyBankRows = await db.select({
@@ -280,7 +305,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
       balanceMyr: round2(
         (openingIsEffective ? Number(account.openingBalanceMyr || 0) : 0) + signedMovement +
         (account.accountType === "OWNER_CURRENT" ? legacyOwnerBalance : 0) +
-        (account.accountType === "SUPPLIER_PREPAID" ? legacySupplierPrepaidBalance : 0) +
+        (account.accountType === "SUPPLIER_PREPAID" ? supplierPrepaidBalanceFromAllSources : 0) +
         (account.accountType === "BANK" ? (legacyBankBalances.get(account.accountId) ?? 0) : 0),
       ),
     };
