@@ -158,6 +158,7 @@
                           <p class="mt-1 text-muted-foreground">{{ formatDate(purchase.purchaseDate) }} · {{ purchase.paidBy === 'OWNER' ? '老板个人垫付' : '公司账户付款' }} · {{ purchase.paymentChannel || '未注明渠道' }}</p>
                         </div>
                         <p class="shrink-0 text-sm font-semibold tabular-nums">RM {{ Number(purchase.amountMyr).toFixed(2) }}</p>
+                        <p class="mt-1 w-full text-right text-xs text-muted-foreground">商品 RM {{ (Number(purchase.amountMyr) - Number(purchase.paymentFeeMyr || 0)).toFixed(2) }} · 手续费 RM {{ Number(purchase.paymentFeeMyr || 0).toFixed(2) }}</p>
                       </div>
                       <p class="mt-2 text-muted-foreground">{{ purchase.currency }} {{ Number(purchase.originalAmount).toFixed(2) }} × {{ Number(purchase.exchangeRateToMyr).toFixed(4) }} · 发票 {{ purchase.invoiceRef || '无' }} · {{ purchase.isTaxDeductible ? '税前可扣除' : '税务加回' }}</p>
                       <p v-if="purchase.receiptUrl" class="mt-1 break-all text-muted-foreground">凭证：{{ purchase.receiptUrl }}</p>
@@ -357,7 +358,7 @@ async function savePersonalPurchase() {
   const current = detail.value;
   if (!current) return;
   if (!purchaseForm.supplierName.trim() || Number(purchaseForm.originalAmount) <= 0 || Number(purchaseForm.amountMyr) <= 0 || Number(purchaseForm.paymentFeeMyr) < 0 || Number(purchaseForm.amountMyr) <= Number(purchaseForm.paymentFeeMyr)) {
-    toast.error("请填写供应商、原币金额和实际 MYR 支付金额");
+    toast.error("请填写供应商及金额，并确保总 MYR 扣款大于手续费");
     return;
   }
   if (purchaseForm.paidBy === "BUSINESS" && !purchaseForm.bankAccountId) {
