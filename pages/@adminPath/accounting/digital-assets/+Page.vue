@@ -76,6 +76,11 @@
         <label class="text-xs font-medium">{{ eventForm.eventType === 'SUPPLIER_TOPUP' ? '供应商预存入账价值 (MYR)' : '收到资产 / 期初资产价值 (MYR)' }}</label>
         <Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="按发生日估值" />
       </div>
+      <div v-if="eventForm.eventType === 'FEE' && eventForm.sourceAccountId" class="grid gap-1 md:max-w-sm">
+        <label class="text-xs font-medium">手续费资产按发生时市场价值折合 MYR</label>
+        <Input v-model.number="eventForm.outputValueMyr" type="number" min="0" step="0.01" placeholder="例如 2.35" />
+        <p class="text-xs text-muted-foreground">系统按 FIFO 取得代币成本；费用按当时 MYR 价值入账，差额计入数字资产已实现损益。</p>
+      </div>
       <div v-if="eventForm.eventType === 'FEE' && !eventForm.sourceAccountId" class="grid gap-3 md:grid-cols-3">
         <div class="grid gap-1"><label class="text-xs font-medium">手续费币种</label><Input v-model="eventForm.assetSymbol" placeholder="USD / AUD / USDT" /></div>
         <div class="grid gap-1"><label class="text-xs font-medium">手续费网络 / 类型</label><Input v-model="eventForm.network" placeholder="OFFCHAIN / ETHEREUM / TRC20" /></div>
