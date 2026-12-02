@@ -422,6 +422,21 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
   const txHash = input.txHash?.trim() || null;
   const externalRef = input.externalRef?.trim() || null;
   const supplierRefForDuplicate = input.supplierReference?.trim() || null;
+  if (type === "SUPPLIER_TOPUP" && supplierRefForDuplicate) {
+    const duplicateConditions = [
+      eq(acctDigitalAssetEvent.supplierReference, supplierRefForDuplicate),
+      ...(txHash ? [eq(acctDigitalAssetEvent.txHash, txHash)] : []),
+    ];
+    const existingTopup = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+      .from(acctDigitalAssetEvent)
+      .where(and(
+        eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
+        eq(acctDigitalAssetEvent.supplierKey, (input.supplierKey || "moogold").trim().toLowerCase()),
+        or(...duplicateConditions),
+      ))
+      .limit(1);
+    if (existingTopup.length) throw new Error("DIGITAL_ASSET_EVENT_ALREADY_RECORDED");
+  }
   const duplicateCandidates = new Map<string, typeof acctDigitalAssetEvent.$inferSelect>();
   for (const [field, value] of [
     ["txHash", txHash],

@@ -301,6 +301,33 @@ test("confirmed MooGold crypto top-up posts one MYR supplier prepayment GL row a
       "SELECT supplierKey, supplierReference, outputValueMyr FROM acctDigitalAssetEvent WHERE eventId = ?",
     ).get(result.eventId) as { supplierKey: string; supplierReference: string; outputValueMyr: number };
     assert.deepEqual(stored, { supplierKey: "moogold", supplierReference: "3914381", outputValueMyr: 42 });
+
+    await assert.rejects(
+      () => createDigitalAssetEvent(database, {
+        eventDate: new Date("2026-12-01T03:00:00.000Z"),
+        eventType: "SUPPLIER_TOPUP",
+        sourceAccountId: wallet.accountId,
+        quantity: "1",
+        outputValueMyr: 4.2,
+        supplierKey: "moogold",
+        supplierReference: "different-reference",
+        txHash: "tron-tx-moogold-3914381",
+      }),
+      /DIGITAL_ASSET_EVENT_ALREADY_RECORDED/,
+    );
+    await assert.rejects(
+      () => createDigitalAssetEvent(database, {
+        eventDate: new Date("2026-12-01T03:00:00.000Z"),
+        eventType: "SUPPLIER_TOPUP",
+        sourceAccountId: wallet.accountId,
+        quantity: "1",
+        outputValueMyr: 4.2,
+        supplierKey: "moogold",
+        supplierReference: "3914381",
+        txHash: "another-tron-tx",
+      }),
+      /DIGITAL_ASSET_EVENT_ALREADY_RECORDED/,
+    );
   } finally {
     close();
   }
