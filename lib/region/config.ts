@@ -67,7 +67,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "SGD",
       allowedCurrencies: ["SGD", "USD"],
       allowUserCurrencySwitch: true,
-      paymentMethodKeys: ["stripe_card"],
+      paymentMethodKeys: ["stripe_card", "paymegate_usd"],
       priceFallback: "USD",
       sort: 20,
     },
@@ -78,7 +78,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "AUD",
       allowedCurrencies: ["AUD"],
       allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["stripe_card"],
+      paymentMethodKeys: ["stripe_card", "paymegate_aud", "paymegate_usd"],
       priceFallback: "USD",
       sort: 30,
     },
@@ -89,7 +89,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "USD",
       allowedCurrencies: ["USD"],
       allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["stripe_card"],
+      paymentMethodKeys: ["stripe_card", "paymegate_usd"],
       priceFallback: "USD",
       sort: 50,
     },
@@ -100,7 +100,7 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       displayCurrency: "USD",
       allowedCurrencies: ["USD"],
       allowUserCurrencySwitch: false,
-      paymentMethodKeys: ["stripe_card"],
+      paymentMethodKeys: ["stripe_card", "paymegate_usd"],
       priceFallback: "USD",
       sort: 1000,
     },
@@ -198,6 +198,24 @@ export const DEFAULT_REGIONS_CHECKOUT_CONFIG: RegionsCheckoutConfig = {
       enabled: false,
       regionCodes: ["MY"],
     },
+    {
+      key: "paymegate_aud",
+      label: "International cards / wallets (Paymegate · AUD)",
+      chargeCurrency: "AUD",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "MERCHANT",
+      enabled: true,
+      regionCodes: ["AU"],
+    },
+    {
+      key: "paymegate_usd",
+      label: "International cards / wallets (Paymegate · USD)",
+      chargeCurrency: "USD",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "MERCHANT",
+      enabled: true,
+      regionCodes: ["SG", "AU", "US", "REST"],
+    },
   ],
 };
 
@@ -283,17 +301,31 @@ export function parseRegionsCheckoutConfig(raw: string | null | undefined): Regi
       enabledCurrencies = [DEFAULT_STORE_CURRENCY, ...enabledCurrencies];
     }
 
-    // Backfill HitPay defaults into existing saved v1 configuration. Existing
-    // region edits and explicit fee choices remain authoritative.
-    const hitpayDefaults = DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods.filter((method) => method.key.startsWith("hitpay_"));
+    // Backfill built-in provider methods into existing saved v1 configuration.
+    // Explicit region methods and fee choices remain authoritative.
+    const providerDefaults = DEFAULT_REGIONS_CHECKOUT_CONFIG.paymentMethods.filter(
+      (method) => method.key.startsWith("hitpay_") || method.key.startsWith("paymegate_"),
+    );
     const mergedPaymentMethods = [
       ...paymentMethods,
-      ...hitpayDefaults.filter((method) => !paymentMethods.some((existing) => existing.key === method.key)),
+      ...providerDefaults.filter((method) => !paymentMethods.some((existing) => existing.key === method.key)),
     ];
-    const defaultHitpayKeys = DEFAULT_REGIONS_CHECKOUT_CONFIG.regions.find((region) => region.code === "MY")?.paymentMethodKeys.filter((key) => key.startsWith("hitpay_")) ?? [];
-    const mergedRegions = regions.map((region) => region.code === "MY"
-      ? { ...region, paymentMethodKeys: [...region.paymentMethodKeys, ...defaultHitpayKeys.filter((key) => !region.paymentMethodKeys.includes(key))] }
-      : region);
+    const defaultKeysByRegion = new Map(
+      DEFAULT_REGIONS_CHECKOUT_CONFIG.regions.map((region) => [
+        region.code,
+        region.paymentMethodKeys.filter((key) => key.startsWith("hitpay_") || key.startsWith("paymegate_")),
+      ]),
+    );
+    const mergedRegions = regions.map((region) => {
+      const defaults = defaultKeysByRegion.get(region.code) ?? [];
+      const paymentMethodKeys = [
+        ...region.paymentMethodKeys,
+        ...defaults.filter((key) => !region.paymentMethodKeys.includes(key)),
+      ];
+      return paymentMethodKeys.length === region.paymentMethodKeys.length
+        ? region
+        : { ...region, paymentMethodKeys };
+    });
 
     return {
       schemaVersion: 1,

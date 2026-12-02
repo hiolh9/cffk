@@ -221,7 +221,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
   }, 0));
 
   return accounts.map((account) => {
-    const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CLEARING", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
+    const debitNormal = ["BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CLEARING", "DIGITAL_ASSET", "COGS", "GATEWAY_FEE", "OPERATING_EXPENSE", "FX_LOSS"].includes(account.accountType);
     const movement = netByAccount.get(account.accountId) ?? 0;
     const signedMovement = debitNormal ? movement : -movement;
     const openingIsEffective = !asOfDate || !account.openingBalanceDate || account.openingBalanceDate < asOfDate;

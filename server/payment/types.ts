@@ -67,6 +67,7 @@ export type PaymentNotifyResult = {
   status: "PENDING" | "PAID" | "FAILED";
   verified: boolean;
   message: string;
+  eventId?: string;
 };
 
 export type PaymentAdapter = {
@@ -78,6 +79,7 @@ export type PaymentAdapter = {
     notifyUrl: string;
     returnUrl: string;
     channel?: PaymentChannel;
+    currency?: string;
   }): Promise<PaymentResult>;
   verify(input: {
     payload: Record<string, string>;

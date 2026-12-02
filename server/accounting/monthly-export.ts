@@ -16,6 +16,7 @@ import {
   fxMonthlyRate,
 } from "@/database/drizzle/schema-settlement";
 import { computeMonthlyPnL, pnlToCsv } from "./pnl";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { listAccountingAccounts } from "./accounts";
 import {
   exportSSTLocalServiceSales,
@@ -214,6 +215,30 @@ export async function buildMonthlyExportPack(
       gl.map((r) => [
         r.entryId, r.entryDate, r.type, r.description, r.bankAccountId, r.journalEntryId,
         r.amountMyr, r.isTaxDeductible ? 1 : 0, r.createdBy,
+      ]),
+    ),
+  });
+
+  const digitalAssetEvents = await db
+    .select()
+    .from(acctDigitalAssetEvent)
+    .where(and(gte(acctDigitalAssetEvent.eventDate, from), lt(acctDigitalAssetEvent.eventDate, to)))
+    .orderBy(acctDigitalAssetEvent.eventDate);
+  files.push({
+    filename: `${prefix}-21_digital_asset_events.csv`,
+    rowCount: digitalAssetEvents.length,
+    content: toCsv(
+      [
+        "Event_ID", "Event_Date", "Event_Type", "Source_Account", "Destination_Account", "Counter_Account",
+        "Asset", "Network", "Quantity", "Output_Asset", "Output_Network", "Output_Quantity",
+        "Output_Value_MYR", "Counter_Value_MYR", "FIFO_Cost_MYR", "Realised_Gain_Loss_MYR", "Supplier", "Supplier_Reference",
+        "External_Reference", "Tx_Hash", "Counterparty_Address", "FX_Source", "Evidence", "Notes", "Journal_Entry_ID",
+      ],
+      digitalAssetEvents.map((r) => [
+        r.eventId, r.eventDate, r.eventType, r.sourceAccountId, r.destinationAccountId, r.counterAccountId,
+        r.assetSymbol, r.network, r.quantity, r.outputAssetSymbol, r.outputNetwork, r.outputQuantity,
+        r.outputValueMyr, r.counterValueMyr, r.inputCostMyr, r.realisedGainLossMyr, r.supplierKey, r.supplierReference,
+        r.externalRef, r.txHash, r.counterpartyAddress, r.exchangeRateSource, r.evidenceRef, r.notes, r.journalEntryId,
       ]),
     ),
   });

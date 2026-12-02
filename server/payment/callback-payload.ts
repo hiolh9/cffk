@@ -42,7 +42,7 @@ export function normalizePaymentCallbackPayload(method: string, url: string, raw
     const payload: Record<string, string> = {};
     for (const [key, item] of entries) {
       if (typeof item !== "string" && typeof item !== "number" && typeof item !== "boolean" && item !== null) {
-        if (provider === "STRIPE" || provider === "PERPAY" || provider === "HITPAY") continue;
+        if (provider === "STRIPE" || provider === "PERPAY" || provider === "HITPAY" || provider === "PAYMEGATE") continue;
         failPayload();
       }
       const normalized = item === null ? "" : String(item);

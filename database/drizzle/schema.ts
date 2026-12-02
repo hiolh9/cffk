@@ -17,6 +17,7 @@ export {
   acctJournalLine,
   acctPersonalPurchase,
 } from "./schema-settlement";
+export { acctDigitalAssetEvent, acctDigitalAssetMovement } from "./schema-digital-assets";
 export {
   taxType,
   productTax,
@@ -42,6 +43,7 @@ import {
 import { auditLog, invoiceSequence, accountingArchive, acctInvoice, acctReceiptSequence, acctReceipt, acctReceiptProfile } from "./schema-accounting";
 import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk";
 import { blogPost } from "./schema-blog";
+import { acctDigitalAssetEvent, acctDigitalAssetMovement } from "./schema-digital-assets";
 import {
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
@@ -64,6 +66,7 @@ export const schema = {
   blogPost,
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
+  acctDigitalAssetEvent, acctDigitalAssetMovement,
   taxType,
   productTax,
   taxReturnBatch,

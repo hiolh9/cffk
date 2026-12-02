@@ -111,6 +111,12 @@ export const adminPages = {
     pageTitle: "日记账与月度损益",
     description: "非订单流水（费用/预存/提款）与按月生成 P&L、一键导出。",
   },
+  digitalAssets: {
+    title: "数字资产账本",
+    path: "/accounting/digital-assets",
+    pageTitle: "数字资产与钱包对账",
+    description: "记录 Paymegate、MetaMask、Luno 与 MooGold 的币种数量、链上转账、兑换、提现和 MYR 成本。",
+  },
   tax: {
     title: "税务中心",
     path: "/accounting/tax",
@@ -255,6 +261,7 @@ export const adminNavigation = {
   accounting: adminPages.accounting,
   settlements: adminPages.settlements,
   pnl: adminPages.pnl,
+  digitalAssets: adminPages.digitalAssets,
   tax: adminPages.tax,
   supplierWallet: adminPages.supplierWallet,
   users: adminPages.users,
@@ -358,6 +365,7 @@ export function getAdminBreadcrumb(pathname: string, basePath: string) {
     adminNavigation.accounting,
     adminNavigation.settlements,
     adminNavigation.pnl,
+    adminNavigation.digitalAssets,
     adminNavigation.tax,
     adminNavigation.supplierWallet,
     adminNavigation.users,

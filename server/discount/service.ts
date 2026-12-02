@@ -2,7 +2,8 @@ import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { appError } from "@/lib/app-error";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
-import { discountCode, productSku, productV2 } from "@/database/drizzle/schema";
+import { parseRegionalPricesJson } from "@/lib/currency";
+import { discountCode, productSku, productV2, siteSetting } from "@/database/drizzle/schema";
 
 type DiscountCandidate = {
   id: number;
@@ -92,7 +93,7 @@ export async function validateDiscountForItem(
 
 export async function previewDiscount(
   database: D1Database,
-  input: { productId: number; productSkuId: number; quantity: number; discountCode: string },
+  input: { productId: number; productSkuId: number; quantity: number; discountCode: string; currency?: string },
 ) {
   const productId = positiveInteger(input.productId, "PRODUCT_ID");
   const productSkuId = positiveInteger(input.productSkuId, "PRODUCT_SKU_ID");
@@ -102,6 +103,7 @@ export async function previewDiscount(
     .select({
       id: productSku.productId,
       price: productSku.price,
+      regionalPricesJson: productSku.regionalPricesJson,
       minBuy: productSku.minBuy,
       maxBuy: productSku.maxBuy,
     })
@@ -119,7 +121,14 @@ export async function previewDiscount(
   if (!item) appError("PRODUCT_NOT_AVAILABLE");
 
   const quantity = Math.max(item.minBuy, Math.min(item.maxBuy, requestedQuantity));
-  const result = await validateDiscountForItem(db, item, quantity, input.discountCode);
+  const [settings] = await db.select({ defaultCurrency: siteSetting.defaultCurrency }).from(siteSetting).where(eq(siteSetting.id, 1)).limit(1);
+  const currency = String(input.currency || settings?.defaultCurrency || "MYR").toUpperCase();
+  const baseCurrency = String(settings?.defaultCurrency || "MYR").toUpperCase();
+  const regionalPrices = parseRegionalPricesJson(item.regionalPricesJson);
+  const unitPrice = currency === baseCurrency ? item.price : regionalPrices[currency as keyof typeof regionalPrices];
+  if (!Number.isSafeInteger(unitPrice) || (unitPrice ?? 0) <= 0) appError("REGIONAL_PRICE_REQUIRED");
+  const resolvedUnitPrice = unitPrice as number;
+  const result = await validateDiscountForItem(db, { ...item, price: resolvedUnitPrice }, quantity, input.discountCode);
   return {
     code: result.code,
     originalAmount: formatCentsAsYuan(result.originalAmount),

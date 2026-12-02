@@ -59,6 +59,10 @@ test("payment URL defaults use the configured site origin and fixed provider pat
     returnUrl: "https://shop.example.com/payment-result",
   });
   assert.deepEqual(getPaymentUrlDefaults("HASHPAY", null), { notifyUrl: "", returnUrl: "" });
+  assert.deepEqual(getPaymentUrlDefaults("PAYMEGATE", "https://sparkpay.my"), {
+    notifyUrl: "https://sparkpay.my/api/payments/paymegate/notify",
+    returnUrl: "https://sparkpay.my/payment-result",
+  });
 });
 
 test("Stripe callback payloads retain nested JSON and the exact raw body", () => {
@@ -769,3 +773,157 @@ test("HitPay webhook JSON parsing preserves raw body but ignores nested values",
     { id: "hitpay-request-3", reference_number: "ORD-HITPAY-3", __raw_body: rawBody },
   );
 });
+
+const paymegateConfig = {
+  schemaVersion: 1,
+  apiKey: "pmg_test_merchant_key",
+  webhookSecret: "paymegate-test-webhook-signing-secret",
+  currencies: ["AUD", "USD"],
+  notifyUrl: "https://sparkpay.my/api/payments/paymegate/notify",
+  returnUrl: "https://sparkpay.my/payment-result",
+};
+
+test("Paymegate creates a hosted AUD/USD checkout order and uses the per-order back URL", async () => {
+  const originalFetch = globalThis.fetch;
+  let request: Request | null = null;
+  globalThis.fetch = async (input, init) => {
+    request = new Request(input, init);
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderUUID: "9cb50d55-9e02-4fc0-a824-277ac39b4144",
+        externalId: "ORD-PMG-1",
+        amount: "12.34",
+        currency: "AUD",
+        checkoutUrl: "https://www.paymegate.com/pay/9cb50d55-9e02-4fc0-a824-277ac39b4144",
+      },
+    }), { status: 201, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const adapter = createProviderAdapter("PAYMEGATE", paymegateConfig);
+    const payment = await adapter.create({
+      orderNo: "ORD-PMG-1",
+      amount: 1234,
+      currency: "AUD",
+      subject: "Sparkpay order ORD-PMG-1",
+      email: "buyer@example.com",
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: "https://sparkpay.my/payment-result?orderNo=ORD-PMG-1",
+    });
+    assert.equal(payment.mode, "redirect");
+    assert.equal(payment.paymentOrderNo, "9cb50d55-9e02-4fc0-a824-277ac39b4144");
+    assert.equal(payment.url, "https://www.paymegate.com/pay/9cb50d55-9e02-4fc0-a824-277ac39b4144");
+    assert.ok(request);
+    assert.equal(request!.url, "https://api.paymegate.com/v1/orders");
+    assert.equal(request!.headers.get("X-API-Key"), paymegateConfig.apiKey);
+    const body = await request!.json() as Record<string, unknown>;
+    assert.equal(body.externalId, "ORD-PMG-1");
+    assert.equal(body.amount, "12.34");
+    assert.equal(body.currency, "AUD");
+    assert.deepEqual(body.paymentMethodsKeys, ["*"]);
+    assert.equal(body.backUrl, "https://sparkpay.my/payment-result?orderNo=ORD-PMG-1");
+    assert.deepEqual(body.metadata, { sparkpayOrderNo: "ORD-PMG-1" });
+    assert.deepEqual(body.customer, { email: "buyer@example.com" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Paymegate webhook verifies signed raw body, event identity, settlement and currency", async () => {
+  const adapter = createProviderAdapter("PAYMEGATE", paymegateConfig);
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const rawBody = JSON.stringify({
+    id: "f15068cf-c0ea-4b67-91bb-4c45ec6eac88",
+    type: "order.paid",
+    orderUUID: "9cb50d55-9e02-4fc0-a824-277ac39b4144",
+    transactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+    status: "PAID",
+    amount: "20.00",
+    currency: "USD",
+    externalId: "ORD-PMG-2",
+    metadata: { cartId: "cart-2" },
+  });
+  const signature = createHmac("sha256", paymegateConfig.webhookSecret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("base64url");
+  const headers = new Headers({
+    "X-Paymegate-Event": "order.paid",
+    "X-Paymegate-Event-Id": "f15068cf-c0ea-4b67-91bb-4c45ec6eac88",
+    "X-Paymegate-Timestamp": timestamp,
+    "X-Paymegate-Signature": signature,
+  });
+
+  const verified = await adapter.verify({ payload: {}, rawBody, headers });
+  assert.deepEqual(verified, {
+    provider: "PAYMEGATE",
+    verified: true,
+    orderNo: "ORD-PMG-2",
+    paymentOrderNo: "9cb50d55-9e02-4fc0-a824-277ac39b4144",
+    amount: 2000,
+    currency: "USD",
+    eventId: "f15068cf-c0ea-4b67-91bb-4c45ec6eac88",
+    status: "PAID",
+    message: "PAYMEGATE_WEBHOOK",
+  });
+
+  const tampered = await adapter.verify({ payload: {}, rawBody: rawBody.replace("20.00", "20.01"), headers });
+  assert.equal(tampered.verified, false);
+  assert.equal(tampered.message, "PAYMEGATE_SIGNATURE_INVALID");
+
+  const staleTimestamp = String(Math.floor(Date.now() / 1000) - 600);
+  const staleSignature = createHmac("sha256", paymegateConfig.webhookSecret)
+    .update(`${staleTimestamp}.${rawBody}`)
+    .digest("base64url");
+  const stale = await adapter.verify({
+    payload: {},
+    rawBody,
+    headers: new Headers({
+      "X-Paymegate-Event": "order.paid",
+      "X-Paymegate-Event-Id": "f15068cf-c0ea-4b67-91bb-4c45ec6eac88",
+      "X-Paymegate-Timestamp": staleTimestamp,
+      "X-Paymegate-Signature": staleSignature,
+    }),
+  });
+  assert.equal(stale.verified, false);
+  assert.equal(stale.message, "PAYMEGATE_SIGNATURE_INVALID");
+});
+
+test("Paymegate callback parser preserves raw JSON and ignores nested metadata values", () => {
+  const rawBody = JSON.stringify({
+    id: "event-1",
+    type: "order.paid",
+    externalId: "ORD-PMG-3",
+    metadata: { orderNo: "ORD-PMG-3" },
+  });
+  assert.deepEqual(
+    normalizePaymentCallbackPayload("POST", "https://sparkpay.my/api/payments/paymegate/notify", rawBody, "PAYMEGATE"),
+    { id: "event-1", type: "order.paid", externalId: "ORD-PMG-3", __raw_body: rawBody },
+  );
+});
+
+test("Paymegate provider config preserves credentials and only accepts AUD/USD", () => {
+  const preserved = JSON.parse(mergePaymentProviderConfig({
+    provider: "PAYMEGATE",
+    currentConfigJson: JSON.stringify(paymegateConfig),
+    values: {
+      currencies: ["AUD", "USD"],
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: paymegateConfig.returnUrl,
+    },
+  }));
+  assert.equal(preserved.apiKey, paymegateConfig.apiKey);
+  assert.equal(preserved.webhookSecret, paymegateConfig.webhookSecret);
+
+  assert.equal(appErrorCode(() => mergePaymentProviderConfig({
+    provider: "PAYMEGATE",
+    currentConfigJson: JSON.stringify(paymegateConfig),
+    values: {
+      apiKey: paymegateConfig.apiKey,
+      webhookSecret: paymegateConfig.webhookSecret,
+      currencies: ["MYR"],
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: paymegateConfig.returnUrl,
+    },
+  })), "PAYMENT_CONFIG_INVALID");
+});
+

@@ -12,6 +12,7 @@ import {
 } from "@/database/drizzle/schema-settlement";
 import { round2 } from "./fx";
 import { ensureSystemAccount } from "./accounts";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 
 /**
  * General Ledger entry types.
@@ -162,9 +163,17 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
       lt(acctJournalEntry.entryDate, to),
     ));
   const refundFxGainLossMyr = round2(Number(refundFx?.gain ?? 0) - Number(refundFx?.loss ?? 0));
-  // Settlements are included from acctSettlement; refund-only FX adjustments
-  // are picked from SALE_REFUND journals to avoid counting payout FX twice.
-  const realisedFxGainLossMyr = round2(Number(settlements[0]?.fx ?? 0) + refundFxGainLossMyr);
+  const [digitalAssetDisposals] = await db.select({
+    gainLoss: sql<number>`coalesce(sum(${acctDigitalAssetEvent.realisedGainLossMyr}), 0)`,
+  }).from(acctDigitalAssetEvent).where(and(
+    gte(acctDigitalAssetEvent.eventDate, from),
+    lt(acctDigitalAssetEvent.eventDate, to),
+    sql`${acctDigitalAssetEvent.eventType} IN ('RECEIPT', 'EXCHANGE', 'SALE', 'SUPPLIER_TOPUP', 'FEE')`,
+  ));
+  const digitalAssetGainLossMyr = round2(Number(digitalAssetDisposals?.gainLoss ?? 0));
+  // Include realised digital-asset disposals (including crypto spent on supplier reloads).
+  // The tax nature of each gain/loss remains a separate accountant-reviewed classification.
+  const realisedFxGainLossMyr = round2(Number(settlements[0]?.fx ?? 0) + refundFxGainLossMyr + digitalAssetGainLossMyr);
 
   const glRows = await db
     .select()
@@ -391,7 +400,7 @@ export function pnlToCsv(pnl: MonthlyPnL): string {
     `  Non-deductible Expense Add-backs,${pnl.taxAddBackExpensesMyr},Add back for tax computation; not removed from book P&L`,
     `  Non-deductible COGS Add-backs,${pnl.taxAddBackCogsMyr},Add back for tax computation; still remains in book COGS`,
     `Add: Other Income (GL),${pnl.otherIncomeMyr},acctGeneralLedger Other_Income`,
-    `Add/Less: Realised FX Gain/Loss,${pnl.realisedFxGainLossMyr},acctSettlement Realised_FX`,
+    `Add/Less: Realised FX / Digital Asset Gain/Loss,${pnl.realisedFxGainLossMyr},Settlement + refund + digital asset disposals`,
     `Net Profit,${pnl.netProfitMyr},Gross - Expenses + Other Income + FX`,
     "",
     "Excluded from P&L,Amount_MYR,Note",

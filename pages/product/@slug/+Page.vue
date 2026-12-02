@@ -597,7 +597,7 @@ async function onApplyDiscount() {
   if (!code) return;
   discountApplying.value = true;
   try {
-    const result = await runTelefunc(() => onPreviewDiscount({ code, skuId: Number(selectedSku.value.id), quantity: quantity.value }), { notifyError: false });
+    const result = await runTelefunc(() => onPreviewDiscount({ productId: Number(data.id), productSkuId: Number(selectedSku.value.id), quantity: quantity.value, discountCode: code, currency: priceCurrency.value }), { notifyError: false });
     discountPreview.value = result as typeof discountPreview.value;
   } catch (cause) {
     discountPreview.value = null;
