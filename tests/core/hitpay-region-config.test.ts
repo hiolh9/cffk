@@ -96,3 +96,61 @@ test("percentage plus fixed payment fee is quoted and added to the customer tota
   assert.equal(quote?.feeMinor, 220);
   assert.equal(quote?.chargeAmountMinor, 10_220);
 });
+
+
+test("Malaysia keeps MYR as default but allows USD Paymegate checkout when a USD SKU price exists", () => {
+  const config = parseRegionsCheckoutConfig(null);
+  const malaysia = config.regions.find((region) => region.code === "MY")!;
+  const paymegateUsd = config.paymentMethods.find((method) => method.key === "paymegate_usd")!;
+
+  assert.equal(malaysia.displayCurrency, "MYR");
+  assert.deepEqual(malaysia.allowedCurrencies, ["MYR", "USD"]);
+  assert.equal(malaysia.allowUserCurrencySwitch, true);
+  assert.ok(malaysia.paymentMethodKeys.includes("paymegate_usd"));
+  assert.ok(paymegateUsd.regionCodes?.includes("MY"));
+  assert.equal(paymegateUsd.chargeCurrency, "USD");
+
+  const quotes = listPaymentQuotesForRegion({
+    config,
+    region: malaysia,
+    listAmountMinor: 1_000,
+    listCurrency: "USD",
+  });
+  assert.ok(quotes.some((quote) => quote.methodKey === "paymegate_usd"));
+});
+
+test("saved legacy Malaysia config is backfilled with optional USD Paymegate without replacing MYR default", () => {
+  const config = parseRegionsCheckoutConfig(JSON.stringify({
+    schemaVersion: 1,
+    enabledCurrencies: ["MYR", "USD"],
+    regions: [{
+      code: "MY",
+      label: "Malaysia",
+      countryCodes: ["MY"],
+      displayCurrency: "MYR",
+      allowedCurrencies: ["MYR"],
+      allowUserCurrencySwitch: false,
+      paymentMethodKeys: ["manual_bank"],
+      priceFallback: "MYR",
+      sort: 10,
+    }],
+    paymentMethods: [{
+      key: "manual_bank",
+      label: "Bank transfer (MY)",
+      chargeCurrency: "MYR",
+      pricingMode: "PASS_THROUGH",
+      feeBearer: "MERCHANT",
+      enabled: true,
+      regionCodes: ["MY"],
+    }],
+  }));
+
+  const malaysia = config.regions.find((region) => region.code === "MY")!;
+  assert.deepEqual(malaysia.allowedCurrencies, ["MYR", "USD"]);
+  assert.equal(malaysia.displayCurrency, "MYR");
+  assert.equal(malaysia.allowUserCurrencySwitch, true);
+  assert.ok(malaysia.paymentMethodKeys.includes("paymegate_usd"));
+  assert.ok(config.paymentMethods.some((method) =>
+    method.key === "paymegate_usd" && method.enabled && method.regionCodes?.includes("MY"),
+  ));
+});
