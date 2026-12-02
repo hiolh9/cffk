@@ -146,6 +146,7 @@ const menuGroups = computed(() => {
       { title: adminPages.accounting.title, path: adminPages.accounting.path, icon: BookOpenIcon },
       { title: adminPages.settlements.title, path: adminPages.settlements.path, icon: BookOpenIcon },
       { title: adminPages.pnl.title, path: adminPages.pnl.path, icon: BookOpenIcon },
+      { title: adminPages.digitalAssets.title, path: adminPages.digitalAssets.path, icon: BookOpenIcon },
       { title: adminPages.tax.title, path: adminPages.tax.path, icon: BookOpenIcon },
       { title: adminPages.supplierWallet.title, path: adminPages.supplierWallet.path, icon: BookOpenIcon },
       { title: adminPages.taxNexus.title, path: adminPages.taxNexus.path, icon: BookOpenIcon },
