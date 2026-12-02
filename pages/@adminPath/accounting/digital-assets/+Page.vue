@@ -118,10 +118,14 @@
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[1000px] text-sm">
-          <thead class="text-left text-muted-foreground"><tr><th class="py-2">日期</th><th>动作</th><th>来源</th><th>目标</th><th>资产 / 网络</th><th>数量 / 网络变化</th><th class="text-right">MYR 估值</th><th>参考 / Tx Hash</th></tr></thead>
+          <thead class="text-left text-muted-foreground"><tr><th class="py-2">日期</th><th>动作</th><th>来源</th><th>目标</th><th>资产 / 网络</th><th>数量 / 网络变化</th><th class="text-right">资产估值 / 清算抵扣 (MYR)</th><th>参考 / Tx Hash</th></tr></thead>
           <tbody>
             <tr v-for="e in events" :key="e.eventId" class="border-t align-top">
-              <td class="py-2 whitespace-nowrap">{{ e.eventDate.slice(0,10) }}</td><td>{{ eventLabel(e.eventType) }}</td><td>{{ e.sourceAccountName || "—" }}</td><td>{{ e.destinationAccountName || "—" }}</td><td>{{ e.assetSymbol }} / {{ e.network }}</td><td class="font-mono">{{ e.quantity }}<span v-if="e.outputQuantity"> → {{ e.outputQuantity }} {{ e.outputAssetSymbol }} / {{ e.outputNetwork }}</span><span v-else-if="e.eventType === 'TRANSFER' && e.outputNetwork"> → {{ e.outputNetwork }}</span></td><td class="text-right tabular-nums">{{ money(e.outputValueMyr || e.inputCostMyr) }}</td><td class="max-w-[240px] break-all font-mono text-xs">{{ e.txHash || e.externalRef || e.supplierReference || "—" }}</td>
+              <td class="py-2 whitespace-nowrap">{{ e.eventDate.slice(0,10) }}</td><td>{{ eventLabel(e.eventType) }}</td><td>{{ e.sourceAccountName || "—" }}</td><td>{{ e.destinationAccountName || "—" }}</td><td>{{ e.assetSymbol }} / {{ e.network }}</td><td class="font-mono">{{ e.quantity }}<span v-if="e.outputQuantity"> → {{ e.outputQuantity }} {{ e.outputAssetSymbol }} / {{ e.outputNetwork }}</span><span v-else-if="e.eventType === 'TRANSFER' && e.outputNetwork"> → {{ e.outputNetwork }}</span></td><td class="text-right tabular-nums">
+                <div>{{ money(e.outputValueMyr || e.inputCostMyr) }}</div>
+                <div v-if="e.eventType === 'RECEIPT' && e.counterValueMyr" class="text-[11px] text-muted-foreground">清算抵扣 {{ money(e.counterValueMyr) }}</div>
+                <div v-if="e.eventType === 'RECEIPT' && e.realisedGainLossMyr" class="text-[11px]" :class="e.realisedGainLossMyr >= 0 ? 'text-emerald-600' : 'text-destructive'">差额 {{ money(e.realisedGainLossMyr) }}</div>
+              </td><td class="max-w-[240px] break-all font-mono text-xs">{{ e.txHash || e.externalRef || e.supplierReference || "—" }}</td>
             </tr>
             <tr v-if="!events.length"><td colspan="8" class="py-6 text-center text-muted-foreground">暂无数字资产流水</td></tr>
           </tbody>
@@ -144,7 +148,7 @@ import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
-type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
+type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; realisedGainLossMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
 function localDateTime() { const date = new Date(); date.setMinutes(date.getMinutes() - date.getTimezoneOffset()); return date.toISOString().slice(0, 16); }
 function todayKL() { return localDateTime().slice(0, 10); }
