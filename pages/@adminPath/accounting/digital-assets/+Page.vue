@@ -139,7 +139,7 @@ import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
-type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
+type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; inputCostMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
 function localDateTime() { const date = new Date(); date.setMinutes(date.getMinutes() - date.getTimezoneOffset()); return date.toISOString().slice(0, 16); }
 function todayKL() { return localDateTime().slice(0, 10); }
