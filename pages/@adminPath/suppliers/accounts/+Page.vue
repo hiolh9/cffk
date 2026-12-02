@@ -22,12 +22,12 @@
           <div class="grid gap-2"><Label>供应商账号</Label><Input :model-value="refundAccount?.name || ''" disabled /></div>
           <div class="grid gap-2"><Label>退款日期</Label><Input v-model="refundForm.date" type="date" /></div>
           <div class="grid gap-2"><Label>退款金额 MYR</Label><Input v-model.number="refundForm.amount" type="number" min="0.01" step="0.01" placeholder="100.00" /></div>
-          <div class="grid gap-2"><Label>退款单号 / Credit Note</Label><Input v-model="refundForm.ref" placeholder="Supplier refund reference" /></div>
+          <div class="grid gap-2"><Label>退款单号 / Credit Note（必填，用于防止重复入账）</Label><Input v-model="refundForm.ref" placeholder="Supplier refund reference" /></div>
           <div class="grid gap-2"><Label>备注</Label><Input v-model="refundForm.note" placeholder="Refund credited back to supplier wallet" /></div>
         </div>
         <DialogFooter>
           <Button variant="outline" @click="refundDialogOpen = false">取消</Button>
-          <Button :disabled="refundSaving || !Number.isFinite(refundForm.amount) || refundForm.amount <= 0" @click="saveRefund">{{ refundSaving ? "保存中..." : "确认记录退款" }}</Button>
+          <Button :disabled="refundSaving || !Number.isFinite(refundForm.amount) || refundForm.amount <= 0 || !refundForm.ref.trim()" @click="saveRefund">{{ refundSaving ? "保存中..." : "确认记录退款" }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
