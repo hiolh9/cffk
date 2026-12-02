@@ -77,10 +77,12 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
       "0018_order_refund.sql",
       "0019_general_ledger_pnl.sql",
       "0031_accounting_accounts_journals.sql",
+      "0032_payment_receipts_manual_fulfilment.sql",
       "0033_personal_purchase_myr_fee.sql",
+      "0034_reconcile_payment_idempotency_tables.sql",
+      "0035_supplier_validation_toggle.sql",
       "0036_digital_asset_ledger.sql",
-    ] : []),
-    "0035_supplier_validation_toggle.sql",
+    ] : ["0035_supplier_validation_toggle.sql"]),
   ];
   for (const migrationName of migrationNames) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));
