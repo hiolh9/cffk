@@ -376,13 +376,26 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       network = source.network!;
       assertFiatQuantityPrecision(source, quantity);
       inputCostMyr = await consumeFifo(db, source.accountId, assetSymbol, network, quantity);
+      outputValueMyr = amountCents(Number(input.outputValueMyr ?? 0)) / 100;
+      if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_FEE_VALUE_REQUIRED");
+      assertFiatQuantityPrecision(source, quantity);
+      if (assetSymbol === "MYR" && Math.abs(outputValueMyr - fromCents(amountCents(Number(quantityValue)))) > 0.009) {
+        throw new Error("DIGITAL_ASSET_FEE_VALUE_MISMATCH");
+      }
+      realisedGainLossMyr = fromCents(amountCents(outputValueMyr) - amountCents(inputCostMyr));
       movementOut = { account: source, asset: assetSymbol, network, quantity: quantityValue, bookValueMyr: inputCostMyr };
       const expenseId = await ensureSystemAccount(database, "SYS-PAYMENT-FEE");
       journalLines.push(
-        { accountId: expenseId, debit: inputCostMyr, credit: 0, memo: `Digital asset / network fee ${quantityValue} ${assetSymbol}` },
-        { accountId: source.accountId, debit: 0, credit: inputCostMyr, memo: "Digital asset fee paid" },
+        { accountId: expenseId, debit: outputValueMyr, credit: 0, memo: `Digital asset / network fee ${quantityValue} ${assetSymbol}` },
+        { accountId: source.accountId, debit: 0, credit: inputCostMyr, memo: "Digital asset fee paid at FIFO cost" },
       );
-      outputValueMyr = inputCostMyr;
+      if (realisedGainLossMyr > 0) {
+        const gainId = await ensureSystemAccount(database, "SYS-FX-GAIN");
+        journalLines.push({ accountId: gainId, debit: 0, credit: realisedGainLossMyr, memo: "Digital asset disposal gain on fee payment" });
+      } else if (realisedGainLossMyr < 0) {
+        const lossId = await ensureSystemAccount(database, "SYS-FX-LOSS");
+        journalLines.push({ accountId: lossId, debit: Math.abs(realisedGainLossMyr), credit: 0, memo: "Digital asset disposal loss on fee payment" });
+      }
     } else {
       assertContra();
       if (contra!.accountType !== "GATEWAY_CLEARING" || outputValueMyr <= 0) {
