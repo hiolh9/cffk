@@ -49,6 +49,8 @@ export type CreateOrderInput = {
   allowPendingPayment?: boolean;
   /** 结账展示/收款币种，如 MYR、USD；默认 MYR */
   currency?: string;
+  /** Server-resolved regional SKU unit price in the order currency; never accept from browser input. */
+  unitPriceOverrideMinor?: number;
   /** Server-resolved fee policy; never accept this value directly from the browser. */
   paymentFeeQuote?: PaymentFeeQuote;
 };
@@ -144,12 +146,14 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
     ? JSON.stringify(await resolveAddressSnapshot(db, input, ownerUserId))
     : null;
 
-  const originalAmount = sku.price * quantity;
+  const unitPrice = input.unitPriceOverrideMinor ?? sku.price;
+  if (!Number.isSafeInteger(unitPrice) || unitPrice < 0) fail("ORDER_PRICE_INVALID");
+  const originalAmount = unitPrice * quantity;
   let discountId: number | null = null;
   let discountCodeValue: string | null = null;
   let discountAmount = 0;
   if (input.discountCode?.trim()) {
-    const validated = await validateDiscountForItem(db, sku, quantity, input.discountCode);
+    const validated = await validateDiscountForItem(db, { ...sku, price: unitPrice }, quantity, input.discountCode);
     discountId = validated.id;
     discountCodeValue = validated.code;
     discountAmount = validated.discountAmount;
@@ -196,7 +200,7 @@ try {
   sku.id,
   item.name,
   sku.name,
-  sku.price,
+  unitPrice,
   quantity,
   amount,
   paymentFeeCents,
