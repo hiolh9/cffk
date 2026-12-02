@@ -168,7 +168,7 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
   }).from(acctDigitalAssetEvent).where(and(
     gte(acctDigitalAssetEvent.eventDate, from),
     lt(acctDigitalAssetEvent.eventDate, to),
-    sql`${acctDigitalAssetEvent.eventType} IN ('EXCHANGE', 'SALE', 'SUPPLIER_TOPUP')`,
+    sql`${acctDigitalAssetEvent.eventType} IN ('RECEIPT', 'EXCHANGE', 'SALE', 'SUPPLIER_TOPUP')`,
   ));
   const digitalAssetGainLossMyr = round2(Number(digitalAssetDisposals?.gainLoss ?? 0));
   // Include realised digital-asset disposals (including crypto spent on supplier reloads).
