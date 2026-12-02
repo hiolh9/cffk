@@ -213,7 +213,8 @@ GL 用**反向分录**冲正；结算问题用会计调整；漏 acctSale 用**�
 
 - Paymegate · USDT · PAYOUT_NETWORK（按 Paymegate 实际提现网络填写）
 - MetaMask · USDT · ETHEREUM（或实际 EVM 网络）
-- MetaMask · USDT · TRON（仅在实际有 TRC20 资产时）
+- MetaMask · USDT · TRON（仅在 MetaMask 当前版本显示 TRON 网络及对应 TRC20 资产时）
+- TronLink · USDT · TRON（如使用 TronLink，则单独建立账户）
 - Luno · USDT · TRC20（以 Luno 实际支持的充值网络为准）
 - Luno · MYR · FIAT
 
@@ -223,7 +224,7 @@ MYR 账户必须使用 `FIAT` 网络。账户建立后，第一次录入真实�
 
 1. Paymegate 订单成功后，Sparkpay 原本的销售账会按订单 AUD/USD 和交易日汇率记录销售收入。
 2. 只有在 Paymegate Wallet / Payout 记录确认实际发出了多少 USDT/USDC，以及链上已到账后，才用「收到资产 / Paymegate 提现」登记。
-3. 目标选择实际钱包、资产和网络；对方会计账户选择对应的 Paymegate Clearing。
+3. 目标选择实际钱包、资产和网络；对方会计账户选择对应的 Paymegate Clearing。MetaMask 目前的官方帮助中心已列出 TRON 网络支持；只有在你的钱包界面明确显示 TRON 网络及对应的 TRON 地址时，才用该地址。
 4. 输入实际到账数量、按到账日可核实汇率换算的「收到资产 MYR 估值」，并填写「冲减 Paymegate Clearing 的 MYR 账面金额」（按 Paymegate payout statement / 已扣网关手续费后的清算金额）。保留 Paymegate payout reference、链上 Tx Hash 和截图。
 5. 两个 MYR 金额不一定相等：收到币的公允价值记入钱包资产；Clearing 金额用于冲减网关应收余额。差额由系统记入已实现汇兑 / 数字资产损益，不重复记销售收入。清算账户余额不足时系统会拒绝这笔抵扣。
 
@@ -250,7 +251,7 @@ MYR 账户必须使用 `FIAT` 网络。账户建立后，第一次录入真实�
 
 1. 在页面「生成 MooGold USDT-TRC20 Reload 订单」选择已启用的 MooGold supplier account，输入充值金额。
 2. 系统只向 MooGold API 创建 reload request，返回 order ID、指定金额和一次性 TRON 收款地址；**系统不会自动转币**。
-3. 你必须在外部钱包确认网络为 **TRON / TRC20**，核对金额及地址后自行发送。不要把 EVM 网络的 USDT 发到 TRC20 地址。
+3. 你必须在外部钱包明确选择 **TRON / TRC20**，确认收款地址是 MooGold 返回的 `T...` TRON 地址，再核对金额后自行发送。不要把 Ethereum / Base / BSC 等 EVM 网络的 USDT 直接发送到 TRC20 地址。
 4. 确认链上交易和 MooGold 钱包已入账后，在资金动作选「USDT 充值供应商」，来源选实际转出的 USDT-TRC20 钱包，数量填实际发送量，供应商选 `moogold`，参考号填 MooGold Reload Order ID，Tx Hash 填链上交易哈希。
 5. MYR 预付款价值应按实际充值时可核实的 USDT→MYR 估值填写。系统将数字资产转入「供应商预付款」资产；**充值时不直接记 COGS**。后续 MooGold API 订单消耗仍由现有供应商履约成本逻辑记录 COGS。
 
