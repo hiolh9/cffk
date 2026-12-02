@@ -199,3 +199,62 @@ GL 用**反向分录**冲正；结算问题用会计调整；漏 acctSale 用**�
 ---
 
 *按钮文案以 `pages/@adminPath/accounting/*` 为准；侧栏缺项可直接打开上表 URL。*
+
+
+---
+
+## 11. 数字资产与钱包对账（Paymegate / MetaMask / Luno / MooGold）
+
+入口：**数字资产账本** → `/{adminPath}/accounting/digital-assets`。
+
+### A. 先建立独立账户
+
+每个「平台 / 钱包 + 币种 + 网络」建立一个账户，不要把同一个 USDT 的不同网络混成一个余额。例如：
+
+- Paymegate · USDT · PAYOUT_NETWORK（按 Paymegate 实际提现网络填写）
+- MetaMask · USDT · ETHEREUM（或实际 EVM 网络）
+- MetaMask · USDT · TRON（仅在实际有 TRC20 资产时）
+- Luno · USDT · TRC20（以 Luno 实际支持的充值网络为准）
+- Luno · MYR · FIAT
+
+MYR 账户必须使用 `FIAT` 网络。账户建立后，第一次录入真实余额时用「期初余额」，并选择正确的抵销账户；不要把账户当前余额直接当成本期收入。
+
+### B. Paymegate 收款后提现到钱包
+
+1. Paymegate 订单成功后，Sparkpay 原本的销售账会按订单 AUD/USD 和交易日汇率记录销售收入。
+2. 只有在 Paymegate Wallet / Payout 记录确认实际发出了多少 USDT/USDC，以及链上已到账后，才用「收到资产 / Paymegate 提现」登记。
+3. 目标选择实际钱包、资产和网络；对方会计账户选择对应的 Paymegate Clearing。
+4. 输入实际到账数量、按到账日可核实汇率换算的 MYR 账面价值，并保留 Paymegate payout reference、链上 Tx Hash 和截图。
+
+这笔是「网关清算资产 → 钱包数字资产」的转移，不是第二次销售收入。
+
+### C. MetaMask、Luno 之间的转账 / 跨链 / 兑换
+
+- 同一币种在同一网络的钱包转账，使用「钱包转账」。
+- 同一币种跨网络桥接，例如 EVM USDT → TRC20 USDT，也使用「钱包转账 / 跨链桥接」。系统沿用 FIFO 成本，不自动产生处置损益。
+- 不同币种兑换，例如 USDT → USDC，使用「币币兑换」；录入实际转出量、实际收到量，以及收到资产的 MYR 公允价值 / 成交价值。
+- 真正卖币换 MYR，使用「出售换 MYR」，目标必须是 Luno MYR / FIAT 账户。
+- Gas、交易平台或兑换手续费另记一笔「手续费」，以实际扣费资产、数量及凭证为准。不要把手续费混入币的转账数量，也不要重复扣费。
+
+系统使用 FIFO 追踪每个账户、币种及网络的 MYR 成本；转移会带走原成本，兑换和出售会计算处置损益。每笔交易应保存平台成交记录、时间、金额、汇率来源、钱包地址及 Tx Hash。
+
+### D. Luno 换回 MYR 并提现银行
+
+1. 先用「出售换 MYR」记录加密货币卖出，目标为 Luno MYR / FIAT，输入实际成交收到的 MYR。
+2. Luno 提现手续费若另扣，独立记录。
+3. 银行实际到账后，使用「Luno MYR 提现到银行」，来源为 Luno MYR / FIAT，对方账户选实际银行账户。此动作只转移资产，不再次确认收入。
+4. 核对 Luno 交易记录和银行流水；提现金额须与 Luno MYR 账户余额对应。
+
+### E. 用 USDT-TRC20 充值 MooGold
+
+1. 在页面「生成 MooGold USDT-TRC20 Reload 订单」选择已启用的 MooGold supplier account，输入充值金额。
+2. 系统只向 MooGold API 创建 reload request，返回 order ID、指定金额和一次性 TRON 收款地址；**系统不会自动转币**。
+3. 你必须在外部钱包确认网络为 **TRON / TRC20**，核对金额及地址后自行发送。不要把 EVM 网络的 USDT 发到 TRC20 地址。
+4. 确认链上交易和 MooGold 钱包已入账后，在资金动作选「USDT 充值供应商」，来源选实际转出的 USDT-TRC20 钱包，数量填实际发送量，供应商选 `moogold`，参考号填 MooGold Reload Order ID，Tx Hash 填链上交易哈希。
+5. MYR 预付款价值应按实际充值时可核实的 USDT→MYR 估值填写。系统将数字资产转入「供应商预付款」资产；**充值时不直接记 COGS**。后续 MooGold API 订单消耗仍由现有供应商履约成本逻辑记录 COGS。
+
+### F. 关账及凭证
+
+月末使用原有「日记账与 P&L」→「一键下载 ZIP」。归档包新增 `21_digital_asset_events.csv`，保留事件数量、网络、参考号、Tx Hash、FIFO 成本、MYR 估值、处置损益和关联日记账编号。
+
+**重要：** 该模块是人工核验后的数量账本和 MYR 会计记录，不是链上钱包管理器；不会保存私钥、自动签名或广播转账。LHDN 对数字货币交易的税务性质仍须根据实际持有目的、交易频率及业务事实判断。账本提供可追溯证据，不自动决定资本 / 收入性质，也不保证费用可扣税；月结时应把交易所报表、钱包记录、区块链浏览器凭证、付款凭证及银行结单一并保存。
