@@ -122,6 +122,17 @@ test("manual supplier portal debit reduces the prepaid wallet once per upstream 
     await assert.rejects(
       () => recordPrepaymentTopup(database, {
         entryDate: new Date("2026-11-28T00:00:00.000Z"),
+        amountMyr: 500,
+        invoiceRef: "MOO-INV-1",
+        supplierKey: "moogold",
+        fundedBy: "owner",
+        processingFeeMyr: 0,
+      }),
+      /SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT/,
+    );
+    await assert.rejects(
+      () => recordPrepaymentTopup(database, {
+        entryDate: new Date("2026-11-28T00:00:00.000Z"),
         amountMyr: 501,
         invoiceRef: "MOO-INV-1",
         supplierKey: "moogold",

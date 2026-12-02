@@ -96,12 +96,11 @@ export async function recordPrepaymentTopup(
       && Math.abs(Number(existing.amountMyr) - signed) < 0.005
       && existing.description.includes(`[supplier:${supplierKey}]`)
       && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`);
-    const [existingFee] = feeEntryId
-      ? await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, feeEntryId)).limit(1)
-      : [];
+    const [existingFee] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
+    const expectedFeeType = fundedBy === "owner" ? "Expense_Personal_Advance" : "Expense";
     const feeMatches = feeEntryId
-      ? Boolean(existingFee && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
-      : true;
+      ? Boolean(existingFee && existingFee.type === expectedFeeType && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
+      : !existingFee;
     if (!same || !feeMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
     return {
       entryId,
@@ -119,11 +118,11 @@ export async function recordPrepaymentTopup(
     ? ` [channel:${input.paymentChannel.trim().toLowerCase()}]`
     : "";
   const fundTag = fundedBy === "owner" ? " [funded:owner]" : " [funded:company]";
-  const desc =
-    (input.description?.trim() ||
-      (fundedBy === "owner"
-        ? `Owner-funded prepayment top-up Invoice ${invoiceRef}`
-        : `Prepayment top-up Invoice ${invoiceRef}`)) +
+  const descriptionText = input.description?.trim().slice(0, 220)
+    || (fundedBy === "owner"
+      ? `Owner-funded prepayment top-up Invoice ${invoiceRef}`
+      : `Prepayment top-up Invoice ${invoiceRef}`);
+  const desc = descriptionText +
     ` [supplier:${supplierKey}]` +
     ` [invoice-ref:${invoiceRef.toLowerCase()}]` +
     fundTag +
@@ -147,8 +146,8 @@ export async function recordPrepaymentTopup(
       entryDate: input.entryDate,
       type: feeType,
       description: (
-        `Top-up processing fee Invoice ${input.invoiceRef.trim()}` +
-        ` [supplier:${input.supplierKey.trim().toLowerCase()}]` +
+        `Top-up processing fee Invoice ${invoiceRef}` +
+        ` [supplier:${supplierKey}]` +
         ` [Topup_Processing_Fee]` +
         fundTag +
         channelTag
@@ -370,8 +369,8 @@ export async function recordSupplierWalletRefund(
     return { entryId, type: "Prepayment_Refund" as const, amountMyr: signed, alreadyRecorded: true as const };
   }
   const desc =
-    (input.description?.trim() || "Supplier prepaid wallet refund") +
-    (refundRef ? ` ref ${refundRef}` : "") +
+    (input.description?.trim().slice(0, 220) || "Supplier prepaid wallet refund") +
+    ` ref ${refundRef}` +
     ` [supplier:${supplierKey}]` +
     refTag +
     " [Prepayment_Refund]";
