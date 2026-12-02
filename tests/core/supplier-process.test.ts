@@ -10,7 +10,7 @@ import { createTestDatabase } from "../helpers/sqlite-d1";
 
 describe("supplier fulfillment", () => {
   test("queues a paid supplier order even when no supplier account is currently enabled", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -28,7 +28,7 @@ describe("supplier fulfillment", () => {
   });
 
   test("blocks refunds while an upstream supplier purchase is unresolved", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -50,7 +50,7 @@ describe("supplier fulfillment", () => {
   });
 
   test("full refund cancels a supplier task that has not been submitted", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -74,7 +74,7 @@ describe("supplier fulfillment", () => {
   });
 
   test("callback fulfillment is idempotent and stores the delivery record", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -106,7 +106,7 @@ describe("supplier fulfillment", () => {
   });
 
   test("callback rejects a supplier task attached to a local order", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Local product', 'local-product', 'ACTIVE', 0, ?, ?)").run(now, now);
@@ -125,7 +125,7 @@ describe("supplier fulfillment", () => {
   });
 
   test("invalid binding snapshots become terminal failures", async () => {
-    const { database, sqlite, close } = createTestDatabase();
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
       const now = Date.now();
       sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);

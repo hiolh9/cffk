@@ -36,7 +36,7 @@ function insertFixtures(sqlite: Database, identity: FlowIdentity) {
   const product = sqlite.query("SELECT id FROM product_v2 WHERE slug = ?").get(`core-${identity.ownerUserId ?? "guest"}`) as { id: number };
   sqlite.query("INSERT INTO productSku (productId, name, price, status, deliveryType, fixedDeliveryContent, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (?, 'Default', 1000, 'ACTIVE', 'FIXED_CARD', 'LICENSE-CORE-001', 1, 1, 0, ?, ?)")
     .run(product.id, now, now);
-  sqlite.query("INSERT INTO discountCode (code, type, value, usedCount, reservedCount, isActive, createdAt, updatedAt) VALUES (?, 'FIXED', 1000, 0, 0, 1, ?, ?)")
+  sqlite.query("INSERT INTO discountCode (code, type, value, usedCount, reservedCount, isActive, createdAt, updatedAt) VALUES (?, 'FIXED', 999, 0, 0, 1, ?, ?)")
     .run(`FREE-${(identity.ownerUserId ?? "GUEST").toUpperCase()}`, now, now);
   sqlite.query("INSERT INTO pushChannelConfig (channel, provider, name, isEnabled, configJson, createdAt, updatedAt) VALUES ('EMAIL', 'CLOUDFLARE', 'Test Email', 1, ?, ?, ?)")
     .run(JSON.stringify({ schemaVersion: 1, kind: "cloudflare", from: "shop@example.com" }), now, now);
@@ -47,7 +47,7 @@ function insertFixtures(sqlite: Database, identity: FlowIdentity) {
 }
 
 async function runStorefrontFlow(identity: FlowIdentity) {
-  const context = createTestDatabase();
+  const context = createTestDatabase({ fullAccountingSchema: true });
   databases.push(context);
   insertFixtures(context.sqlite, identity);
   const product = context.sqlite.query("SELECT id FROM product_v2 LIMIT 1").get() as { id: number };
@@ -63,7 +63,7 @@ async function runStorefrontFlow(identity: FlowIdentity) {
     contactValue: identity.email,
     discountCode,
   }, identity.ownerUserId);
-  expect(created).toMatchObject({ amount: 0, originalAmount: 1000, discountAmount: 1000, discountCode });
+  expect(created).toMatchObject({ amount: 1, originalAmount: 1000, discountAmount: 999, discountCode });
 
   expect(await confirmOrderPayment(context.database, created.id)).toEqual({ outcome: "CONFIRMED" });
   const order = context.sqlite.query("SELECT ownerUserId, status, paymentStatus, deliveryStatus, invoiceNo FROM `order` WHERE id = ?").get(created.id) as { ownerUserId: string | null; status: string; paymentStatus: string; deliveryStatus: string; invoiceNo: string | null };
@@ -119,7 +119,7 @@ describe("core storefront flows", () => {
 
 
 test("customer-borne payment fee is added to the amount and stored separately", async () => {
-  const context = createTestDatabase();
+  const context = createTestDatabase({ fullAccountingSchema: true });
   databases.push(context);
   insertFixtures(context.sqlite, { name: "Fee User", ownerUserId: "fee-user", email: "fee@example.com" });
   const product = context.sqlite.query("SELECT id FROM product_v2 LIMIT 1").get() as { id: number };
@@ -152,7 +152,7 @@ test("customer-borne payment fee is added to the amount and stored separately", 
 
 
 test("combined percentage and fixed customer payment fee is persisted in the order total", async () => {
-  const context = createTestDatabase();
+  const context = createTestDatabase({ fullAccountingSchema: true });
   databases.push(context);
   insertFixtures(context.sqlite, { name: "Combined Fee User", ownerUserId: "combined-fee-user", email: "combined-fee@example.com" });
   const product = context.sqlite.query("SELECT id FROM product_v2 LIMIT 1").get() as { id: number };

@@ -15,7 +15,7 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe("supplier catalog sync", () => {
   test("refreshes MooGold product and variation fields without losing manual fields", async () => {
-    const { database, close } = createTestDatabase();
+    const { database, close } = createTestDatabase({ fullAccountingSchema: true });
     const originalFetch = globalThis.fetch;
     const source = {
       provider: "moogold" as const,

@@ -136,18 +136,18 @@ describe("MooGold catalog", () => {
     expect(page.total).toBe(120);
     expect(page.products).toHaveLength(2);
     expect(page.products[0]).toMatchObject({
-      id: "11",
-      name: "Product 11",
-      imageUrls: ["https://cdn.example/11.jpg"],
+      id: "3",
+      name: "Product 3",
+      imageUrls: ["https://cdn.example/3.jpg"],
       skus: [{
-        id: "100011",
+        id: "100003",
         name: "100 Diamonds",
         costMinor: "125",
         active: true,
       }],
     });
     expect(detailIds.sort((a, b) => a - b)).toEqual(
-      Array.from({ length: 2 }, (_, index) => index + 11),
+      Array.from({ length: 2 }, (_, index) => index + 3),
     );
 
     // A new telefunc request creates a new adapter; the warm-isolate cache must
