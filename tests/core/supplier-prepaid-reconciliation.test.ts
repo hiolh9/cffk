@@ -8,6 +8,8 @@ import {
   ensureSystemAccount,
   listAccountingAccounts,
 } from "../../server/accounting/accounts.ts";
+import { applySupplierCostToOrder } from "../../server/order/cogs.ts";
+import { recordAcctSaleFromPaidOrder } from "../../server/accounting/settlement.ts";
 import {
   buildSupplierWalletStatement,
   recordPrepaymentTopup,
@@ -122,7 +124,7 @@ test("legacy supplier GL movements reconcile to Supplier Prepaid and the selecte
         fulfillmentModeSnapshot, fulfillmentSourceSnapshot, deliveryTypeSnapshot,
         status, paymentStatus, paidAt, cogsSource, cogsAmountMyrCents, createdAt, updatedAt
       ) VALUES (?, ?, 2500, 1, 2500, 'PAYMEGATE', 'AUTO', 'SUPPLIER', 'SUPPLIER',
-        'DELIVERED', 'PAID', ?, 'LOCAL_PREPAID', 2500, ?, ?)`,
+        'DELIVERED', 'PAID', ?, 'LOCAL_PREPAID', 0, ?, ?)`,
     ).run("ORD-API-COGS-01", "Supplier API order", apiOrderAt, now, now);
     const apiOrder = sqlite.query(
       `SELECT id FROM "order" WHERE orderNo = ?`,
@@ -133,6 +135,21 @@ test("legacy supplier GL movements reconcile to Supplier Prepaid and the selecte
         totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt
       ) VALUES (?, ?, ?, 1, '2500', '2500', 'MYR', '{}', 'supplied', ?, ?)`,
     ).run(apiOrder.id, sku.id, binding.id, now, now);
+
+    // Simulate the normal timing: the customer payment creates acctSale first,
+    // then the supplier API returns the actual cost after fulfillment.
+    await recordAcctSaleFromPaidOrder(database, apiOrder.id);
+    await applySupplierCostToOrder(database, {
+      orderId: apiOrder.id,
+      totalCostMinor: "2500",
+      currency: "MYR",
+      currencyDecimals: 2,
+      provider: "moogold",
+    });
+    const recordedSale = sqlite.query(
+      "SELECT cogsMyr FROM acctSale WHERE orderId = ?",
+    ).get("ORD-API-COGS-01") as { cogsMyr: number };
+    assert.equal(Number(recordedSale.cogsMyr), 25);
 
     const manualOrderAt = new Date("2026-11-17T00:00:00.000Z").getTime();
     sqlite.query(
