@@ -38,7 +38,7 @@ jobs:
         run: bun run db:check
 
       - name: Run accounting regression tests
-        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/digital-assets.test.ts tests/core/moogold-reload.test.ts
+        run: bun test tests/core/accounting-migration.test.ts tests/core/accounting-settlement.test.ts tests/core/invoice-number.test.ts tests/core/supplier-manual-override.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/supplier-wallet-accounting.test.ts tests/core/manual-bank-order.test.ts tests/core/owner-clearing-accounting.test.ts tests/core/supplier-manual-fulfilment.test.ts tests/core/moogold-partner-order-reconcile.test.ts tests/core/digital-assets.test.ts tests/core/moogold-reload.test.ts tests/core/hitpay-region-config.test.ts
 
       - name: Run ESLint on changed accounting files
         if: always()
@@ -52,6 +52,7 @@ jobs:
           pages/@adminPath/accounting/digital-assets/+Page.vue
           pages/@adminPath/orders/+Page.vue
           pages/@adminPath/suppliers/orders/+Page.vue
+          lib/region/config.ts
           server/accounting/accounts.ts
           server/accounting/digital-assets.ts
           server/accounting/digital-assets.admin.telefunc.ts
@@ -77,6 +78,7 @@ jobs:
           server/supplier/admin.telefunc.ts
           server/supplier/providers/moogold.ts
           tests/core/digital-assets.test.ts
+          tests/core/hitpay-region-config.test.ts
           tests/core/moogold-reload.test.ts
           tests/core/supplier-manual-fulfilment.test.ts
           tests/core/moogold-partner-order-reconcile.test.ts
