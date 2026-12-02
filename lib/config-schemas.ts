@@ -70,7 +70,17 @@ export type HitpayConfig = {
   returnUrl: string;
 };
 
-export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig | HitpayConfig;
+export type PaymegateCurrency = "AUD" | "USD";
+export type PaymegateConfig = {
+  schemaVersion: 1;
+  apiKey: string;
+  webhookSecret: string;
+  currencies: PaymegateCurrency[];
+  notifyUrl: string;
+  returnUrl: string;
+};
+
+export type PaymentProviderConfig = AlipayConfig | EpayConfig | BepusdtConfig | StripeConfig | HashpayConfig | PerpayConfig | HitpayConfig | PaymegateConfig;
 
 export type EmailProviderConfig =
   | { kind: "smtp"; host: string; port: number; secure: boolean; username: string; password: string; authType?: "plain" | "login" | "cram-md5"; from: string; fromName?: string; replyTo?: string }
@@ -256,6 +266,20 @@ export function parsePerpayConfig(json: string): PerpayConfig {
     baseUrl: parsed.origin,
     apiSecret: requirePerpaySecret(value.apiSecret, "apiSecret"),
     webhookSecret: requirePerpaySecret(value.webhookSecret, "webhookSecret"),
+    notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
+    returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
+  };
+}
+
+export function parsePaymegateConfig(json: string): PaymegateConfig {
+  const value = parseJsonObject(json, "Paymegate");
+  requireSchemaVersion(value, "schemaVersion");
+  const currencies = requireStringArray(value.currencies, "currencies", ["AUD", "USD"], 1) as PaymegateCurrency[];
+  return {
+    schemaVersion: 1,
+    apiKey: requireString(value.apiKey, "apiKey"),
+    webhookSecret: requireString(value.webhookSecret, "webhookSecret"),
+    currencies,
     notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
     returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
   };
