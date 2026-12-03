@@ -13,6 +13,7 @@ import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
+import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -192,6 +193,33 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       updatedAt: now,
       notes: `Fixed SideShift ${route.depositAssetSymbol}/${route.depositNetwork} → USDT/TRON. The wallet transfer is not yet signed or broadcast.`,
     });
+    let transferResult: { status: string; txHash?: string; reason?: string } = { status: "MANUAL_REQUIRED", reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
+    try {
+      const readiness = await canAutoFundSideShift(runtime, payoutWalletAddress);
+      if (readiness.enabled) {
+        transferResult = await submitSideShiftEvmDeposit(database, runtime, reloadId, new Date());
+      } else {
+        await db.update(sideShiftSupplierReload).set({
+          walletTransferStatus: "MANUAL_REQUIRED",
+          walletTransferErrorCode: readiness.reason,
+          updatedAt: new Date(),
+        }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+        transferResult = { status: "MANUAL_REQUIRED", reason: readiness.reason };
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "SIDESHIFT_AUTO_TRANSFER_FAILED";
+      const [current] = await db.select().from(sideShiftSupplierReload)
+        .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+      if (current?.walletTransferStatus === "NOT_SENT") {
+        await db.update(sideShiftSupplierReload).set({
+          walletTransferStatus: "MANUAL_REQUIRED",
+          walletTransferErrorCode: message.slice(0, 240),
+          updatedAt: new Date(),
+        }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      }
+      transferResult = { status: current?.walletTransferStatus ?? "MANUAL_REQUIRED", reason: message };
+    }
+
     await writeAuditLog(database, {
       actorUserId: adminUserId,
       action: "SIDESHIFT_MOOGOLD_RELOAD_CREATED",
@@ -200,20 +228,27 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       after: {
         moogoldOrderId: reload.orderId,
         shiftId: shift.id,
+        sourceAsset: `${route.depositAssetSymbol}/${route.depositNetwork}`,
         depositAmount: shift.depositAmount,
         depositAddress: shift.depositAddress,
         settleAmount: shift.settleAmount,
         settleAddress: shift.settleAddress,
         rate: shift.rate,
         expiresAt: shift.expiresAt,
+        walletTransferStatus: transferResult.status,
+        walletTransferHash: transferResult.txHash ?? null,
       },
-      note: "Created MooGold reload + SideShift fixed shift. No Base transaction was signed or broadcast.",
+      note: transferResult.status === "BROADCAST"
+        ? "Created MooGold reload + SideShift fixed shift and broadcast the exact allow-listed EVM token deposit."
+        : `Created MooGold reload + SideShift fixed shift; wallet transfer remains ${transferResult.status}.`,
     });
+    const [savedReload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
     return {
-      ...safeReloadRow((await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1))[0]!),
+      ...safeReloadRow(savedReload!),
       sourceWalletAddress: payoutWalletAddress,
-      requiresManualTransfer: true,
-      transferStatus: "NOT_SENT",
+      requiresManualTransfer: transferResult.status !== "BROADCAST",
+      transferStatus: transferResult.status,
+      transferError: transferResult.reason ?? null,
     };
   } catch (cause) {
     const now = new Date();
