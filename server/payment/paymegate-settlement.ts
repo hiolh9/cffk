@@ -61,8 +61,10 @@ export function parseBaseUsdcTransferReceipt(receipt: RpcReceipt, walletAddress:
 
     const amount = BigInt(log.data);
     if (amount <= 0n) continue;
+    const logSender = `0x${topics[1].slice(-40)}`.toLowerCase();
+    if (sender && sender !== logSender) return null;
     total += amount;
-    if (!sender) sender = `0x${topics[1].slice(-40)}`.toLowerCase();
+    sender = logSender;
   }
 
   if (total <= 0n || !sender) return null;
@@ -212,7 +214,8 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         continue;
       }
       const reportedWallets = [settlement.receivingWallet, settlement.providerPayoutAddress].filter((value): value is string => Boolean(value));
-      if (!reportedWallets.length || reportedWallets.some((value) => !isEvmAddress(value) || value.toLowerCase() !== walletAddress.toLowerCase())) {
+      const walletMatches = reportedWallets.some((value) => isEvmAddress(value) && value.toLowerCase() === walletAddress.toLowerCase());
+      if (!reportedWallets.length || reportedWallets.some((value) => !isEvmAddress(value)) || !walletMatches) {
         skipped += 1;
         continue;
       }
