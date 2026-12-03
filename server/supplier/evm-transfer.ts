@@ -232,14 +232,15 @@ export async function submitSideShiftEvmDeposit(
 
   const native = chain.nativeAsset;
   if (!native) throw new Error("SIDESHIFT_CHAIN_GAS_ASSET_UNKNOWN");
-  const [gasAccount] = await db.select().from(acctAccount).where(and(
+  const gasAccounts = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.assetSymbol, native.symbol),
     eq(acctAccount.network, chain.network),
-    eq(acctAccount.walletAddress, walletAddress),
     eq(acctAccount.isActive, true),
-  )).limit(1);
+  ));
+  // Gas may have been funded manually from another wallet; accept a separately
+  // opened ledger account only when it represents this exact payout wallet.
+  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === walletAddress.toLowerCase());
   if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
   const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
   const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
@@ -406,14 +407,13 @@ export async function reconcileSideShiftEvmWalletTransfer(
   if (!native || feeWei <= 0n) throw new Error("SIDESHIFT_ACTUAL_GAS_FEE_INVALID");
 
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
-  const [gasAccount] = await db.select().from(acctAccount).where(and(
+  const gasAccounts = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.assetSymbol, native.symbol),
     eq(acctAccount.network, resolved.chain.network),
-    eq(acctAccount.walletAddress, payoutWallet),
     eq(acctAccount.isActive, true),
-  )).limit(1);
+  ));
+  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
   if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
 
   let eventDate = now;
