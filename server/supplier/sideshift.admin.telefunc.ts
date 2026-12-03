@@ -95,14 +95,19 @@ export const onSaveSideShiftAutoReloadPolicy = telefuncAction(async (input: {
   const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const policy = {
-    enabled: Boolean(input?.enabled),
-    minimumBalanceMinor: Number(input?.minimumBalanceMinor),
-    targetBalanceMinor: Number(input?.targetBalanceMinor),
-    maxReloadMinor: Number(input?.maxReloadMinor),
-    maxDailyReloadMinor: Number(input?.maxDailyReloadMinor),
-    cooldownMinutes: Number(input?.cooldownMinutes),
-    maximumUsdtMyrRate: Number(input?.maximumUsdtMyrRate),
+    enabled: input?.enabled === true,
+    minimumBalanceMinor: input?.minimumBalanceMinor,
+    targetBalanceMinor: input?.targetBalanceMinor,
+    maxReloadMinor: input?.maxReloadMinor,
+    maxDailyReloadMinor: input?.maxDailyReloadMinor,
+    cooldownMinutes: input?.cooldownMinutes,
+    maximumUsdtMyrRate: input?.maximumUsdtMyrRate,
   };
+  if (![policy.minimumBalanceMinor, policy.targetBalanceMinor, policy.maxReloadMinor, policy.maxDailyReloadMinor, policy.cooldownMinutes].every((value) => Number.isSafeInteger(value) && value >= 0)
+    || !Number.isFinite(policy.maximumUsdtMyrRate)
+    || policy.maximumUsdtMyrRate < 0) {
+    appError("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
+  }
   if (policy.enabled) {
     try {
       validateSideShiftAutoReloadPolicy(policy);
