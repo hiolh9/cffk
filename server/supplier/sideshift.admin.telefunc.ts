@@ -285,7 +285,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     eq(acctDigitalAssetEvent.supplierReference, reload.moogoldOrderId),
   )).limit(1);
 
-  let event: Awaited<ReturnType<typeof createDigitalAssetEvent>>;
+  let event: Omit<Awaited<ReturnType<typeof createDigitalAssetEvent>>, "alreadyRecorded"> & { alreadyRecorded: boolean };
   if (existingEvent) {
     const matches = existingEvent.sourceAccountId === assetAccount.accountId
       && existingEvent.assetSymbol === "USDC"
