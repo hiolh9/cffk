@@ -133,8 +133,8 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   });
   const sourceCandidates = sourceBalances.flatMap(({ row, ledger }) => {
     const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-    const nativeAsset = chain?.nativeAsset;
-    if (!nativeAsset) return [];
+    if (!chain?.nativeAsset) return [];
+    const nativeAsset = chain.nativeAsset;
     const gasAccount = payoutWalletAssetRows.find((item) =>
       item.network?.toUpperCase() === chain.network
       && item.assetSymbol?.toUpperCase() === nativeAsset.symbol
