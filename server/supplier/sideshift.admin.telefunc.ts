@@ -10,7 +10,7 @@ import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
-import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/accounting/digital-assets";
+import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 
@@ -107,6 +107,10 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   if (!sourceAssetAccount || !sourceAssetAccount.assetSymbol || !sourceAssetAccount.network) {
     appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
   }
+
+  const assetLedger = await listDigitalAssetLedger(database);
+  const sourceLedgerAccount = assetLedger.accounts.find((item) => item.accountId === sourceAssetAccount.accountId);
+  if (!sourceLedgerAccount || Number(sourceLedgerAccount.balanceQuantity) <= 0) appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
 
   const [account] = await db.select().from(supplierAccount).where(and(
     eq(supplierAccount.id, supplierAccountId),
