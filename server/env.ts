@@ -21,9 +21,13 @@ type AppEnv = typeof cloudflareEnv & {
   SIDESHIFT_PRIVATE_KEY?: string;
   /** SideShift account ID used as affiliateId. */
   SIDESHIFT_AFFILIATE_ID?: string;
-  /** Paymegate Custom EVM payout wallet; also used as SideShift refund destination. */
+  /** Public EVM payout address configured in Paymegate (e.g. the merchant MetaMask address). No private key. */
+  PAYMEGATE_EVM_PAYOUT_ADDRESS?: string;
+  /** Optional JSON map of EVM network keys to HTTPS JSON-RPC URLs, e.g. {"ETHEREUM":"https://...","BASE":"https://..."}. */
+  PAYMEGATE_EVM_RPC_URLS?: string;
+  /** SideShift refund destination; retained as a backwards-compatible payout-address fallback. */
   SIDESHIFT_REFUND_ADDRESS?: string;
-  /** Optional dedicated Base mainnet JSON-RPC URL for verified USDC payout receipts. */
+  /** Optional dedicated Base mainnet JSON-RPC URL; overrides the default Base public endpoint. */
   BASE_RPC_URL?: string;
 };
 
