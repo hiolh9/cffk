@@ -58,3 +58,35 @@ export const sideShiftSupplierReload = sqliteTable(
     index("sideShiftSupplierReload_credit_status_idx").on(table.supplierCreditStatus, table.supplierCreditAttemptedAt),
   ],
 );
+
+
+export const sideShiftAutoReloadPolicy = sqliteTable("sideShiftAutoReloadPolicy", {
+  policyId: text("policyId").primaryKey().default("moogold"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  minimumBalanceMinor: integer("minimumBalanceMinor").notNull().default(0),
+  targetBalanceMinor: integer("targetBalanceMinor").notNull().default(0),
+  maxReloadMinor: integer("maxReloadMinor").notNull().default(0),
+  maxDailyReloadMinor: integer("maxDailyReloadMinor").notNull().default(0),
+  cooldownMinutes: integer("cooldownMinutes").notNull().default(1440),
+  minimumUsdtMyrRate: real("minimumUsdtMyrRate"),
+  updatedBy: text("updatedBy"),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+});
+
+export const sideShiftAutoReloadClaim = sqliteTable("sideShiftAutoReloadClaim", {
+  claimId: text("claimId").primaryKey(),
+  supplierAccountId: text("supplierAccountId").notNull(),
+  businessDate: text("businessDate").notNull(),
+  idempotencyKey: text("idempotencyKey").notNull(),
+  requestedMyrMinor: integer("requestedMyrMinor").notNull(),
+  requestedUsdt: text("requestedUsdt"),
+  status: text("status").notNull().default("CLAIMED"),
+  reloadId: text("reloadId"),
+  errorCode: text("errorCode"),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  uniqueIndex("sideShiftAutoReloadClaim_idempotency_unique").on(table.idempotencyKey),
+  index("sideShiftAutoReloadClaim_supplier_date_idx").on(table.supplierAccountId, table.businessDate, table.status),
+]);
