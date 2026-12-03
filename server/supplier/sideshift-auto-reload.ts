@@ -189,11 +189,15 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
         SELECT 1 FROM sideShiftSupplierReload
         WHERE supplierAccountId = ? AND status IN ('WAITING_DEPOSIT', 'PENDING', 'PROCESSING', 'REVIEW', 'SETTLING', 'SETTLED_PENDING_CONFIRMATION', 'RECONCILING', 'REFUNDING')
       )
+      AND EXISTS (
+        SELECT 1 FROM sideShiftAutoReloadPolicy
+        WHERE policyId = 'moogold' AND enabled = 1 AND updatedAt = ?
+      )
     ON CONFLICT(idempotencyKey) DO NOTHING
   `).bind(
     claimId, account.id, businessDate, idempotencyKey, plan.requestedMyrMinor, plan.requestedUsdt, now.getTime(), now.getTime(),
     account.id, businessDate, maximumRate, policy.maxReloadMinor, account.id, dayStart.getTime(), businessDate,
-    plan.requestedMyrMinor, policy.maxDailyReloadMinor, account.id, account.id,
+    plan.requestedMyrMinor, policy.maxDailyReloadMinor, account.id, account.id, policy.updatedAt.getTime(),
   ).run();
   if ((claim.meta?.changes ?? 0) !== 1) return { triggered: 0, skipped: "AUTO_RELOAD_BUDGET_OR_IDEMPOTENCY_CLAIMED" };
 
