@@ -103,13 +103,15 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   const payoutWalletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   if (!/^0x[0-9a-f]{40}$/i.test(payoutWalletAddress)) appError("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
 
-  const sourceRows = await db.select().from(acctAccount).where(and(
+  const walletAssetRows = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.isActive, true),
   ));
-  const sourceAssetAccounts = sourceRows.filter((row) => {
-    if (row.walletAddress?.toLowerCase() !== payoutWalletAddress.toLowerCase()) return false;
+  const payoutWalletAssetRows = walletAssetRows.filter((row) =>
+    row.walletAddress?.toLowerCase() === payoutWalletAddress.toLowerCase(),
+  );
+  const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
+    if (row.providerKey !== "PAYMEGATE") return false;
     if (!row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
     if (!row.network || !row.tokenContractAddress) return false;
     const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
@@ -122,19 +124,41 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   if (!sourceAssetAccounts.length) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
 
   const assetLedger = await listDigitalAssetLedger(database);
-  const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
-    const ledgerAccount = assetLedger.accounts.find((item) => item.accountId === row.accountId);
-    const available = String(ledgerAccount?.balanceQuantity ?? "0");
-    if (!ledgerAccount || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(available) || !/[1-9]/.test(available)) return [];
+  const sourceBalances = sourceAssetAccounts.map((row) => ({
+    row,
+    ledger: assetLedger.accounts.find((item) => item.accountId === row.accountId),
+  })).filter(({ ledger }) => {
+    const available = String(ledger?.balanceQuantity ?? "0");
+    return Boolean(ledger && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(available) && /[1-9]/.test(available));
+  });
+  const sourceCandidates = sourceBalances.flatMap(({ row, ledger }) => {
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
+    const nativeAsset = chain?.nativeAsset;
+    if (!nativeAsset) return [];
+    const gasAccount = payoutWalletAssetRows.find((item) =>
+      item.network?.toUpperCase() === chain.network
+      && item.assetSymbol?.toUpperCase() === nativeAsset.symbol
+      && item.accountId !== row.accountId,
+    );
+    const gasLedger = gasAccount
+      ? assetLedger.accounts.find((item) => item.accountId === gasAccount.accountId)
+      : null;
+    const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
+    // Do not create a fixed SideShift order on a chain whose gas reserve cannot
+    // be represented in this exact MetaMask wallet's ledger.
+    if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) return [];
     return [{
       accountId: row.accountId,
       assetSymbol: row.assetSymbol!,
       network: row.network!,
       tokenContractAddress: row.tokenContractAddress,
-      maxDepositAmount: available,
+      maxDepositAmount: String(ledger!.balanceQuantity),
     }];
   });
-  if (!sourceCandidates.length) appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+  if (!sourceCandidates.length) {
+    if (sourceBalances.length) appError("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+    appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+  }
 
   const [account] = await db.select().from(supplierAccount).where(and(
     eq(supplierAccount.id, supplierAccountId),
