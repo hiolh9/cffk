@@ -55,6 +55,7 @@ function createDigitalAssetTables(sqlite: ReturnType<typeof createTestDatabase>[
     assetSymbol TEXT,
     network TEXT,
     walletAddress TEXT,
+    tokenContractAddress TEXT,
     currency TEXT NOT NULL DEFAULT 'MYR',
     openingBalanceMyr REAL NOT NULL DEFAULT 0,
     openingBalanceDate INTEGER,
