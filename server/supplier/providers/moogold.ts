@@ -128,7 +128,7 @@ function money(v: string): string {
  */
 export function parseMooGoldStockAvailability(variation: Record<string, unknown>) {
   const rawStatus = pick(variation, ["stock_status", "stockStatus", "status", "availability"]);
-  const status = rawStatus?.trim().toLowerCase().replace(/[\\s-]+/g, "_") ?? "";
+  const status = rawStatus?.trim().toLowerCase().replace(/[\s-]+/g, "_") ?? "";
   const rawQuantity = pick(variation, [
     "stock_quantity", "stockQuantity", "available_quantity", "availableQuantity", "stock_count", "stockCount",
   ]);
