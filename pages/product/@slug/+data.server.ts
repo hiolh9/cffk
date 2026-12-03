@@ -6,6 +6,7 @@ import { siteSetting } from "@/database/drizzle/schema";
 import { getPublicProductDetail } from "@/server/catalog/public";
 import { getEnabledPaymentProvider, getEnabledPaymentProviders } from "@/server/payment/config";
 import { resolveCheckoutContext } from "@/server/currency/resolve";
+import type { StoreCurrency } from "@/lib/currency";
 import { HITPAY_REGION_PAYMENT_METHODS } from "@/lib/region/hitpay";
 import { withServerDataErrorHandling } from "@/server/error-handling";
 
@@ -111,20 +112,21 @@ export async function data(pageContext: {
     let product = await getPublicProductDetail(env.DB, pageContext.routeParams.slug, checkout.currency);
     if (!product) throw render(404);
 
-    let paymentMethods = [
+    const methodsForCurrency = (currency: StoreCurrency) => [
       ...hitpayMethodsFor({
         region: checkout.region,
         config: checkout.config,
         provider: hitpayProvider,
-        currency: product.currency,
+        currency,
       }),
       ...paymegateMethodsFor({
         region: checkout.region,
         config: checkout.config,
         provider: paymegateProvider,
-        currency: product.currency,
+        currency,
       }),
     ];
+    let paymentMethods = methodsForCurrency(product.currency);
 
     // If a region's selected price currency has no configured HitPay method,
     // honour the administrator's region price fallback rather than showing a
@@ -137,20 +139,7 @@ export async function data(pageContext: {
         checkout.region.priceFallback,
       );
       if (fallbackProduct) {
-        const fallbackMethods = [
-          ...hitpayMethodsFor({
-            region: checkout.region,
-            config: checkout.config,
-            provider: hitpayProvider,
-            currency: fallbackProduct.currency,
-          }),
-          ...paymegateMethodsFor({
-            region: checkout.region,
-            config: checkout.config,
-            provider: paymegateProvider,
-            currency: fallbackProduct.currency,
-          }),
-        ];
+        const fallbackMethods = methodsForCurrency(fallbackProduct.currency);
         if (fallbackMethods.length) {
           product = fallbackProduct;
           paymentMethods = fallbackMethods;
@@ -158,10 +147,17 @@ export async function data(pageContext: {
       }
     }
 
+    const paymentMethodsByCurrency: Partial<Record<StoreCurrency, typeof paymentMethods>> = {};
+    for (const currency of new Set(product.skus.map((sku) => sku.currency))) {
+      paymentMethodsByCurrency[currency] = methodsForCurrency(currency);
+    }
+    paymentMethods = paymentMethodsByCurrency[product.currency] ?? methodsForCurrency(product.currency);
+
     return {
       ...product,
       paymentProviders,
       paymentMethods,
+      paymentMethodsByCurrency,
       regionCode: checkout.region.code,
       preferredCurrency: checkout.currency,
       priceFallback: checkout.region.priceFallback,

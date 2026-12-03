@@ -7,6 +7,8 @@ import { loadSupplierCredentials } from "./credentials";
 import { supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
 import { createDrizzleDb } from "@/database/drizzle";
+import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
+import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
 
 function supplierErrorDetails(cause: unknown) {
   if (cause instanceof Error) {
@@ -147,8 +149,8 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
         adapter.testConnection(),
         adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId),
       ]);
-      if (!remoteSku.active) appError("SUPPLIER_SKU_UNAVAILABLE");
-      if (remoteSku.stockQuantity < quantity) appError("SUPPLIER_STOCK_NOT_ENOUGH");
+      const availabilityFailure = getSupplierSkuAvailabilityFailure(remoteSku, quantity);
+      if (availabilityFailure) appError(availabilityFailure);
       const context = remoteSku.purchaseContext
         ? supplierPurchaseContextSchema.parse(remoteSku.purchaseContext)
         : binding.purchaseContextJson
@@ -157,13 +159,30 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
       if (remoteSku.purchaseContext && JSON.stringify(remoteSku.purchaseContext) !== binding.purchaseContextJson) {
         await db.update(supplierBinding).set({ purchaseContextJson: JSON.stringify(remoteSku.purchaseContext), updatedAt: new Date() }).where(eq(supplierBinding.id, binding.id));
       }
-      if (!adapter.quote) return { binding, account };
-      const quote = await adapter.quote({ skuId: binding.upstreamSkuId, quantity, purchaseContext: context });
-      const total = BigInt(quote.totalCostMinor);
-      if (BigInt(quote.unitCostMinor) > BigInt(binding.maxCostMinor)) appError("SUPPLIER_COST_LIMIT_EXCEEDED");
-      if (account.maxOrderCostMinor !== null && total > BigInt(account.maxOrderCostMinor)) appError("SUPPLIER_ACCOUNT_COST_LIMIT");
-      if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < total) appError("SUPPLIER_BALANCE_INSUFFICIENT");
-      return { binding, account, quote };
+      // MooGold has no separate valuation endpoint. Its product_detail cost is
+      // freshly fetched by getSku(), so use that live unit cost as the fallback.
+      const liveQuote = adapter.quote
+        ? await adapter.quote({ skuId: binding.upstreamSkuId, quantity, purchaseContext: context })
+        : null;
+      const purchaseCost = resolveSupplierPurchaseCost({
+        quote: liveQuote,
+        fallbackUnitCostMinor: remoteSku.costMinor,
+        quantity,
+      });
+      if (!purchaseCost) appError("SUPPLIER_LIVE_QUOTE_INVALID");
+
+      const coverageFailure = getSupplierPurchaseCoverageFailure({
+        accountCurrency: account.currency,
+        balanceCurrency: connection.balance.currency,
+        balanceMinor: connection.balance.amountMinor,
+        reserveBalanceMinor: account.reserveBalanceMinor,
+        unitCostMinor: purchaseCost.unitCostMinor,
+        totalCostMinor: purchaseCost.totalCostMinor,
+        bindingMaxCostMinor: binding.maxCostMinor,
+        accountMaxOrderCostMinor: account.maxOrderCostMinor,
+      });
+      if (coverageFailure) appError(coverageFailure);
+      return { binding, account, quote: purchaseCost };
     } catch (cause) {
       lastError = cause;
       const code = typeof cause === "object" && cause && "code" in cause && typeof cause.code === "string"

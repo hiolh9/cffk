@@ -121,6 +121,45 @@ function money(v: string): string {
   return /^(0|[1-9]\d*)(\.\d+)?$/.test(t) ? t : "0";
 }
 
+/**
+ * MooGold normally returns a stock_status flag, not a precise quantity.
+ * A bare "instock" guarantees at least one unit; only an explicit stock count
+ * can authorize multiple units. Missing or unknown status values fail closed.
+ */
+export function parseMooGoldStockAvailability(variation: Record<string, unknown>) {
+  const rawStatus = pick(variation, ["stock_status", "stockStatus", "status", "availability"]);
+  const status = rawStatus?.trim().toLowerCase().replace(/[\s-]+/g, "_") ?? "";
+  const rawQuantity = pick(variation, [
+    "stock_quantity", "stockQuantity", "available_quantity", "availableQuantity", "stock_count", "stockCount",
+  ]);
+  let explicitQuantity: number | null = null;
+  if (rawQuantity !== null) {
+    const parsed = Number(rawQuantity);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) return { available: false, stockQuantity: 0 };
+    explicitQuantity = parsed;
+  }
+
+  const unavailableStatuses = new Set([
+    "outofstock", "out_of_stock", "soldout", "sold_out", "unavailable",
+    "inactive", "disabled", "false", "0", "onbackorder", "on_backorder",
+  ]);
+  const availableStatuses = new Set([
+    "instock", "in_stock", "available", "active", "enabled", "true", "1",
+  ]);
+
+  if (unavailableStatuses.has(status)) return { available: false, stockQuantity: 0 };
+  if (availableStatuses.has(status)) {
+    const stockQuantity = explicitQuantity ?? 1;
+    return { available: stockQuantity > 0, stockQuantity };
+  }
+  if (!status && explicitQuantity !== null) {
+    return { available: explicitQuantity > 0, stockQuantity: explicitQuantity };
+  }
+  return { available: false, stockQuantity: 0 };
+}
+
+
+
 function unwrap(body: unknown): Record<string, unknown> {
   let cur: unknown = body;
   for (let i = 0; i < 5; i += 1) {
@@ -1372,10 +1411,8 @@ export class MoogoldAdapter implements SupplierAdapter {
           "product_id",
           "product-id",
         ]) ?? productId + ":" + idx;
-      const stockStatus = (
-        pick(v, ["stock_status", "stockStatus", "status", "availability"]) ?? "instock"
-      ).toLowerCase();
-      const inStock = !["outofstock", "out_of_stock", "0", "false", "inactive", "disabled"].includes(stockStatus);
+      const stock = parseMooGoldStockAvailability(v);
+      const inStock = stock.available;
       const priceStr = this.parsePriceText(v);
       const costMinor = decimalToMinor(money(priceStr), this.input.currencyDecimals);
       const hasValidPrice = BigInt(costMinor) > 0n;
@@ -1387,7 +1424,7 @@ export class MoogoldAdapter implements SupplierAdapter {
           pick(v, ["variation_name", "variationName", "Variation_Name", "name", "title", "label"]) ??
           name + " #" + (idx + 1),
         costMinor,
-        stockQuantity: inStock ? 999 : 0,
+        stockQuantity: stock.stockQuantity,
         active: inStock && hasValidPrice,
         ...(skuBuyerFields.length ? { buyerFields: skuBuyerFields } : {}),
         purchaseContext: {

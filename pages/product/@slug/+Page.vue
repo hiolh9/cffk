@@ -54,6 +54,10 @@
                 <h1 class="mt-2 text-xl font-extrabold leading-tight tracking-tight sm:text-3xl">{{ displayName }}</h1>
                 <p v-if="displaySubtitle" class="mt-1.5 line-clamp-2 max-w-2xl text-[13px] leading-5 text-white/75 sm:text-sm">{{ displaySubtitle }}</p>
                 <p class="mt-3 text-2xl font-extrabold tabular-nums leading-none sm:text-3xl"><span class="mr-0.5 text-sm font-semibold text-amber-300">{{ priceSymbol }}</span>{{ selectedSku.price }}</p>
+                <p v-if="priceCurrencyFallbackNotice" class="mt-1.5 text-xs leading-5 text-white/75">{{ priceCurrencyFallbackNotice }}</p>
+                <p v-if="selectedSku.deliveryType === 'SUPPLIER'" class="mt-1.5 text-xs leading-5 text-white/75">
+                  {{ preferEn ? "Supplier stock is checked live before payment is created." : "提交订单时会先实时向供应商确认库存，通过后才创建付款订单。" }}
+                </p>
               </div>
             </div>
           </div>
@@ -324,6 +328,12 @@ const priceCurrency = computed<StoreCurrency>(() => {
 });
 
 const priceSymbol = computed(() => CURRENCY_META[priceCurrency.value]?.symbol ?? "RM");
+const priceCurrencyFallbackNotice = computed(() => {
+  if (!selectedSku.value || priceCurrency.value === data.preferredCurrency) return "";
+  return preferEn.value
+    ? `No ${data.preferredCurrency} regional price is configured for this option; showing ${priceCurrency.value}.`
+    : `此规格未设置 ${data.preferredCurrency} 区域价，当前按 ${priceCurrency.value} 标价。`;
+});
 
 function skuPriceSymbol(sku: Data["skus"][number]): string {
   const cur = (sku as { currency?: string }).currency;
@@ -422,8 +432,20 @@ const buyerFormFields = computed(() => {
 });
 
 const loading = ref(false);
-const methods = ref(data.paymentMethods ?? []);
-const selectedMethod = ref(data.paymentMethods?.[0]?.key ?? "");
+function paymentMethodsForCurrency(selectedCurrency: StoreCurrency) {
+  const map = data.paymentMethodsByCurrency as Partial<Record<StoreCurrency, typeof data.paymentMethods>> | undefined;
+  if (map) return map[selectedCurrency] ?? [];
+  return (data.paymentMethods ?? []).filter((method) => method.currency === selectedCurrency);
+}
+const methods = ref(paymentMethodsForCurrency(priceCurrency.value));
+const selectedMethod = ref(methods.value[0]?.key ?? "");
+watch(priceCurrency, (selectedCurrency) => {
+  methods.value = paymentMethodsForCurrency(selectedCurrency);
+  if (!methods.value.some((method) => method.key === selectedMethod.value)) {
+    selectedMethod.value = methods.value[0]?.key ?? "";
+  }
+  discountPreview.value = null;
+});
 const requiresPayment = computed(() => Number(selectedSku.value?.price ?? 0) > 0);
 const availableStock = computed(() => selectedSku.value?.availableStock ?? null);
 const isStockLimited = computed(() => availableStock.value !== null);
@@ -747,10 +769,10 @@ function addressSummary(address: SavedAddress) {
 onMounted(() => {
   enableDescriptionImageLazy();
   void loadAddresses();
-  const m = data.paymentMethods ?? [];
-  methods.value = m;
-  if (!m.some((item) => item.key === selectedMethod.value)) {
-    selectedMethod.value = m[0]?.key ?? "";
+  const currentMethods = paymentMethodsForCurrency(priceCurrency.value);
+  methods.value = currentMethods;
+  if (!currentMethods.some((item) => item.key === selectedMethod.value)) {
+    selectedMethod.value = currentMethods[0]?.key ?? "";
   }
 });
 

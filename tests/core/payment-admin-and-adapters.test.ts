@@ -927,3 +927,68 @@ test("Paymegate provider config preserves credentials and only accepts AUD/USD",
   })), "PAYMENT_CONFIG_INVALID");
 });
 
+
+
+test("Paymegate reuses a configured product UUID and overrides amount/currency per SKU order", async () => {
+  const originalFetch = globalThis.fetch;
+  let request: Request | null = null;
+  globalThis.fetch = async (input, init) => {
+    request = new Request(input, init);
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderUUID: "9cb50d55-9e02-4fc0-a824-277ac39b4144",
+        externalId: "ORD-DOUYIN-USD-100",
+        amount: "3.75",
+        currency: "USD",
+        checkoutUrl: "https://www.paymegate.com/pay/9cb50d55-9e02-4fc0-a824-277ac39b4144",
+      },
+    }), { status: 201, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const productUUID = "8bc96020-f910-4e20-8e84-b7af5f13d101";
+    const adapter = createProviderAdapter("PAYMEGATE", { ...paymegateConfig, productUUID });
+    await adapter.create({
+      orderNo: "ORD-DOUYIN-USD-100",
+      amount: 375,
+      currency: "USD",
+      subject: "Douyin 100 Diamonds",
+      email: "buyer@example.com",
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: paymegateConfig.returnUrl,
+    });
+    const body = await request!.json() as Record<string, unknown>;
+    assert.equal(body.productUUID, productUUID);
+    assert.equal(body.amount, "3.75");
+    assert.equal(body.currency, "USD");
+    assert.equal(body.externalId, "ORD-DOUYIN-USD-100");
+    assert.equal("paymentMethodsKeys" in body, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Paymegate config accepts an optional valid product UUID and rejects invalid UUIDs", () => {
+  const valid = mergePaymentProviderConfig({
+    provider: "PAYMEGATE",
+    currentConfigJson: JSON.stringify(paymegateConfig),
+    values: {
+      productUUID: "8bc96020-f910-4e20-8e84-b7af5f13d101",
+      currencies: ["USD"],
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: paymegateConfig.returnUrl,
+    },
+  });
+  assert.equal(JSON.parse(valid).productUUID, "8bc96020-f910-4e20-8e84-b7af5f13d101");
+
+  assert.equal(appErrorCode(() => mergePaymentProviderConfig({
+    provider: "PAYMEGATE",
+    currentConfigJson: JSON.stringify(paymegateConfig),
+    values: {
+      productUUID: "douyin",
+      currencies: ["USD"],
+      notifyUrl: paymegateConfig.notifyUrl,
+      returnUrl: paymegateConfig.returnUrl,
+    },
+  })), "PAYMENT_CONFIG_INVALID");
+});

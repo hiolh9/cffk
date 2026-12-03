@@ -1,0 +1,77 @@
+export type SupplierPurchaseQuote = {
+  unitCostMinor: string;
+  totalCostMinor: string;
+};
+
+/**
+ * Return a checked supplier purchase cost in the supplier account's currency.
+ * When a provider does not expose a live valuation endpoint (MooGold), use its
+ * freshly queried SKU cost multiplied by the requested quantity.
+ */
+export function resolveSupplierPurchaseCost(input: {
+  quote?: SupplierPurchaseQuote | null;
+  fallbackUnitCostMinor: string;
+  quantity: number;
+}): SupplierPurchaseQuote | null {
+  if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) return null;
+  const unitCostMinor = input.quote?.unitCostMinor ?? input.fallbackUnitCostMinor;
+  if (!/^(0|[1-9]\d*)$/.test(unitCostMinor)) return null;
+
+  const totalCostMinor = input.quote?.totalCostMinor
+    ?? (BigInt(unitCostMinor) * BigInt(input.quantity)).toString();
+  if (!/^(0|[1-9]\d*)$/.test(totalCostMinor)) return null;
+
+  return { unitCostMinor, totalCostMinor };
+}
+
+export type SupplierPurchaseCoverageFailure =
+  | "SUPPLIER_LIVE_QUOTE_INVALID"
+  | "SUPPLIER_BALANCE_INVALID"
+  | "SUPPLIER_BALANCE_CURRENCY_MISMATCH"
+  | "SUPPLIER_COST_LIMIT_EXCEEDED"
+  | "SUPPLIER_ACCOUNT_COST_LIMIT"
+  | "SUPPLIER_BALANCE_INSUFFICIENT";
+
+/**
+ * Checks that the current upstream wallet can cover this purchase after the
+ * configured reserve. Supplier costs, wallet balances and reserve values are
+ * all minor units in the supplier account currency (not the buyer's currency).
+ */
+export function getSupplierPurchaseCoverageFailure(input: {
+  accountCurrency: string;
+  balanceCurrency: string;
+  balanceMinor: string;
+  reserveBalanceMinor: string;
+  unitCostMinor: string;
+  totalCostMinor: string;
+  bindingMaxCostMinor: string;
+  accountMaxOrderCostMinor: string | null;
+}): SupplierPurchaseCoverageFailure | null {
+  const balanceValues = [input.balanceMinor, input.reserveBalanceMinor];
+  if (balanceValues.some((value) => !/^(0|[1-9]\d*)$/.test(value))) {
+    return "SUPPLIER_BALANCE_INVALID";
+  }
+  const costValues = [
+    input.unitCostMinor,
+    input.totalCostMinor,
+    input.bindingMaxCostMinor,
+    ...(input.accountMaxOrderCostMinor === null ? [] : [input.accountMaxOrderCostMinor]),
+  ];
+  if (costValues.some((value) => !/^(0|[1-9]\d*)$/.test(value))) {
+    return "SUPPLIER_LIVE_QUOTE_INVALID";
+  }
+  if (input.accountCurrency.trim().toUpperCase() !== input.balanceCurrency.trim().toUpperCase()) {
+    return "SUPPLIER_BALANCE_CURRENCY_MISMATCH";
+  }
+
+  const unitCost = BigInt(input.unitCostMinor);
+  const totalCost = BigInt(input.totalCostMinor);
+  if (unitCost > BigInt(input.bindingMaxCostMinor)) return "SUPPLIER_COST_LIMIT_EXCEEDED";
+  if (input.accountMaxOrderCostMinor !== null && totalCost > BigInt(input.accountMaxOrderCostMinor)) {
+    return "SUPPLIER_ACCOUNT_COST_LIMIT";
+  }
+  if (BigInt(input.balanceMinor) - BigInt(input.reserveBalanceMinor) < totalCost) {
+    return "SUPPLIER_BALANCE_INSUFFICIENT";
+  }
+  return null;
+}

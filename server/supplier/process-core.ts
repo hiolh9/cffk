@@ -18,6 +18,8 @@ import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from ".
 import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
+import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
+import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -43,15 +45,16 @@ function errorCode(cause: unknown) {
 function isBusinessQuoteFailure(code: string) {
   return [
     "supplier_stock_insufficient",
+    "supplier_sku_unavailable",
     "supplier_binding_cost_limit",
     "supplier_account_cost_limit",
     "supplier_balance_insufficient",
+    "supplier_balance_currency_mismatch",
+    "supplier_balance_invalid",
+    "supplier_cost_limit_exceeded",
+    "supplier_live_quote_invalid",
     "supplier_live_quote_exceeds_limit",
   ].includes(code);
-}
-
-function isNonNegativeMinor(value: string) {
-  return /^(0|[1-9]\d*)$/.test(value);
 }
 
 async function chooseAccount(db: ReturnType<typeof createDrizzleDb>, binding: typeof supplierBinding.$inferSelect, excludedAccountId?: string | null) {
@@ -586,25 +589,35 @@ try {
         adapter.testConnection(),
         adapter.getSku(sourceBinding.upstreamProductId, sourceBinding.upstreamSkuId),
       ]);
-      if (!remoteSku.active || remoteSku.stockQuantity < task.quantity) throw new Error("supplier_stock_insufficient");
+      const availabilityFailure = getSupplierSkuAvailabilityFailure(remoteSku, task.quantity);
+      if (availabilityFailure) {
+        throw new Error(availabilityFailure === "SUPPLIER_SKU_UNAVAILABLE"
+          ? "supplier_sku_unavailable"
+          : "supplier_stock_insufficient");
+      }
       purchaseContext = remoteSku.purchaseContext ?? purchaseContext;
 
       const liveQuote = adapter.quote
         ? await adapter.quote({ skuId: sourceBinding.upstreamSkuId, quantity: task.quantity, purchaseContext })
         : null;
-      const unitCostMinor = liveQuote?.unitCostMinor ?? remoteSku.costMinor;
-      const totalCostMinor = liveQuote?.totalCostMinor
-        ?? (BigInt(unitCostMinor) * BigInt(task.quantity)).toString();
-      if (!isNonNegativeMinor(unitCostMinor) || !isNonNegativeMinor(totalCostMinor)) {
-        throw new Error("supplier_live_quote_invalid");
-      }
-      if (BigInt(unitCostMinor) > BigInt(sourceBinding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
-      if (account.maxOrderCostMinor !== null && BigInt(totalCostMinor) > BigInt(account.maxOrderCostMinor)) {
-        throw new Error("supplier_account_cost_limit");
-      }
-      if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < BigInt(totalCostMinor)) {
-        throw new Error("supplier_balance_insufficient");
-      }
+      const purchaseCost = resolveSupplierPurchaseCost({
+        quote: liveQuote,
+        fallbackUnitCostMinor: remoteSku.costMinor,
+        quantity: task.quantity,
+      });
+      if (!purchaseCost) throw new Error("supplier_live_quote_invalid");
+      const { unitCostMinor, totalCostMinor } = purchaseCost;
+      const coverageFailure = getSupplierPurchaseCoverageFailure({
+        accountCurrency: account.currency,
+        balanceCurrency: connection.balance.currency,
+        balanceMinor: connection.balance.amountMinor,
+        reserveBalanceMinor: account.reserveBalanceMinor,
+        unitCostMinor,
+        totalCostMinor,
+        bindingMaxCostMinor: sourceBinding.maxCostMinor,
+        accountMaxOrderCostMinor: account.maxOrderCostMinor,
+      });
+      if (coverageFailure) throw new Error(coverageFailure.toLowerCase());
 
       totalCostForCogs = totalCostMinor;
       currencyForCogs = account.currency;
