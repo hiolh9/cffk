@@ -267,8 +267,10 @@ async function resolveAvailableEvmChains(runtime: Record<string, unknown>): Prom
     if (!overrides.BASE) overrides.BASE = url.toString();
   }
 
-  return (await Promise.all(PAYMEGATE_EVM_CHAINS.map(async (chain) => {
-    const candidates = overrides[chain.network] ? [overrides[chain.network]!] : chain.rpcUrls;
+  const resolved = await Promise.all(PAYMEGATE_EVM_CHAINS.map(async (chain) => {
+    const candidates = overrides[chain.network]
+      ? [overrides[chain.network]!, ...chain.rpcUrls.filter((url) => url !== overrides[chain.network])]
+      : chain.rpcUrls;
     for (const rpcUrl of candidates) {
       try {
         const actualChainId = await rpcCall<string>(rpcUrl, "eth_chainId", []);
@@ -278,7 +280,11 @@ async function resolveAvailableEvmChains(runtime: Record<string, unknown>): Prom
       }
     }
     return null;
-  }))).filter((item): item is EvmRpcContext => item !== null);
+  }));
+  // A missing chain must never be treated as proof that a transaction is unique
+  // to another network: the same signed EVM transaction hash can exist on more
+  // than one chain. Disable auto-booking until every supported chain can be checked.
+  return resolved.every((item): item is EvmRpcContext => item !== null) ? resolved : [];
 }
 
 async function blockDate(rpcUrl: string, blockNumber: string, fallback: Date) {
@@ -494,8 +500,9 @@ export async function reconcilePaymegateEvmSettlements(
       const settlement = result.settlement;
       const reportedWallets = [settlement.receivingWallet, settlement.providerPayoutAddress]
         .filter((value): value is string => Boolean(value));
-      const walletMatches = reportedWallets.some((value) => isEvmAddress(value) && value.toLowerCase() === walletAddress.toLowerCase());
-      if (!reportedWallets.length || reportedWallets.some((value) => !isEvmAddress(value)) || !walletMatches) {
+      const walletsMatch = reportedWallets.length > 0
+        && reportedWallets.every((value) => isEvmAddress(value) && value.toLowerCase() === walletAddress.toLowerCase());
+      if (!walletsMatch) {
         skipped += 1;
         continue;
       }
