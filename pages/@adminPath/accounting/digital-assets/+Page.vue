@@ -205,9 +205,17 @@
                 <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED','BROADCAST_UNKNOWN'].includes(r.walletTransferStatus) && !r.walletTransferHash && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
                   附加 MetaMask 交易 Hash
                 </Button>
-                <Button v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'" size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">
-                  {{ sideShiftConfirmingId === r.reloadId ? "核对中..." : "核对 MooGold 到账并记账" }}
-                </Button>
+                <template v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'">
+                  <Button size="sm" variant="outline" :disabled="sideShiftConfirmingId === r.reloadId" @click="previewSideShiftCredit(r.reloadId)">
+                    {{ sideShiftConfirmingId === r.reloadId ? "读取中..." : "读取 MooGold 实时余额" }}
+                  </Button>
+                  <div v-if="sideShiftBalancePreviews[r.reloadId]" class="mt-2 space-y-1 rounded border p-2">
+                    <div>充值前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.beforeMinor / 100) }}</div>
+                    <div>当前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.afterMinor / 100) }}</div>
+                    <div class="font-semibold">余额净增加：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.creditedMinor / 100) }}</div>
+                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">确认这笔余额变化并记账</Button>
+                  </div>
+                </template>
                 <span v-else-if="r.status === 'COMPLETED'" class="text-muted-foreground">已完成入账</span>
                 <span v-else-if="['EXPIRED','REFUNDED','REFUNDING','FAILED','MANUAL_REVIEW'].includes(r.status)" class="text-destructive">请检查 / 重新创建</span>
                 <span v-else class="text-muted-foreground">等待链上处理</span>
@@ -252,7 +260,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -278,6 +286,7 @@ const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
+const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
 const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
   account.providerKey === "PAYMEGATE"
@@ -404,15 +413,34 @@ async function attachSideShiftWalletTx(reloadId: string) {
   }
 }
 
-async function confirmSideShiftCredit(reloadId: string) {
-  if (!window.confirm("系统已验证 MetaMask 到 SideShift 的实际转账、Gas 费用和 SideShift TRON 结算凭证。请再确认 MooGold MYR 余额确实增加，然后系统会消耗 EVM 来源资产的 FIFO 成本并入账供应商预付款。")) return;
+async function previewSideShiftCredit(reloadId: string) {
   sideShiftConfirmingId.value = reloadId;
   try {
-    const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId }));
+    const result = await runTelefunc(() => onPreviewSideShiftSupplierCredit({ reloadId }));
+    sideShiftBalancePreviews.value = {
+      ...sideShiftBalancePreviews.value,
+      [reloadId]: { beforeMinor: result.beforeMinor, afterMinor: result.afterMinor, creditedMinor: result.creditedMinor, checkedAt: result.checkedAt },
+    };
+    toast.success(`已读取 MooGold 余额，净增加 RM ${money(result.creditedMyr)}`);
+  } catch (e) {
+    delete sideShiftBalancePreviews.value[reloadId];
+    toast.error(userErrorMessage(e, "读取 MooGold 实时余额失败"));
+  } finally { sideShiftConfirmingId.value = ""; }
+}
+
+async function confirmSideShiftCredit(reloadId: string) {
+  const preview = sideShiftBalancePreviews.value[reloadId];
+  if (!preview) { toast.error("请先读取 MooGold 实时余额"); return; }
+  if (!window.confirm(`确认 MooGold 余额由 RM ${money(preview.beforeMinor / 100)} 变为 RM ${money(preview.afterMinor / 100)}，净增加 RM ${money(preview.creditedMinor / 100)}？系统会再次读取余额，只有数值完全一致才会记账。`)) return;
+  sideShiftConfirmingId.value = reloadId;
+  try {
+    const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId, expectedBalanceAfterMinor: preview.afterMinor }));
+    delete sideShiftBalancePreviews.value[reloadId];
     toast.success(`MooGold 实际余额增加 RM ${money(result.creditedMyr)}，数字资产与供应商预付款已记账`);
     await load();
   } catch (e) {
-    toast.error(userErrorMessage(e, "核对供应商到账 / 记账失败"));
+    delete sideShiftBalancePreviews.value[reloadId];
+    toast.error(userErrorMessage(e, "余额已变化或核对失败，请重新读取后再确认"));
   } finally {
     sideShiftConfirmingId.value = "";
     await loadSideShiftReloads();
