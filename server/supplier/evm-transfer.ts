@@ -429,14 +429,15 @@ export async function reconcileSideShiftEvmWalletTransfer(
     }
   }
   const externalRef = `SIDESHIFT-GAS:${reloadId}`;
-  const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+  const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId, outputValueMyr: acctDigitalAssetEvent.outputValueMyr })
     .from(acctDigitalAssetEvent).where(eq(acctDigitalAssetEvent.externalRef, externalRef)).limit(1);
   const feeQuantity = formatUnits(feeWei, 18);
+  let feeMyr = Number(existingFee?.outputValueMyr ?? 0);
   if (!existingFee) {
     const nativeUsd = await historicalNativeUsdPrice(native.marketPair, eventDate);
     if (!nativeUsd) throw new Error("SIDESHIFT_GAS_HISTORICAL_PRICE_UNAVAILABLE");
     const fx = await resolveTransactionFxRate(database, "USD", eventDate.getTime());
-    const feeMyr = Math.round(Number(feeQuantity) * nativeUsd * fx.rate * 100) / 100;
+    feeMyr = Math.round(Number(feeQuantity) * nativeUsd * fx.rate * 100) / 100;
     if (!Number.isFinite(feeMyr) || feeMyr <= 0) throw new Error("SIDESHIFT_GAS_FEE_VALUE_INVALID");
     await createDigitalAssetEvent(database, {
       eventDate,
@@ -458,7 +459,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
     walletTransferStatus: "CONFIRMED",
     walletTransferFeeQuantity: feeQuantity,
     walletTransferFeeAsset: native.symbol,
-    walletTransferFeeMyr: existingFee ? reload.walletTransferFeeMyr ?? null : undefined,
+    walletTransferFeeMyr: feeMyr,
     walletTransferErrorCode: null,
     updatedAt: now,
   }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
