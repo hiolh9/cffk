@@ -450,7 +450,7 @@ export async function reconcilePaymegateEvmSettlements(
       )).orderBy(desc(paymentAttempt.id)).limit(1);
       if (!attempt?.paymentOrderNo) { skipped += 1; continue; }
 
-      const [existing] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+      const [existing] = await db.select({ eventId: acctDigitalAssetEvent.eventId, txHash: acctDigitalAssetEvent.txHash })
         .from(acctDigitalAssetEvent)
         .where(and(
           eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
