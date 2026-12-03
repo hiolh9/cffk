@@ -232,3 +232,104 @@ test("SideShift refuses to create a fixed shift when the exact quote exceeds the
   }
 });
 
+
+
+// Automatic source selection compares live fixed quotes, skips underfunded accounts,
+// and keeps the exact selected source-account identity for the accounting entry.
+test("SideShift automatically chooses the cheapest funded fixed EVM route", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ path: string; body: Record<string, unknown> | null }> = [];
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    let body: Record<string, unknown> | null = null;
+    if (request.method === "POST") body = await request.clone().json() as Record<string, unknown>;
+    calls.push({ path: url.pathname, body });
+    if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
+    if (url.pathname === "/api/v2/coins") return jsonResponse([
+      {
+        coin: "USDC",
+        networks: ["base"],
+        tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } },
+        depositVariableOnly: false,
+        depositOffline: false,
+      },
+      {
+        coin: "USDT",
+        networks: ["ethereum", "tron"],
+        tokenDetails: {
+          ethereum: { contractAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
+        },
+        depositVariableOnly: false,
+        settleVariableOnly: false,
+        depositOffline: false,
+        settleOffline: false,
+      },
+    ]);
+    if (url.pathname === "/api/v2/quotes") {
+      const network = String(body?.depositNetwork);
+      return jsonResponse({
+        id: network === "base" ? "quote-base-underfunded" : "quote-ethereum-best",
+        depositCoin: network === "base" ? "USDC" : "USDT",
+        depositNetwork: network,
+        settleCoin: "USDT",
+        settleNetwork: "tron",
+        depositAmount: network === "base" ? "99.00" : "100.80",
+        settleAmount: "100.00",
+        rate: network === "base" ? "1.0101" : "0.9920",
+        expiresAt,
+      }, 201);
+    }
+    if (url.pathname === "/api/v2/shifts/fixed") return jsonResponse({
+      id: "shift-ethereum-12345678",
+      status: "waiting",
+      quoteId: "quote-ethereum-best",
+      depositCoin: "USDT",
+      depositNetwork: "ethereum",
+      depositAddress: "0x2222222222222222222222222222222222222222",
+      depositAmount: "100.80",
+      settleCoin: "USDT",
+      settleNetwork: "tron",
+      settleAddress: "T1111111111111111111111111111111111",
+      settleAmount: "100.00",
+      expiresAt,
+      rate: "0.9920",
+    }, 201);
+    return jsonResponse({ error: { code: "NOT_FOUND", message: "Unexpected endpoint" } }, 404);
+  }) as typeof fetch;
+
+  try {
+    const result = await createSideShiftFixedReload(runtime, {
+      settleAmount: "100.00",
+      settleAddress: "T1111111111111111111111111111111111",
+      userIp: "203.0.113.10",
+      externalId: "SSR-auto-select-1",
+      sourceCandidates: [
+        {
+          accountId: "base-usdc-account",
+          assetSymbol: "USDC",
+          network: "BASE",
+          tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          maxDepositAmount: "90.00",
+        },
+        {
+          accountId: "ethereum-usdt-account",
+          assetSymbol: "USDT",
+          network: "ETHEREUM",
+          tokenContractAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7",
+          maxDepositAmount: "110.00",
+        },
+      ],
+    });
+    assert.equal(result.sourceAccountId, "ethereum-usdt-account");
+    assert.equal(result.route.depositNetwork, "ethereum");
+    assert.equal(result.route.depositAssetSymbol, "USDT");
+    assert.equal(result.quote.id, "quote-ethereum-best");
+    assert.equal(calls.filter((call) => call.path === "/api/v2/quotes").length, 2);
+    assert.equal(calls.filter((call) => call.path === "/api/v2/shifts/fixed").length, 1);
+    assert.equal(calls.find((call) => call.path === "/api/v2/shifts/fixed")?.body?.quoteId, "quote-ethereum-best");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
