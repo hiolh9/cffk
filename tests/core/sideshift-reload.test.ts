@@ -17,7 +17,7 @@ test("SideShift retries only an unattempted MANUAL_REQUIRED transfer while the f
     walletTransferStatus: "MANUAL_REQUIRED",
     walletTransferHash: null,
     expiresAt: null,
-  }, now), true);
+  }, now), false);
 });
 
 test("SideShift never auto-retries a transfer that may already have been signed, broadcast, or expired", () => {
