@@ -6,6 +6,10 @@ import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideSh
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING"] as const;
 
+export function canRetryUnattemptedSideShiftFunding(input: { status: string; walletTransferStatus: string; walletTransferHash: string | null; expiresAt: Date | null }, now = new Date()) {
+  return input.status === "WAITING_DEPOSIT" && input.walletTransferStatus === "MANUAL_REQUIRED" && !input.walletTransferHash && (!input.expiresAt || input.expiresAt.getTime() > now.getTime() + 30_000);
+}
+
 function mapStatus(status: string) {
   switch (status.toLowerCase()) {
     case "waiting": return "WAITING_DEPOSIT";
@@ -78,12 +82,7 @@ export async function processPendingSideShiftReloads(
         // Once the restricted signer is enabled, safely retry only this never-attempted
         // state. submitSideShiftEvmDeposit atomically claims MANUAL_REQUIRED and refuses
         // any row with a transaction hash or a prior signing/broadcast attempt.
-        if (
-          status === "WAITING_DEPOSIT"
-          && row.walletTransferStatus === "MANUAL_REQUIRED"
-          && !row.walletTransferHash
-          && (!row.expiresAt || row.expiresAt.getTime() > now.getTime() + 30_000)
-        ) {
+        if (canRetryUnattemptedSideShiftFunding({ status, walletTransferStatus: row.walletTransferStatus, walletTransferHash: row.walletTransferHash, expiresAt: row.expiresAt }, now)) {
           const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
           const readiness = await canAutoFundSideShift(runtime, payoutWallet);
           if (readiness.enabled) {
