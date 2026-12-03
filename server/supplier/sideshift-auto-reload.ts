@@ -14,7 +14,7 @@ import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured }
 import { isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
-const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
 
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
@@ -68,7 +68,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     updatedAt: now,
   }).where(and(
     eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
-    eq(sideShiftAutoReloadClaim.status, "CLAIMED"),
+    inArray(sideShiftAutoReloadClaim.status, ["CLAIMED", "MANUAL_CREATING"]),
     isNull(sideShiftAutoReloadClaim.reloadId),
     lt(sideShiftAutoReloadClaim.createdAt, new Date(now.getTime() - 10 * 60_000)),
   ));
@@ -183,7 +183,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       ), 0) + ? <= ?
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftAutoReloadClaim
-        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
+        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
       )
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftSupplierReload
