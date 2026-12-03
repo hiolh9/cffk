@@ -201,7 +201,7 @@
                 <span v-if="!r.depositHash && !r.settleHash">—</span>
               </td>
               <td>
-                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED'].includes(r.walletTransferStatus) && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
+                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED','BROADCAST_UNKNOWN'].includes(r.walletTransferStatus) && !r.walletTransferHash && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
                   附加 MetaMask 交易 Hash
                 </Button>
                 <Button v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'" size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">
@@ -389,7 +389,9 @@ async function attachSideShiftWalletTx(reloadId: string) {
   const row = sideShiftRows.value.find((item) => item.reloadId === reloadId);
   if (!row) return;
   const txHash = window.prompt(
-    `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
+    row.walletTransferStatus === "BROADCAST_UNKNOWN"
+      ? `不要再次发送资金。请先检查 MetaMask 活动记录或区块浏览器，找出这笔 ${row.depositAmount} ${row.depositCoin} 转账是否已经广播，再粘贴现有交易 Hash。系统会验证收款地址、合约和金额。`
+      : `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
   );
   if (!txHash) return;
   try {
