@@ -18,7 +18,7 @@ export {
   acctPersonalPurchase,
 } from "./schema-settlement";
 export { acctDigitalAssetEvent, acctDigitalAssetMovement } from "./schema-digital-assets";
-export { sideShiftSupplierReload } from "./schema-sideshift";
+export { sideShiftSupplierReload, sideShiftAutoReloadPolicy, sideShiftAutoReloadClaim } from "./schema-sideshift";
 export {
   taxType,
   productTax,
@@ -45,7 +45,7 @@ import { auditLog, invoiceSequence, accountingArchive, acctInvoice, acctReceiptS
 import { riskBlacklist, riskDeviceSighting, riskUserScore } from "./schema-risk";
 import { blogPost } from "./schema-blog";
 import { acctDigitalAssetEvent, acctDigitalAssetMovement } from "./schema-digital-assets";
-import { sideShiftSupplierReload } from "./schema-sideshift";
+import { sideShiftSupplierReload, sideShiftAutoReloadPolicy, sideShiftAutoReloadClaim } from "./schema-sideshift";
 import {
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
@@ -68,7 +68,7 @@ export const schema = {
   blogPost,
   fxMonthlyRate, acctSale, acctSettlement, acctSettlementOrder, acctAdjustment,
   acctGeneralLedger, acctPnLSnapshot, acctAccount, acctJournalEntry, acctJournalLine, acctPersonalPurchase,
-  acctDigitalAssetEvent, acctDigitalAssetMovement, sideShiftSupplierReload,
+  acctDigitalAssetEvent, acctDigitalAssetMovement, sideShiftSupplierReload, sideShiftAutoReloadPolicy, sideShiftAutoReloadClaim,
   taxType,
   productTax,
   taxReturnBatch,
