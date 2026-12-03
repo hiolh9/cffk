@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { card, category, productV2, productSku } from "@/database/drizzle/schema";
 import { DEFAULT_STORE_CURRENCY, resolveListPrice, type StoreCurrency } from "@/lib/currency";
+import { prioritizeSkusForCurrency } from "@/lib/currency/sku-price-priority";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
 
 export type PublicSku = {
@@ -124,8 +125,9 @@ export async function getPublicProductDetail(
     .where(and(eq(productSku.productId, item.id), eq(productSku.status, "ACTIVE")))
     .orderBy(asc(productSku.sort), asc(productSku.id));
 
+  const orderedSkuRows = prioritizeSkusForCurrency(skuRows, preferredCurrency);
   const skus = await Promise.all(
-    skuRows.map(async (sku) => {
+    orderedSkuRows.map(async (sku) => {
       const resolved = resolveSkuPrice(sku.price, sku.regionalPricesJson, preferredCurrency);
       return {
         id: sku.id,
@@ -221,9 +223,16 @@ export async function getPublicCatalog(
         .orderBy(asc(productSku.sort), asc(productSku.id))
     : [];
 
-  const primaryByProduct = new Map<number, (typeof skuRows)[number]>();
+  const skuRowsByProduct = new Map<number, (typeof skuRows)[number][]>();
   for (const sku of skuRows) {
-    if (!primaryByProduct.has(sku.productId)) primaryByProduct.set(sku.productId, sku);
+    const rows = skuRowsByProduct.get(sku.productId) ?? [];
+    rows.push(sku);
+    skuRowsByProduct.set(sku.productId, rows);
+  }
+  const primaryByProduct = new Map<number, (typeof skuRows)[number]>();
+  for (const [productId, rows] of skuRowsByProduct) {
+    const preferredRows = prioritizeSkusForCurrency(rows, preferredCurrency);
+    if (preferredRows[0]) primaryByProduct.set(productId, preferredRows[0]);
   }
 
   const cardSkuIds = skuRows.filter((s) => s.deliveryType === "CARD_AUTO").map((s) => s.id);
