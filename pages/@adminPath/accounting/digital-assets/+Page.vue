@@ -3,7 +3,7 @@
     <AdminPageHeader />
     <div class="rounded-lg border bg-card p-4 text-sm">
       <p class="font-semibold">用途与记账边界</p>
-      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会连接钱包私钥，也不会替你签名或广播链上交易。请先核对平台/链上凭证，再登记流水。</p>
+      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会读取 MetaMask 私钥或助记词；只有管理员明确启用受限 Turnkey 签名器后，系统才会请求其签署白名单固定报价 ERC-20 转账，否则必须手动从 MetaMask 转账。</p>
     </div>
 
     <section class="rounded-xl border bg-card p-4 space-y-4">
@@ -135,6 +135,31 @@
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
         <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
+      <div class="rounded-lg border p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="text-sm font-semibold">MooGold 自动补充余额策略（默认关闭）</p>
+            <p class="text-xs text-muted-foreground">每 5 分钟检查一次实时 MYR 余额。低于最低余额时，按目标余额计算 USDT；单笔上限、每日上限和冷却时间均在服务器端强制执行。</p>
+          </div>
+          <label class="flex items-center gap-2 text-sm font-medium">
+            <input v-model="autoReloadPolicy.enabled" type="checkbox" />
+            启用自动补充
+          </label>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="grid gap-1"><label class="text-xs font-medium">最低余额触发值 (MYR)</label><Input v-model.number="autoReloadPolicy.minimumBalanceMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">目标余额 (MYR)</label><Input v-model.number="autoReloadPolicy.targetBalanceMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">单笔最高补充 (MYR)</label><Input v-model.number="autoReloadPolicy.maxReloadMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">每日最高预算 (MYR)</label><Input v-model.number="autoReloadPolicy.maxDailyReloadMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
+        </div>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP，并通过 step-up 验证；缺少任一条件时不会自动创建充值订单。</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button size="sm" :disabled="sideShiftPolicySaving" @click="saveSideShiftAutoReloadPolicy">{{ sideShiftPolicySaving ? "保存中..." : "保存自动补充策略" }}</Button>
+          <span class="text-xs text-muted-foreground">策略修改会写入管理员审计记录；默认关闭，不会因部署而自动启用。</span>
+        </div>
+      </div>
       <div class="grid gap-3 md:grid-cols-4">
         <div class="grid gap-1">
           <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
@@ -262,7 +287,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onSaveSideShiftAutoReloadPolicy } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -288,6 +313,8 @@ const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
+const sideShiftPolicySaving = ref(false);
+const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
 const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
@@ -338,13 +365,44 @@ async function load() {
 async function loadSideShiftReloads() {
   sideShiftLoading.value = true;
   try {
-    const result = await runTelefunc(() => onGetSideShiftReloads());
+    const [result, policy] = await Promise.all([
+      runTelefunc(() => onGetSideShiftReloads()),
+      runTelefunc(() => onGetSideShiftAutoReloadPolicy()),
+    ]);
     sideShiftConfigured.value = Boolean(result.configured);
     sideShiftRows.value = (result.rows || []) as SideShiftReloadRow[];
+    autoReloadPolicy.enabled = Boolean(policy.enabled);
+    autoReloadPolicy.minimumBalanceMyr = Number(policy.minimumBalanceMinor || 0) / 100;
+    autoReloadPolicy.targetBalanceMyr = Number(policy.targetBalanceMinor || 0) / 100;
+    autoReloadPolicy.maxReloadMyr = Number(policy.maxReloadMinor || 0) / 100;
+    autoReloadPolicy.maxDailyReloadMyr = Number(policy.maxDailyReloadMinor || 0) / 100;
+    autoReloadPolicy.cooldownMinutes = Number(policy.cooldownMinutes || 1440);
+    autoReloadPolicy.maximumUsdtMyrRate = Number(policy.maximumUsdtMyrRate || 0);
   } catch (e) {
     toast.error(userErrorMessage(e, "读取 SideShift 充值记录失败"));
   } finally {
     sideShiftLoading.value = false;
+  }
+}
+
+async function saveSideShiftAutoReloadPolicy() {
+  sideShiftPolicySaving.value = true;
+  try {
+    await runTelefunc(() => onSaveSideShiftAutoReloadPolicy({
+      enabled: autoReloadPolicy.enabled,
+      minimumBalanceMinor: Math.round(autoReloadPolicy.minimumBalanceMyr * 100),
+      targetBalanceMinor: Math.round(autoReloadPolicy.targetBalanceMyr * 100),
+      maxReloadMinor: Math.round(autoReloadPolicy.maxReloadMyr * 100),
+      maxDailyReloadMinor: Math.round(autoReloadPolicy.maxDailyReloadMyr * 100),
+      cooldownMinutes: Math.round(autoReloadPolicy.cooldownMinutes),
+      maximumUsdtMyrRate: autoReloadPolicy.maximumUsdtMyrRate,
+    }));
+    toast.success(autoReloadPolicy.enabled ? "自动补充策略已保存；Worker 将按 5 分钟周期检查" : "自动补充策略已关闭");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "保存自动补充策略失败"));
+  } finally {
+    sideShiftPolicySaving.value = false;
   }
 }
 

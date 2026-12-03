@@ -6,7 +6,7 @@ import { assertStepUp } from "@/server/security/step-up";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadClaim, sideShiftAutoReloadPolicy, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
@@ -15,6 +15,7 @@ import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -64,6 +65,105 @@ function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
     completedAt: row.completedAt?.toISOString() ?? null,
   };
 }
+
+export const onGetSideShiftAutoReloadPolicy = telefuncAction(async () => {
+  const { db } = requireAdmin();
+  const [policy] = await db.select().from(sideShiftAutoReloadPolicy)
+    .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+  return policy ?? {
+    policyId: "moogold",
+    enabled: false,
+    minimumBalanceMinor: 0,
+    targetBalanceMinor: 0,
+    maxReloadMinor: 0,
+    maxDailyReloadMinor: 0,
+    cooldownMinutes: 1440,
+    maximumUsdtMyrRate: null,
+    updatedBy: null,
+  };
+});
+
+export const onSaveSideShiftAutoReloadPolicy = telefuncAction(async (input: {
+  enabled: boolean;
+  minimumBalanceMinor: number;
+  targetBalanceMinor: number;
+  maxReloadMinor: number;
+  maxDailyReloadMinor: number;
+  cooldownMinutes: number;
+  maximumUsdtMyrRate: number;
+}) => {
+  const { database, db, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const policy = {
+    enabled: Boolean(input?.enabled),
+    minimumBalanceMinor: Number(input?.minimumBalanceMinor),
+    targetBalanceMinor: Number(input?.targetBalanceMinor),
+    maxReloadMinor: Number(input?.maxReloadMinor),
+    maxDailyReloadMinor: Number(input?.maxDailyReloadMinor),
+    cooldownMinutes: Number(input?.cooldownMinutes),
+    maximumUsdtMyrRate: Number(input?.maximumUsdtMyrRate),
+  };
+  if (policy.enabled) {
+    try {
+      validateSideShiftAutoReloadPolicy(policy);
+    } catch {
+      appError("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
+    }
+  } else if (![policy.minimumBalanceMinor, policy.targetBalanceMinor, policy.maxReloadMinor, policy.maxDailyReloadMinor, policy.cooldownMinutes].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+    appError("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
+  }
+  if (policy.enabled) {
+    const runtime = context.env ?? {};
+    const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+    const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
+    const ipValid = userIp.includes(":") ? /^[0-9a-f:]+$/i.test(userIp) : userIp.split(".").length === 4 && userIp.split(".").every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255);
+    if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !ipValid) {
+      appError("SIDESHIFT_AUTO_RELOAD_RUNTIME_NOT_READY");
+    }
+    const readiness = await canAutoFundSideShift(runtime, payoutWallet);
+    if (!readiness.enabled) appError("SIDESHIFT_AUTO_RELOAD_SIGNER_NOT_READY");
+    const fx = await resolveTransactionFxRate(database, "USD", Date.now());
+    if (fx.rate > policy.maximumUsdtMyrRate) appError("SIDESHIFT_AUTO_RELOAD_RATE_CEILING_TOO_LOW");
+  }
+  const now = new Date();
+  await db.insert(sideShiftAutoReloadPolicy).values({
+    policyId: "moogold",
+    enabled: policy.enabled,
+    minimumBalanceMinor: policy.minimumBalanceMinor,
+    targetBalanceMinor: policy.targetBalanceMinor,
+    maxReloadMinor: policy.maxReloadMinor,
+    maxDailyReloadMinor: policy.maxDailyReloadMinor,
+    cooldownMinutes: policy.cooldownMinutes,
+    maximumUsdtMyrRate: policy.maximumUsdtMyrRate > 0 ? policy.maximumUsdtMyrRate : null,
+    updatedBy: adminUserId,
+    createdAt: now,
+    updatedAt: now,
+  }).onConflictDoUpdate({
+    target: sideShiftAutoReloadPolicy.policyId,
+    set: {
+      enabled: policy.enabled,
+      minimumBalanceMinor: policy.minimumBalanceMinor,
+      targetBalanceMinor: policy.targetBalanceMinor,
+      maxReloadMinor: policy.maxReloadMinor,
+      maxDailyReloadMinor: policy.maxDailyReloadMinor,
+      cooldownMinutes: policy.cooldownMinutes,
+      maximumUsdtMyrRate: policy.maximumUsdtMyrRate > 0 ? policy.maximumUsdtMyrRate : null,
+      updatedBy: adminUserId,
+      updatedAt: now,
+    },
+  });
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SIDESHIFT_AUTO_RELOAD_POLICY_UPDATED",
+    entityType: "sideShiftAutoReloadPolicy",
+    entityId: "moogold",
+    after: policy,
+    note: policy.enabled ? "Enabled opt-in MooGold automatic replenishment with explicit MYR caps and a maximum MYR/USDT rate ceiling." : "Disabled automatic MooGold replenishment.",
+  });
+  const [saved] = await db.select().from(sideShiftAutoReloadPolicy)
+    .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+  return saved;
+});
 
 export const onGetSideShiftReloads = telefuncAction(async () => {
   const { db, context } = requireAdmin();
