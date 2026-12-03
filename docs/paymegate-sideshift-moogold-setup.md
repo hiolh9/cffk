@@ -69,7 +69,7 @@ Do not treat a balance increase alone as proof of a specific reload. MooGold's c
 
 ## 5. Opt-in automatic MooGold replenishment
 
-The admin page now includes a MooGold automatic replenishment policy. It is OFF by default. To enable it, first configure `SIDESHIFT_AUTOMATION_USER_IP`, Turnkey API credentials, the dedicated Turnkey wallet matching the Paymegate EVM payout address, and the restricted Turnkey policy described above. The save action requires step-up authentication and refuses to enable the policy if signing readiness or the current BNM rate check fails.
+The admin page now includes a MooGold automatic replenishment policy. It is OFF by default. To enable it, first configure `SIDESHIFT_AUTOMATION_USER_IP`, `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR`, Turnkey API credentials, the dedicated Turnkey wallet matching the Paymegate EVM payout address, and the restricted Turnkey policy described above. Exactly one enabled MooGold supplier account with MYR balance currency is required. The save action requires step-up authentication and refuses to enable the policy if signing readiness or the current BNM rate check fails.
 
 Configure these limits in Accounting → Digital Assets → MooGold automatic replenishment:
 
@@ -80,14 +80,13 @@ Configure these limits in Accounting → Digital Assets → MooGold automatic re
 - Cooldown (minutes): minimum time between claims.
 - MYR / USDT maximum rate: a ceiling above the current BNM USD/MYR rate. The system rounds USDT down against this ceiling, so it may underfill the target rather than exceed the approved MYR cap. If the live BNM rate rises above the ceiling, the scheduler skips the reload.
 
-The scheduler evaluates the policy every five minutes. It will not create a reload if there is an active reload/claim, the cooldown is active, the daily budget is exhausted, the MooGold balance cannot be read in MYR, the EVM source stablecoin/gas reserve is insufficient, SideShift fixed routing is unavailable, or Turnkey is not ready. It atomically claims the daily budget before creating the MooGold dynamic address and fixed SideShift order.
+The scheduler evaluates the policy every five minutes. It will not create a reload if there is an active reload/claim, the cooldown is active, the daily budget is exhausted, the MooGold balance cannot be read in MYR, more than one enabled MooGold account exists, the EVM source stablecoin/gas reserve is insufficient, SideShift fixed routing is unavailable, the configured gas-fee ceiling is missing, or Turnkey is not ready. Daily budget accounting includes same-day manual reloads as well as automatic claims. It atomically claims the daily budget before creating the MooGold dynamic address and fixed SideShift order.
 
 After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal is posted automatically. Because MooGold's public balance API has no reload-specific receipt, the system pauses further automatic replenishment for that account until an administrator checks MooGold account history and confirms the visible MYR balance sync. This is a deliberate duplicate-top-up safety gate, not a second accounting entry.
 
 ## Current limitations
 
-- Automatic replenishment is opt-in and requires the owner to provision Turnkey, its restricted signing policy, and `SIDESHIFT_AUTOMATION_USER_IP`. A MetaMask address by itself cannot sign from the Worker.
+- Automatic replenishment is opt-in and requires the owner to provision Turnkey, its restricted signing policy, `SIDESHIFT_AUTOMATION_USER_IP`, and a positive `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR`. A MetaMask address by itself cannot sign from the Worker.
 - MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. An administrator must confirm the visible wallet balance sync before the next automatic reload can run.
-- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. The visible wallet balance remains a separate operational reconciliation.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.

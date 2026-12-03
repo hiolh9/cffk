@@ -141,6 +141,8 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   if (!isAcknowledged(runtime)) return { enabled: false, reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
   const config = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
+  const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
   return { enabled: true, reason: null };
 }
 

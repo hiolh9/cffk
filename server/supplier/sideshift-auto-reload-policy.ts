@@ -30,6 +30,7 @@ export function validateSideShiftAutoReloadPolicy(policy: SideShiftAutoReloadPol
     || !validMinor(policy.targetBalanceMinor)
     || !validMinor(policy.maxReloadMinor)
     || !validMinor(policy.maxDailyReloadMinor)
+    || policy.minimumBalanceMinor <= 0
     || policy.targetBalanceMinor <= policy.minimumBalanceMinor
     || policy.maxReloadMinor <= 0
     || policy.maxDailyReloadMinor < policy.maxReloadMinor
@@ -68,4 +69,29 @@ export function planSideShiftAutoReload(input: SideShiftAutoReloadPlanInput): Si
   const usdtCents = Math.floor((requestedMyrMinor / 100 / rate) * 100 + 1e-9);
   if (!Number.isSafeInteger(usdtCents) || usdtCents < 100) return { eligible: false, reason: "USDT_AMOUNT_BELOW_MINIMUM" };
   return { eligible: true, requestedMyrMinor, requestedUsdt: (usdtCents / 100).toFixed(2) };
+}
+
+export function isPublicIpAddress(value: string) {
+  const ip = value.trim().toLowerCase();
+  if (ip.includes(".")) {
+    const parts = ip.split(".");
+    if (parts.length !== 4 || !parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255)) return false;
+    const a = Number(parts[0] ?? -1);
+    const b = Number(parts[1] ?? -1);
+    const c = Number(parts[2] ?? -1);
+    return a !== 0 && a !== 10 && a !== 127 && a < 224
+      && !(a === 169 && b === 254)
+      && !(a === 172 && b >= 16 && b <= 31)
+      && !(a === 192 && b === 168)
+      && !(a === 100 && b >= 64 && b <= 127)
+      && !(a === 192 && b === 0 && (c === 0 || c === 2))
+      && !(a === 198 && (b === 18 || b === 19 || b === 51))
+      && !(a === 203 && b === 0);
+  }
+  if (!ip.includes(":") || !/^[0-9a-f:]+$/.test(ip) || ip === "::" || ip === "::1") return false;
+  const first = ip.split(":").find(Boolean);
+  if (!first || first.length > 4) return false;
+  const firstHextet = Number.parseInt(first, 16);
+  return Number.isFinite(firstHextet) && firstHextet >= 0x2000 && firstHextet <= 0x3fff
+    && !ip.startsWith("2001:db8:");
 }

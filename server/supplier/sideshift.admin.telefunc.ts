@@ -15,7 +15,7 @@ import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
-import { validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
+import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -109,15 +109,16 @@ export const onSaveSideShiftAutoReloadPolicy = telefuncAction(async (input: {
     } catch {
       appError("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
     }
-  } else if (![policy.minimumBalanceMinor, policy.targetBalanceMinor, policy.maxReloadMinor, policy.maxDailyReloadMinor, policy.cooldownMinutes].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+  } else if (![policy.minimumBalanceMinor, policy.targetBalanceMinor, policy.maxReloadMinor, policy.maxDailyReloadMinor, policy.cooldownMinutes].every((value) => Number.isSafeInteger(value) && value >= 0)
+    || policy.targetBalanceMinor < policy.minimumBalanceMinor
+    || policy.maxDailyReloadMinor < policy.maxReloadMinor) {
     appError("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
   }
   if (policy.enabled) {
     const runtime = context.env ?? {};
     const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
     const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
-    const ipValid = userIp.includes(":") ? /^[0-9a-f:]+$/i.test(userIp) : userIp.split(".").length === 4 && userIp.split(".").every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-    if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !ipValid) {
+    if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !isPublicIpAddress(userIp)) {
       appError("SIDESHIFT_AUTO_RELOAD_RUNTIME_NOT_READY");
     }
     const readiness = await canAutoFundSideShift(runtime, payoutWallet);
@@ -452,7 +453,6 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
     updatedAt: new Date(),
     notes: "Manual MetaMask transaction hash supplied by admin; awaiting independent on-chain recipient, token and amount verification.",
   }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
-  await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "SIDESHIFT_EVM_WALLET_TRANSFER_HASH_ATTACHED",
@@ -650,6 +650,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     completedAt: now,
     errorCode: null,
   }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "SIDESHIFT_MOOGOLD_RELOAD_RECONCILED",

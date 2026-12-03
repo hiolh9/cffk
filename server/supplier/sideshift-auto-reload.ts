@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, ne, not } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
@@ -11,21 +11,12 @@ import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
-import { planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
+import { isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
 
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
-
-function isIpAddress(value: string) {
-  const ip = value.trim();
-  if (ip.includes(".")) {
-    const parts = ip.split(".");
-    return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) >= 0 && Number(part) <= 255);
-  }
-  return ip.includes(":") && /^[0-9a-f:]+$/i.test(ip);
-}
 
 function businessDateMyr(now: Date) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
@@ -46,16 +37,18 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   if (!policy.updatedBy) return { triggered: 0, skipped: "POLICY_ACTOR_MISSING" };
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
-  if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !isIpAddress(userIp)) {
+  if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !isPublicIpAddress(userIp)) {
     return { triggered: 0, skipped: "AUTOMATION_CONFIGURATION_INCOMPLETE" as const };
   }
   const readiness = await canAutoFundSideShift(runtime, payoutWallet);
   if (!readiness.enabled) return { triggered: 0, skipped: readiness.reason || "TURNKEY_NOT_READY" };
-  const [account] = await db.select().from(supplierAccount).where(and(
+  const accounts = await db.select().from(supplierAccount).where(and(
     eq(supplierAccount.provider, "moogold"),
     eq(supplierAccount.enabled, true),
-  )).orderBy(desc(supplierAccount.updatedAt)).limit(1);
-  if (!account || account.currency.toUpperCase() !== "MYR") return { triggered: 0, skipped: "MOOGOLD_MYR_ACCOUNT_NOT_FOUND" };
+  ));
+  if (accounts.length !== 1) return { triggered: 0, skipped: "AUTO_RELOAD_REQUIRES_EXACTLY_ONE_ENABLED_MOOGOLD_ACCOUNT" };
+  const account = accounts[0]!;
+  if (account.currency.toUpperCase() !== "MYR") return { triggered: 0, skipped: "MOOGOLD_MYR_ACCOUNT_NOT_FOUND" };
   const adapter = await createSupplierAdapterFromAccount(account);
   if (!(adapter instanceof MoogoldAdapter)) return { triggered: 0, skipped: "MOOGOLD_ADAPTER_REQUIRED" };
   const before = await adapter.testConnection();
@@ -69,16 +62,44 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     return { triggered: 0, skipped: "USDT_MYR_RATE_ABOVE_CONFIGURED_CEILING" };
   }
   const businessDate = businessDateMyr(now);
+  await db.update(sideShiftAutoReloadClaim).set({
+    status: "FAILED",
+    errorCode: "AUTO_RELOAD_CLAIM_STALE_WITHOUT_RELOAD",
+    updatedAt: now,
+  }).where(and(
+    eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
+    eq(sideShiftAutoReloadClaim.status, "CLAIMED"),
+    isNull(sideShiftAutoReloadClaim.reloadId),
+    lt(sideShiftAutoReloadClaim.createdAt, new Date(now.getTime() - 10 * 60_000)),
+  ));
   const [latestClaim] = await db.select().from(sideShiftAutoReloadClaim)
     .where(eq(sideShiftAutoReloadClaim.supplierAccountId, account.id))
     .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(1);
+  const [latestReload] = await db.select({ createdAt: sideShiftSupplierReload.createdAt }).from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.supplierAccountId, account.id))
+    .orderBy(desc(sideShiftSupplierReload.createdAt)).limit(1);
   const claimsToday = await db.select().from(sideShiftAutoReloadClaim).where(and(
     eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
     eq(sideShiftAutoReloadClaim.businessDate, businessDate),
     ne(sideShiftAutoReloadClaim.status, "FAILED"),
     ne(sideShiftAutoReloadClaim.status, "CANCELLED"),
   ));
-  const dailyCommittedMinor = claimsToday.reduce((sum, claim) => sum + claim.requestedMyrMinor, 0);
+  const autoReloadIds = new Set(claimsToday.map((claim) => claim.reloadId).filter((id): id is string => Boolean(id)));
+  const dayStart = new Date(businessDate + "T00:00:00+08:00");
+  const reloadsToday = await db.select().from(sideShiftSupplierReload).where(and(
+    eq(sideShiftSupplierReload.supplierAccountId, account.id),
+    gte(sideShiftSupplierReload.createdAt, dayStart),
+    not(inArray(sideShiftSupplierReload.status, ["FAILED", "REFUNDED", "EXPIRED"])),
+  ));
+  const manualCommittedMinor = reloadsToday.filter((reload) => !autoReloadIds.has(reload.reloadId)).reduce((sum, reload) => {
+    const estimated = Number(reload.estimatedCreditMyr);
+    if (Number.isFinite(estimated) && estimated > 0) return sum + Math.round(estimated * 100);
+    const settleAmount = Number(reload.settleAmount);
+    if (Number.isFinite(settleAmount) && settleAmount > 0) return sum + Math.round(settleAmount * fx.rate * 100);
+    return sum + policy.maxReloadMinor;
+  }, 0);
+  const dailyCommittedMinor = claimsToday.reduce((sum, claim) => sum + claim.requestedMyrMinor, 0) + manualCommittedMinor;
+  const lastActivityAt = Math.max(latestClaim?.createdAt.getTime() ?? 0, latestReload?.createdAt.getTime() ?? 0) || null;
   const activeClaim = claimsToday.some((claim) => ACTIVE_CLAIM_STATUSES.includes(claim.status as typeof ACTIVE_CLAIM_STATUSES[number]));
   const [activeReload] = await db.select({ reloadId: sideShiftSupplierReload.reloadId }).from(sideShiftSupplierReload).where(and(
     eq(sideShiftSupplierReload.supplierAccountId, account.id),
@@ -96,7 +117,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     },
     currentBalanceMinor,
     dailyCommittedMinor,
-    lastClaimAt: latestClaim?.createdAt.getTime() ?? null,
+    lastClaimAt: lastActivityAt,
     now: now.getTime(),
     hasActiveClaim: activeClaim || Boolean(activeReload),
   });
@@ -137,7 +158,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   if (!sourceCandidates.length) return { triggered: 0, skipped: "SIDESHIFT_NO_FUNDED_STABLECOIN_SOURCE_WITH_GAS" };
 
   const claimId = "SSAR-" + crypto.randomUUID();
-  const idempotencyKey = "MOOGOLD:" + account.id + ":" + businessDate + ":" + currentBalanceMinor + ":" + plan.requestedMyrMinor;
+  const idempotencyKey = "MOOGOLD:" + account.id + ":" + businessDate + ":" + currentBalanceMinor + ":" + plan.requestedMyrMinor + ":" + (lastActivityAt ?? "FIRST");
   const claim = await database.prepare(`
     INSERT INTO sideShiftAutoReloadClaim
       (claimId, supplierAccountId, businessDate, idempotencyKey, requestedMyrMinor, requestedUsdt, status, createdAt, updatedAt)
@@ -146,6 +167,22 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       COALESCE((
         SELECT SUM(requestedMyrMinor) FROM sideShiftAutoReloadClaim
         WHERE supplierAccountId = ? AND businessDate = ? AND status NOT IN ('FAILED', 'CANCELLED')
+      ), 0)
+      + COALESCE((
+        SELECT SUM(
+          CASE
+            WHEN estimatedCreditMyr IS NOT NULL AND estimatedCreditMyr > 0 THEN CAST(ROUND(estimatedCreditMyr * 100) AS INTEGER)
+            WHEN settleAmount IS NOT NULL AND CAST(settleAmount AS REAL) > 0 THEN CAST(ROUND(CAST(settleAmount AS REAL) * ? * 100) AS INTEGER)
+            ELSE ?
+          END
+        )
+        FROM sideShiftSupplierReload r
+        WHERE r.supplierAccountId = ? AND r.createdAt >= ?
+          AND r.status NOT IN ('FAILED', 'REFUNDED', 'EXPIRED')
+          AND NOT EXISTS (
+            SELECT 1 FROM sideShiftAutoReloadClaim c
+            WHERE c.reloadId = r.reloadId AND c.businessDate = ?
+          )
       ), 0) + ? <= ?
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftAutoReloadClaim
@@ -158,8 +195,8 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     ON CONFLICT(idempotencyKey) DO NOTHING
   `).bind(
     claimId, account.id, businessDate, idempotencyKey, plan.requestedMyrMinor, plan.requestedUsdt, now.getTime(), now.getTime(),
-    account.id, businessDate, plan.requestedMyrMinor, policy.maxDailyReloadMinor,
-    account.id, account.id,
+    account.id, businessDate, fx.rate, policy.maxReloadMinor, account.id, dayStart.getTime(), businessDate,
+    plan.requestedMyrMinor, policy.maxDailyReloadMinor, account.id, account.id,
   ).run();
   if ((claim.meta?.changes ?? 0) !== 1) return { triggered: 0, skipped: "AUTO_RELOAD_BUDGET_OR_IDEMPOTENCY_CLAIMED" };
 
@@ -237,11 +274,11 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       updatedAt: new Date(),
     }).where(eq(sideShiftAutoReloadClaim.claimId, claimId));
     await writeAuditLog(database, {
-      actorUserId: policy.updatedBy,
+      actorUserId: null,
       action: "SIDESHIFT_MOOGOLD_AUTO_RELOAD_CREATED",
       entityType: "sideShiftSupplierReload",
       entityId: reloadId,
-      after: { claimId, requestedMyrMinor: plan.requestedMyrMinor, requestedUsdt: moogoldReload.requestedAmount, shiftId: shift.id, sourceAccountId, transferStatus },
+      after: { policyOwnerUserId: policy.updatedBy, claimId, requestedMyrMinor: plan.requestedMyrMinor, requestedUsdt: moogoldReload.requestedAmount, shiftId: shift.id, sourceAccountId, transferStatus },
       note: "Opt-in MYR threshold policy created a fixed SideShift reload under the configured single/daily caps and cooldown.",
     });
     return { triggered: 1, reloadId, claimId, transferStatus };
@@ -265,11 +302,11 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       }).onConflictDoNothing();
     }
     await writeAuditLog(database, {
-      actorUserId: policy.updatedBy,
+      actorUserId: null,
       action: "SIDESHIFT_MOOGOLD_AUTO_RELOAD_FAILED",
       entityType: "sideShiftAutoReloadClaim",
       entityId: claimId,
-      after: { reloadId, moogoldOrderId, errorCode },
+      after: { policyOwnerUserId: policy.updatedBy, reloadId, moogoldOrderId, errorCode },
       note: "Automatic reload failed closed; no wallet transfer was authorized by this execution.",
     });
     return { triggered: 0, failed: true, errorCode };

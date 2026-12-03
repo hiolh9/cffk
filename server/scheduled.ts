@@ -141,7 +141,10 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     attemptedTasks += 1;
     try {
       sideShiftAutoReload = await processSideShiftAutoMooGoldReload(database, runtime, now);
-      if (sideShiftAutoReload.failed) failures.push(`MooGold 自动补充失败: ${sideShiftAutoReload.errorCode ?? "UNKNOWN"}`);
+      if (sideShiftAutoReload.failed) {
+        failedTasks += 1;
+        failures.push(`MooGold 自动补充失败: ${sideShiftAutoReload.errorCode ?? "UNKNOWN"}`);
+      }
     } catch (cause) {
       failedTasks += 1;
       failures.push(`MooGold 自动补充: ${errorMessage(cause)}`);

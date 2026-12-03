@@ -139,7 +139,7 @@
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <p class="text-sm font-semibold">MooGold 自动补充余额策略（默认关闭）</p>
-            <p class="text-xs text-muted-foreground">每 5 分钟检查一次实时 MYR 余额。低于最低余额时，按目标余额计算 USDT；单笔上限、每日上限和冷却时间均在服务器端强制执行。</p>
+            <p class="text-xs text-muted-foreground">每 5 分钟检查一次实时 MYR 余额。仅当恰好有一个启用的 MooGold 供应商账户时运行；低于最低余额时按目标余额计算 USDT，单笔上限、每日上限和冷却时间均在服务器端强制执行。</p>
           </div>
           <label class="flex items-center gap-2 text-sm font-medium">
             <input v-model="autoReloadPolicy.enabled" type="checkbox" />
@@ -154,7 +154,8 @@
           <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
-        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP，并通过 step-up 验证；缺少任一条件时不会自动创建充值订单。</p>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并通过 step-up 验证；缺少任一条件、存在多个启用的 MooGold 账户或没有足够 EVM 稳定币/Gas 时不会自动创建充值订单。</p>
+        <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
         <div class="flex flex-wrap items-center gap-2">
           <Button size="sm" :disabled="sideShiftPolicySaving" @click="saveSideShiftAutoReloadPolicy">{{ sideShiftPolicySaving ? "保存中..." : "保存自动补充策略" }}</Button>
           <span class="text-xs text-muted-foreground">策略修改会写入管理员审计记录；默认关闭，不会因部署而自动启用。</span>

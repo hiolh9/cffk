@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+import { isPublicIpAddress, planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
 
 const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
@@ -33,4 +33,22 @@ test("refuses exhausted daily budget and invalid FX ceiling", () => {
 test("refuses an automatic top-up smaller than one USDT", () => {
   const tinyPolicy = { ...policy, minimumBalanceMinor: 1, targetBalanceMinor: 2, maxReloadMinor: 1, maxDailyReloadMinor: 1 };
   assert.equal(planSideShiftAutoReload({ ...base, policy: tinyPolicy, currentBalanceMinor: 0 }).reason, "USDT_AMOUNT_BELOW_MINIMUM");
+});
+
+
+test("requires a positive minimum balance threshold when enabled", () => {
+  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, minimumBalanceMinor: 0 }), /POLICY_INVALID/);
+});
+
+test("refuses an automatic top-up smaller than one USDT", () => {
+  const tinyPolicy = { ...policy, minimumBalanceMinor: 1, targetBalanceMinor: 2, maxReloadMinor: 1, maxDailyReloadMinor: 1 };
+  assert.equal(planSideShiftAutoReload({ ...base, policy: tinyPolicy, currentBalanceMinor: 0 }).reason, "USDT_AMOUNT_BELOW_MINIMUM");
+});
+
+test("accepts only public IPv4 and global-unicast IPv6 addresses for scheduled SideShift user IP", () => {
+  assert.equal(isPublicIpAddress("2600:1900:4040:11ff::"), true);
+  assert.equal(isPublicIpAddress("8.8.8.8"), true);
+  assert.equal(isPublicIpAddress("192.168.1.10"), false);
+  assert.equal(isPublicIpAddress("127.0.0.1"), false);
+  assert.equal(isPublicIpAddress("fe80::1"), false);
 });

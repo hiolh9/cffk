@@ -17,3 +17,6 @@ BETTER_AUTH_SECRET=
 
 # Stable public IP passed to SideShift for scheduled automatic reloads (required only if enabling auto-reload).
 # SIDESHIFT_AUTOMATION_USER_IP=
+
+# Maximum native EVM gas cost per automated SideShift transfer, valued in MYR.
+# SIDESHIFT_AUTO_MAX_GAS_FEE_MYR=
