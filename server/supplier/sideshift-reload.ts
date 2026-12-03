@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
@@ -51,7 +51,13 @@ export async function processPendingSideShiftReloads(
   ));
   const rows = await db.select().from(sideShiftSupplierReload)
     .where(or(
-      inArray(sideShiftSupplierReload.status, [...POLLABLE]),
+      and(
+        inArray(sideShiftSupplierReload.status, [...POLLABLE]),
+        or(
+          ne(sideShiftSupplierReload.status, "SETTLED_PENDING_CONFIRMATION"),
+          inArray(sideShiftSupplierReload.supplierCreditStatus, ["PENDING", "VERIFYING"]),
+        ),
+      ),
       eq(sideShiftSupplierReload.walletTransferStatus, "BROADCAST"),
     ))
     .orderBy(desc(sideShiftSupplierReload.createdAt))
