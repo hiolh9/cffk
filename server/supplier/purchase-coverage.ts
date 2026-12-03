@@ -15,11 +15,11 @@ export function resolveSupplierPurchaseCost(input: {
 }): SupplierPurchaseQuote | null {
   if (!Number.isSafeInteger(input.quantity) || input.quantity < 1) return null;
   const unitCostMinor = input.quote?.unitCostMinor ?? input.fallbackUnitCostMinor;
-  if (!/^(0|[1-9]\\d*)$/.test(unitCostMinor)) return null;
+  if (!/^(0|[1-9]\d*)$/.test(unitCostMinor)) return null;
 
   const totalCostMinor = input.quote?.totalCostMinor
     ?? (BigInt(unitCostMinor) * BigInt(input.quantity)).toString();
-  if (!/^(0|[1-9]\\d*)$/.test(totalCostMinor)) return null;
+  if (!/^(0|[1-9]\d*)$/.test(totalCostMinor)) return null;
 
   return { unitCostMinor, totalCostMinor };
 }
@@ -47,18 +47,18 @@ export function getSupplierPurchaseCoverageFailure(input: {
   bindingMaxCostMinor: string;
   accountMaxOrderCostMinor: string | null;
 }): SupplierPurchaseCoverageFailure | null {
-  const minorValues = [
-    input.balanceMinor,
-    input.reserveBalanceMinor,
+  const balanceValues = [input.balanceMinor, input.reserveBalanceMinor];
+  if (balanceValues.some((value) => !/^(0|[1-9]\d*)$/.test(value))) {
+    return "SUPPLIER_BALANCE_INVALID";
+  }
+  const costValues = [
     input.unitCostMinor,
     input.totalCostMinor,
     input.bindingMaxCostMinor,
     ...(input.accountMaxOrderCostMinor === null ? [] : [input.accountMaxOrderCostMinor]),
   ];
-  if (minorValues.some((value) => !/^(0|[1-9]\\d*)$/.test(value))) {
-    return input.balanceMinor === "" || input.reserveBalanceMinor === ""
-      ? "SUPPLIER_BALANCE_INVALID"
-      : "SUPPLIER_LIVE_QUOTE_INVALID";
+  if (costValues.some((value) => !/^(0|[1-9]\d*)$/.test(value))) {
+    return "SUPPLIER_LIVE_QUOTE_INVALID";
   }
   if (input.accountCurrency.trim().toUpperCase() !== input.balanceCurrency.trim().toUpperCase()) {
     return "SUPPLIER_BALANCE_CURRENCY_MISMATCH";

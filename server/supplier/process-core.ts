@@ -51,13 +51,10 @@ function isBusinessQuoteFailure(code: string) {
     "supplier_balance_insufficient",
     "supplier_balance_currency_mismatch",
     "supplier_balance_invalid",
+    "supplier_cost_limit_exceeded",
     "supplier_live_quote_invalid",
     "supplier_live_quote_exceeds_limit",
   ].includes(code);
-}
-
-function isNonNegativeMinor(value: string) {
-  return /^(0|[1-9]\d*)$/.test(value);
 }
 
 async function chooseAccount(db: ReturnType<typeof createDrizzleDb>, binding: typeof supplierBinding.$inferSelect, excludedAccountId?: string | null) {
