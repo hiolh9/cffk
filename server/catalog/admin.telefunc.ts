@@ -475,6 +475,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
   seoTitleEn?: string | null;
   seoDescriptionEn?: string | null;
   purchaseNote?: string;
+  buyerFormJson?: string | null;
   status: ProductStatus;
   sort: number;
   skus: SupplierPresentationSkuInput[];
@@ -482,6 +483,22 @@ async function internalOnSaveSupplierProductPresentation(input: {
   const { db } = getAdminDb();
   if (!input || typeof input !== "object" || !Number.isInteger(input.id) || input.id < 1) appError("PRODUCT_ID_INVALID");
   if (!productStatusSet.has(input.status) || !Array.isArray(input.skus) || !input.skus.length) appError("PRODUCT_INPUT_INVALID");
+  if (input.buyerFormJson !== undefined && input.buyerFormJson !== null && typeof input.buyerFormJson !== "string") {
+    appError("BUYER_FORM_JSON_INVALID");
+  }
+  const buyerFormRaw = input.buyerFormJson?.trim() ?? "";
+  if (buyerFormRaw.length > 20_000) appError("BUYER_FORM_JSON_INVALID");
+  if (buyerFormRaw) {
+    try {
+      JSON.parse(buyerFormRaw);
+    } catch {
+      appError("BUYER_FORM_JSON_INVALID");
+    }
+  }
+  const buyerFormJson = input.buyerFormJson === undefined
+    ? undefined
+    : normalizeBuyerFormForSave(buyerFormRaw || null);
+
   const [current] = await db.select({ id: productV2.id }).from(productV2).where(eq(productV2.id, input.id)).limit(1);
   if (!current) appError("PRODUCT_NOT_FOUND");
   const currentSkus = await db.select({ id: productSku.id, fulfillmentSource: productSku.fulfillmentSource, deliveryType: productSku.deliveryType }).from(productSku).where(eq(productSku.productId, input.id));
@@ -526,6 +543,7 @@ async function internalOnSaveSupplierProductPresentation(input: {
     seoTitleEn: optionalText(input.seoTitleEn, 120, "PRODUCT_SEO_TITLE_EN_INVALID"),
     seoDescriptionEn: optionalText(input.seoDescriptionEn, 320, "PRODUCT_SEO_DESCRIPTION_EN_INVALID"),
     purchaseNote: optionalText(input.purchaseNote, 2_000, "PRODUCT_PURCHASE_NOTE_INVALID"),
+    ...(buyerFormJson === undefined ? {} : { buyerFormJson }),
     status: savedProductStatus,
     sort: nonNegativeInteger(input.sort, "PRODUCT_SORT_INVALID"),
     updatedAt: now,
