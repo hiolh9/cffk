@@ -193,7 +193,7 @@
       <StorefrontFooter />
     </div>
     <!-- 手机端底部固定结算栏：按钮内含价格，通过 form 属性提交上面的表单 -->
-    <div class="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-3 pt-2.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom))] lg:hidden>
+    <div class="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background px-3 pt-2.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom))] lg:hidden">
       <Button type="submit" form="product-checkout-form" class="h-12 w-full rounded-xl text-[15px] font-semibold tabular-nums shadow-none" :disabled="submitDisabled">{{ mobileSubmitLabel }}</Button>
     </div>
     <Dialog :open="Boolean(previewImage)" @update:open="(open) => { if (!open) previewImage = null; }">
