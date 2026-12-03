@@ -72,6 +72,7 @@ export async function verifyMooGoldTronUsdtSettlement(
   url.searchParams.set("only_confirmed", "true");
   url.searchParams.set("limit", "200");
   url.searchParams.set("contract_address", TRON_USDT_CONTRACT);
+  url.searchParams.set("only_to", "true");
   if (input.minTimestamp && Number.isFinite(input.minTimestamp.getTime())) url.searchParams.set("min_timestamp", String(input.minTimestamp.getTime() - 5 * 60_000));
   const headers = new Headers({ accept: "application/json" });
   const apiKey = String(runtime.TRONGRID_API_KEY ?? "").trim();
@@ -82,7 +83,8 @@ export async function verifyMooGoldTronUsdtSettlement(
     const response = await fetch(url, { headers, redirect: "error", signal: controller.signal });
     if (response.status === 429) throw new Error("SIDESHIFT_TRONGRID_RATE_LIMITED");
     if (!response.ok) throw new Error(`SIDESHIFT_TRONGRID_HTTP_${response.status}`);
-    const payload = await response.json() as { data?: unknown };
+    const payload = await response.json() as { success?: unknown; data?: unknown };
+    if (payload.success !== true) throw new Error("SIDESHIFT_TRONGRID_RESPONSE_UNSUCCESSFUL");
     return parseConfirmedTronUsdtTransfer(payload.data, input);
   } finally { clearTimeout(timeout); }
 }
