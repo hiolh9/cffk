@@ -281,7 +281,7 @@ export async function submitSideShiftEvmDeposit(
 
   // Claim before calling the remote signer. A timeout must never trigger an automatic second signature.
   const claim = await database.prepare(
-    "UPDATE sideShiftSupplierReload SET walletTransferStatus = 'SIGNING', walletTransferAttemptedAt = ?, walletTransferErrorCode = NULL, updatedAt = ? WHERE reloadId = ? AND walletTransferStatus = 'NOT_SENT' AND walletTransferHash IS NULL",
+    "UPDATE sideShiftSupplierReload SET walletTransferStatus = 'SIGNING', walletTransferAttemptedAt = ?, walletTransferErrorCode = NULL, updatedAt = ? WHERE reloadId = ? AND walletTransferStatus IN ('NOT_SENT', 'MANUAL_REQUIRED') AND walletTransferHash IS NULL",
   ).bind(now.getTime(), now.getTime(), reloadId).run();
   if ((claim.meta?.changes ?? 0) !== 1) throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
 
