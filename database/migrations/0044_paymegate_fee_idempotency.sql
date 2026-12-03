@@ -1,4 +1,4 @@
--- Prevent overlapping scheduled reconciliation runs from posting a Paymegate fee twice.
+-- Prevent concurrent scheduled runs from posting the same Paymegate fee journal twice.
 CREATE UNIQUE INDEX acctDigitalAssetEvent_paymegate_fee_unique
 ON acctDigitalAssetEvent(externalRef)
 WHERE eventType = char(70,69,69)

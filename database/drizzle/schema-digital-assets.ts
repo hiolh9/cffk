@@ -53,6 +53,8 @@ export const acctDigitalAssetEvent = sqliteTable(
     index("acctDigitalAssetEvent_txhash_idx").on(table.txHash),
     uniqueIndex("acctDigitalAssetEvent_paymegate_fee_unique").on(table.externalRef)
       .where(sql.raw("eventType = char(70,69,69) AND substr(externalRef, 1, 14) = char(80,65,89,77,69,71,65,84,69,95,70,69,69,58)")),
+    uniqueIndex("acctDigitalAssetEvent_paymegate_fee_unique").on(table.externalRef)
+      .where(sql.raw("eventType = char(70,69,69) AND substr(externalRef, 1, 14) = char(80,65,89,77,69,71,65,84,69,95,70,69,69,58)")),
   ],
 );
 
