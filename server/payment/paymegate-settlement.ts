@@ -3,29 +3,104 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
-import { createDigitalAssetEvent } from "@/server/accounting/digital-assets";
+import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/accounting/digital-assets";
 import { ensureGatewayClearingAccount } from "@/server/accounting/accounts";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getEnabledPaymentProvider } from "./config";
 import { getProviderDefinition } from "./registry";
 
-export const BASE_USDC_CONTRACT = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-const BASE_CHAIN_ID = "0x2105";
-const USDC_SCALE = 1_000_000n;
+const BINANCE_MARKET_DATA_ORIGIN = "https://data-api.binance.vision";
 
 type RpcLog = { address?: unknown; topics?: unknown; data?: unknown };
-type RpcReceipt = {
-  status?: unknown;
-  blockNumber?: unknown;
-  logs?: unknown;
-};
+type RpcReceipt = { status?: unknown; blockNumber?: unknown; logs?: unknown };
 type RpcBlock = { timestamp?: unknown };
+type RpcTransaction = { from?: unknown; to?: unknown; value?: unknown; blockNumber?: unknown };
 
-export type BaseUsdcTransfer = {
+export type EvmChainDefinition = {
+  network: string;
+  label: string;
+  chainId: string;
+  rpcUrls: string[];
+  stablecoins: Array<{ symbol: "USDC" | "USDT"; contract: string; decimals: number }>;
+  nativeAsset: { symbol: "ETH" | "BNB" | "POL" | "AVAX"; marketPair: string } | null;
+};
+
+export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
+  {
+    network: "ETHEREUM", label: "Ethereum", chainId: "0x1",
+    rpcUrls: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
+      { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
+  },
+  {
+    network: "BASE", label: "Base", chainId: "0x2105",
+    rpcUrls: ["https://mainnet.base.org", "https://base-rpc.publicnode.com"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 },
+      { symbol: "USDT", contract: "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
+  },
+  {
+    network: "ARBITRUM", label: "Arbitrum One", chainId: "0xa4b1",
+    rpcUrls: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 },
+      { symbol: "USDT", contract: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
+  },
+  {
+    network: "OPTIMISM", label: "Optimism", chainId: "0xa",
+    rpcUrls: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", decimals: 6 },
+      { symbol: "USDT", contract: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
+  },
+  {
+    network: "POLYGON", label: "Polygon", chainId: "0x89",
+    rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
+      { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aabcae04b58e8f", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "POL", marketPair: "POLUSDT" },
+  },
+  {
+    network: "BSC", label: "BNB Smart Chain", chainId: "0x38",
+    rpcUrls: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18 },
+      { symbol: "USDT", contract: "0x55d398326f99059ff775485246999027b3197955", decimals: 18 },
+    ],
+    nativeAsset: { symbol: "BNB", marketPair: "BNBUSDT" },
+  },
+  {
+    network: "AVALANCHE", label: "Avalanche C-Chain", chainId: "0xa86a",
+    rpcUrls: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"],
+    stablecoins: [
+      { symbol: "USDC", contract: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", decimals: 6 },
+      { symbol: "USDT", contract: "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7", decimals: 6 },
+    ],
+    nativeAsset: { symbol: "AVAX", marketPair: "AVAXUSDT" },
+  },
+];
+
+type EvmRpcContext = EvmChainDefinition & { rpcUrl: string };
+export type ParsedEvmPayout = {
+  assetSymbol: string;
   quantity: string;
   sender: string;
   blockNumber: string;
+  contractAddress: string | null;
+  valuation: "USD_PEG" | "BINANCE_1M";
+  marketPair?: string;
 };
 
 function isHex(value: unknown, bytes: number) {
@@ -36,54 +111,98 @@ function isEvmAddress(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
-function formatUsdc(micros: bigint) {
-  const whole = micros / USDC_SCALE;
-  const fraction = (micros % USDC_SCALE).toString().padStart(6, "0").replace(/0+$/, "");
+function formatUnits(value: bigint, decimals: number) {
+  const scale = 10n ** BigInt(decimals);
+  const whole = value / scale;
+  const fraction = (value % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
-function parseUsdcMicros(value: string): bigint | null {
-  const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(value.trim());
+function parseUnits(value: string, decimals: number): bigint | null {
+  const match = /^(\d{1,24})(?:\.(\d+))?$/.exec(value.trim());
   if (!match) return null;
-  return BigInt(match[1]!) * USDC_SCALE + BigInt((match[2] ?? "").padEnd(6, "0") || "0");
+  const fraction = match[2] ?? "";
+  if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
+  const padded = fraction.slice(0, decimals).padEnd(decimals, "0");
+  return BigInt(match[1]!) * (10n ** BigInt(decimals)) + BigInt(padded || "0");
 }
 
-/** Extract only native Circle USDC Transfer logs to the exact configured EVM wallet. */
-export function parseBaseUsdcTransferReceipt(receipt: RpcReceipt, walletAddress: string): BaseUsdcTransfer | null {
-  if (!isEvmAddress(walletAddress) || receipt.status !== "0x1" || typeof receipt.blockNumber !== "string" || !/^0x[0-9a-fA-F]+$/.test(receipt.blockNumber)) return null;
+function validBlockNumber(value: unknown): value is string {
+  return typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value);
+}
+
+function recipientTopic(walletAddress: string) {
+  return `0x${"0".repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
+}
+
+/** Parses only allow-listed USDC/USDT contracts and exact recipient Transfer logs. */
+export function parseEvmStablecoinTransferReceipt(
+  receipt: RpcReceipt,
+  walletAddress: string,
+  chain: EvmChainDefinition,
+): ParsedEvmPayout | null {
+  if (!isEvmAddress(walletAddress) || receipt.status !== "0x1" || !validBlockNumber(receipt.blockNumber)) return null;
   const logs = Array.isArray(receipt.logs) ? receipt.logs as RpcLog[] : [];
-  const wantedRecipientTopic = `0x${"0".repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
-  let total = 0n;
-  let sender = "";
+  const wantedRecipient = recipientTopic(walletAddress);
+  const matches: Array<{ token: EvmChainDefinition["stablecoins"][number]; amount: bigint; sender: string }> = [];
 
   for (const log of logs) {
-    if (typeof log.address !== "string" || log.address.toLowerCase() !== BASE_USDC_CONTRACT) continue;
-    if (!Array.isArray(log.topics) || log.topics.length < 3) continue;
+    const token = chain.stablecoins.find((item) => typeof log.address === "string" && item.contract === log.address.toLowerCase());
+    if (!token || !Array.isArray(log.topics) || log.topics.length < 3) continue;
     const topics = log.topics;
     if (typeof topics[0] !== "string" || topics[0].toLowerCase() !== TRANSFER_TOPIC) continue;
-    if (typeof topics[1] !== "string" || topics[1].length !== 66) continue;
-    if (typeof topics[2] !== "string" || topics[2].toLowerCase() !== wantedRecipientTopic) continue;
-    if (typeof log.data !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(log.data)) continue;
-
+    if (typeof topics[1] !== "string" || !isHex(topics[1], 32)) continue;
+    if (typeof topics[2] !== "string" || topics[2].toLowerCase() !== wantedRecipient) continue;
+    if (typeof log.data !== "string" || !isHex(log.data, 32)) continue;
     const amount = BigInt(log.data);
     if (amount <= 0n) continue;
-    const logSender = `0x${topics[1].slice(-40)}`.toLowerCase();
-    if (sender && sender !== logSender) return null;
-    total += amount;
-    sender = logSender;
+    matches.push({ token, amount, sender: `0x${topics[1].slice(-40)}`.toLowerCase() });
   }
 
-  if (total <= 0n || !sender) return null;
+  if (!matches.length) return null;
+  const contractSet = new Set(matches.map((item) => item.token.contract));
+  const senderSet = new Set(matches.map((item) => item.sender));
+  if (contractSet.size !== 1 || senderSet.size !== 1) return null;
+  const token = matches[0]!.token;
+  const total = matches.reduce((sum, item) => sum + item.amount, 0n);
+  if (total <= 0n) return null;
   return {
-    quantity: formatUsdc(total),
-    sender,
-    blockNumber: String(receipt.blockNumber).toLowerCase(),
+    assetSymbol: token.symbol,
+    quantity: formatUnits(total, token.decimals),
+    sender: matches[0]!.sender,
+    blockNumber: receipt.blockNumber.toLowerCase(),
+    contractAddress: token.contract,
+    valuation: "USD_PEG",
   };
 }
 
-async function baseRpc<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T> {
+/** Parses a direct native-coin transfer; internal calls and contract interactions are not treated as deposits. */
+export function parseEvmNativeTransfer(
+  transaction: RpcTransaction | null,
+  receipt: RpcReceipt,
+  walletAddress: string,
+  chain: EvmChainDefinition,
+): ParsedEvmPayout | null {
+  const nativeAsset = chain.nativeAsset;
+  if (!nativeAsset || !transaction || !isEvmAddress(walletAddress) || receipt.status !== "0x1" || !validBlockNumber(receipt.blockNumber)) return null;
+  if (!isEvmAddress(transaction.from) || !isEvmAddress(transaction.to) || transaction.to.toLowerCase() !== walletAddress.toLowerCase()) return null;
+  if (typeof transaction.value !== "string" || !/^0x[0-9a-fA-F]+$/.test(transaction.value)) return null;
+  const amount = BigInt(transaction.value);
+  if (amount <= 0n) return null;
+  return {
+    assetSymbol: nativeAsset.symbol,
+    quantity: formatUnits(amount, 18),
+    sender: transaction.from.toLowerCase(),
+    blockNumber: receipt.blockNumber.toLowerCase(),
+    contractAddress: null,
+    valuation: "BINANCE_1M",
+    marketPair: nativeAsset.marketPair,
+  };
+}
+
+async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Promise<T> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12_000);
+  const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
     const response = await fetch(rpcUrl, {
       method: "POST",
@@ -92,76 +211,214 @@ async function baseRpc<T>(rpcUrl: string, method: string, params: unknown[]): Pr
       redirect: "error",
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`PAYMEGATE_BASE_RPC_HTTP_${response.status}`);
+    if (!response.ok) throw new Error(`PAYMEGATE_EVM_RPC_HTTP_${response.status}`);
     const payload = await response.json() as { result?: T; error?: { code?: number; message?: string } };
-    if (payload.error || payload.result === undefined) {
-      throw new Error(`PAYMEGATE_BASE_RPC_${payload.error?.code ?? "INVALID_RESPONSE"}`);
+    if (payload.error || !Object.prototype.hasOwnProperty.call(payload, "result")) {
+      throw new Error(`PAYMEGATE_EVM_RPC_${payload.error?.code ?? "INVALID_RESPONSE"}`);
     }
-    return payload.result;
+    return payload.result as T;
   } finally {
     clearTimeout(timeout);
   }
 }
 
-async function inspectBaseUsdcTransfer(rpcUrl: string, txHash: string, walletAddress: string) {
-  if (!isHex(txHash, 32)) return null;
-  const chainId = await baseRpc<string>(rpcUrl, "eth_chainId", []);
-  if (chainId.toLowerCase() !== BASE_CHAIN_ID) return null;
-  const receipt = await baseRpc<RpcReceipt | null>(rpcUrl, "eth_getTransactionReceipt", [txHash]);
-  if (!receipt) return null;
-  const transfer = parseBaseUsdcTransferReceipt(receipt, walletAddress);
-  if (!transfer) return null;
-
-  let eventDate = new Date();
+function parseRpcOverrides(runtime: Record<string, unknown>) {
+  const raw = String(runtime.PAYMEGATE_EVM_RPC_URLS ?? "").trim();
+  if (!raw) return {} as Record<string, string>;
+  let value: unknown;
   try {
-    const block = await baseRpc<RpcBlock | null>(rpcUrl, "eth_getBlockByNumber", [transfer.blockNumber, false]);
-    if (block && typeof block.timestamp === "string" && /^0x[0-9a-fA-F]+$/.test(block.timestamp)) {
-      const timestampMs = Number(BigInt(block.timestamp)) * 1000;
-      if (Number.isSafeInteger(timestampMs) && timestampMs > 0) eventDate = new Date(timestampMs);
-    }
+    value = JSON.parse(raw);
   } catch {
-    // The confirmed receipt is sufficient evidence; use the Paymegate paid time fallback.
+    throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID_JSON");
   }
-  return { ...transfer, eventDate };
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+  const result: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const network = key.trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{2,24}$/.test(network) || typeof entry !== "string") throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+    let url: URL;
+    try {
+      url = new URL(entry);
+    } catch {
+      throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+    }
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+    result[network] = url.toString();
+  }
+  return result;
 }
 
-export async function reconcilePaymegateBaseUsdcSettlements(
+async function resolveAvailableEvmChains(runtime: Record<string, unknown>): Promise<EvmRpcContext[]> {
+  const overrides = parseRpcOverrides(runtime);
+  const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
+  if (baseRpc) {
+    let url: URL;
+    try { url = new URL(baseRpc); } catch { throw new Error("PAYMEGATE_BASE_RPC_URL_INVALID"); }
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("PAYMEGATE_BASE_RPC_URL_INVALID");
+    if (!overrides.BASE) overrides.BASE = url.toString();
+  }
+
+  return (await Promise.all(PAYMEGATE_EVM_CHAINS.map(async (chain) => {
+    const candidates = overrides[chain.network] ? [overrides[chain.network]!] : chain.rpcUrls;
+    for (const rpcUrl of candidates) {
+      try {
+        const actualChainId = await rpcCall<string>(rpcUrl, "eth_chainId", []);
+        if (actualChainId.toLowerCase() === chain.chainId) return { ...chain, rpcUrl };
+      } catch {
+        // Try the next public RPC for this chain.
+      }
+    }
+    return null;
+  }))).filter((item): item is EvmRpcContext => item !== null);
+}
+
+async function blockDate(rpcUrl: string, blockNumber: string, fallback: Date) {
+  try {
+    const block = await rpcCall<RpcBlock | null>(rpcUrl, "eth_getBlockByNumber", [blockNumber, false]);
+    if (block && typeof block.timestamp === "string" && /^0x[0-9a-fA-F]+$/.test(block.timestamp)) {
+      const timestampMs = Number(BigInt(block.timestamp)) * 1000;
+      if (Number.isSafeInteger(timestampMs) && timestampMs > 0) return new Date(timestampMs);
+    }
+  } catch {
+    // A successful receipt remains valid evidence; use the provider paid time as fallback.
+  }
+  return fallback;
+}
+
+async function inspectEvmPayout(chain: EvmRpcContext, txHash: string, walletAddress: string, fallbackDate: Date) {
+  const receipt = await rpcCall<RpcReceipt | null>(chain.rpcUrl, "eth_getTransactionReceipt", [txHash]);
+  if (!receipt) return null;
+  const stablecoin = parseEvmStablecoinTransferReceipt(receipt, walletAddress, chain);
+  let payout = stablecoin;
+  if (!payout) {
+    const transaction = await rpcCall<RpcTransaction | null>(chain.rpcUrl, "eth_getTransactionByHash", [txHash]);
+    payout = parseEvmNativeTransfer(transaction, receipt, walletAddress, chain);
+  }
+  if (!payout) return null;
+  const eventDate = await blockDate(chain.rpcUrl, payout.blockNumber, fallbackDate);
+  return { ...payout, network: chain.network, networkLabel: chain.label, chainId: chain.chainId, eventDate };
+}
+
+async function findEvmPayout(
+  chains: EvmRpcContext[],
+  txHash: string,
+  walletAddress: string,
+  fallbackDate: Date,
+) {
+  const matches = (await Promise.all(chains.map(async (chain) => {
+    try {
+      return await inspectEvmPayout(chain, txHash, walletAddress, fallbackDate);
+    } catch {
+      return null;
+    }
+  }))).filter((item): item is NonNullable<typeof item> => item !== null);
+  // A hash resolving to more than one allowed payout is ambiguous and must not be auto-booked.
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+function currencyMatches(reportedCurrency: string | undefined, assetSymbol: string) {
+  if (!reportedCurrency) return true;
+  const currency = reportedCurrency.trim().toUpperCase();
+  if (assetSymbol === "POL") return currency === "POL" || currency === "MATIC";
+  return currency === assetSymbol;
+}
+
+function reportedAmountMatches(reportedAmount: string | undefined, payout: ParsedEvmPayout) {
+  if (!reportedAmount) return true;
+  const config = payout.contractAddress
+    ? PAYMEGATE_EVM_CHAINS.flatMap((chain) => chain.stablecoins).find((item) => item.contract === payout.contractAddress)
+    : null;
+  const decimals = config?.decimals ?? 18;
+  const reported = parseUnits(reportedAmount, decimals);
+  const actual = parseUnits(payout.quantity, decimals);
+  return reported !== null && actual !== null && reported === actual;
+}
+
+const nativePriceCache = new Map<string, Promise<number | null>>();
+
+async function historicalNativeUsdPrice(pair: string, eventDate: Date): Promise<number | null> {
+  const minute = Math.floor(eventDate.getTime() / 60_000) * 60_000;
+  const cacheKey = `${pair}:${minute}`;
+  const cached = nativePriceCache.get(cacheKey);
+  if (cached) return cached;
+  const pending = (async () => {
+    const url = new URL("/api/v3/klines", BINANCE_MARKET_DATA_ORIGIN);
+    url.searchParams.set("symbol", pair);
+    url.searchParams.set("interval", "1m");
+    url.searchParams.set("startTime", String(minute));
+    url.searchParams.set("endTime", String(minute + 59_999));
+    url.searchParams.set("limit", "1");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "error", signal: controller.signal });
+      if (!response.ok) return null;
+      const rows = await response.json() as unknown;
+      if (!Array.isArray(rows) || !Array.isArray(rows[0]) || typeof rows[0][4] !== "string") return null;
+      const price = Number(rows[0][4]);
+      return Number.isFinite(price) && price > 0 ? price : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  })();
+  nativePriceCache.set(cacheKey, pending);
+  return pending;
+}
+
+async function getOrCreatePaymegateAssetAccount(
+  database: D1Database,
+  assetSymbol: string,
+  network: string,
+  networkLabel: string,
+  walletAddress: string,
+) {
+  const db = createDrizzleDb(database);
+  const where = and(
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.assetSymbol, assetSymbol),
+    eq(acctAccount.network, network),
+    eq(acctAccount.walletAddress, walletAddress),
+    eq(acctAccount.isActive, true),
+  );
+  const [existing] = await db.select().from(acctAccount).where(where).limit(1);
+  if (existing) return existing;
+  const created = await createDigitalAssetAccount(database, {
+    accountName: `Paymegate ${assetSymbol} (${networkLabel})`,
+    providerKey: "PAYMEGATE",
+    assetSymbol,
+    network,
+    walletAddress,
+    notes: "Automatically created for verified Custom EVM payout reconciliation.",
+    createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
+  });
+  const [account] = await db.select().from(acctAccount).where(eq(acctAccount.accountId, created.accountId)).limit(1);
+  if (!account) throw new Error("PAYMEGATE_EVM_ASSET_ACCOUNT_CREATE_FAILED");
+  return account;
+}
+
+export async function reconcilePaymegateEvmSettlements(
   database: D1Database,
   runtime: Record<string, unknown> = {},
   limit = 30,
   now = new Date(),
 ) {
-  const walletAddress = String(runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   if (!isEvmAddress(walletAddress)) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: false };
 
-  const rpcSetting = String(runtime.BASE_RPC_URL ?? "").trim();
-  const rpcUrl = rpcSetting || "https://mainnet.base.org";
-  let parsedRpc: URL;
-  try {
-    parsedRpc = new URL(rpcUrl);
-  } catch {
-    throw new Error("PAYMEGATE_BASE_RPC_URL_INVALID");
-  }
-  if (parsedRpc.protocol !== "https:") throw new Error("PAYMEGATE_BASE_RPC_URL_INVALID");
+  const chains = await resolveAvailableEvmChains(runtime);
+  if (!chains.length) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, reason: "PAYMEGATE_EVM_NO_RPC_AVAILABLE" };
 
   const db = createDrizzleDb(database);
-  const [assetAccount] = await db.select().from(acctAccount).where(and(
-    eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.providerKey, "PAYMEGATE"),
-    eq(acctAccount.assetSymbol, "USDC"),
-    eq(acctAccount.network, "BASE"),
-    eq(acctAccount.walletAddress, walletAddress),
-    eq(acctAccount.isActive, true),
-  )).limit(1);
-  if (!assetAccount) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, reason: "PAYMEGATE_BASE_USDC_ACCOUNT_MISSING" };
-
   const provider = await getEnabledPaymentProvider(database, "PAYMEGATE");
   const definition = provider && getProviderDefinition("PAYMEGATE");
   if (!provider || !definition) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, providerEnabled: false };
   const adapter = definition.createAdapter(JSON.parse(provider.configJson) as Record<string, unknown>);
   if (!adapter.query) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, providerEnabled: true };
 
-  // Retry recent provider payouts for up to two hours without rescanning the whole order history every five minutes.
+  // Re-check recent PAID orders for two hours so provider payout hashes can appear after the webhook.
   const cutoff = new Date(now.getTime() - 2 * 60 * 60_000);
   const candidates = await db.select({
     id: order.id,
@@ -190,18 +447,15 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         eq(paymentAttempt.provider, "PAYMEGATE"),
         eq(paymentAttempt.status, "PAID"),
       )).orderBy(desc(paymentAttempt.id)).limit(1);
-      if (!attempt?.paymentOrderNo) {
-        skipped += 1;
-        continue;
-      }
-      const [existing] = await db.select({ eventId: acctDigitalAssetEvent.eventId }).from(acctDigitalAssetEvent).where(and(
-        eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
-        eq(acctDigitalAssetEvent.externalRef, attempt.paymentOrderNo),
-      )).limit(1);
-      if (existing) {
-        skipped += 1;
-        continue;
-      }
+      if (!attempt?.paymentOrderNo) { skipped += 1; continue; }
+
+      const [existing] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+        .from(acctDigitalAssetEvent)
+        .where(and(
+          eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
+          eq(acctDigitalAssetEvent.externalRef, attempt.paymentOrderNo),
+        )).limit(1);
+      if (existing) { skipped += 1; continue; }
 
       scanned += 1;
       const result = await adapter.query({
@@ -210,79 +464,102 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         amount: candidate.amount,
         currency: candidate.currency,
       });
-      if (!result.verified || result.status !== "PAID" || !result.settlement) {
+      if (!result.verified || result.status !== "PAID" || !result.settlement || result.settlement.forced === true) {
         skipped += 1;
         continue;
       }
 
       const settlement = result.settlement;
-      if (settlement.forced === true || (settlement.receivedCurrency && settlement.receivedCurrency.toUpperCase() !== "USDC")) {
-        skipped += 1;
-        continue;
-      }
-      const reportedWallets = [settlement.receivingWallet, settlement.providerPayoutAddress].filter((value): value is string => Boolean(value));
+      const reportedWallets = [settlement.receivingWallet, settlement.providerPayoutAddress]
+        .filter((value): value is string => Boolean(value));
       const walletMatches = reportedWallets.some((value) => isEvmAddress(value) && value.toLowerCase() === walletAddress.toLowerCase());
       if (!reportedWallets.length || reportedWallets.some((value) => !isEvmAddress(value)) || !walletMatches) {
         skipped += 1;
         continue;
       }
+
       const txHash = String(settlement.providerTxOut ?? "").trim();
-      if (!isHex(txHash, 32)) {
+      if (!isHex(txHash, 32)) { skipped += 1; continue; }
+      const fallbackDate = settlement.paidAt && !Number.isNaN(Date.parse(settlement.paidAt))
+        ? new Date(settlement.paidAt)
+        : candidate.paidAt ?? candidate.createdAt;
+      const payout = await findEvmPayout(chains, txHash, walletAddress, fallbackDate);
+      if (!payout || !currencyMatches(settlement.receivedCurrency, payout.assetSymbol) || !reportedAmountMatches(settlement.receivedAmount, payout)) {
         skipped += 1;
         continue;
       }
 
-      const transfer = await inspectBaseUsdcTransfer(rpcUrl, txHash, walletAddress);
-      if (!transfer) {
-        // EVM wallet family is not a Base-network assertion. Keep unknown/other
-        // EVM networks out of the Base USDC ledger until a supported chain is proven.
+      const fx = await resolveTransactionFxRate(database, "USD", payout.eventDate.getTime());
+      const unitPriceUsd = payout.valuation === "USD_PEG"
+        ? 1
+        : await historicalNativeUsdPrice(payout.marketPair || "", payout.eventDate);
+      if (!unitPriceUsd || !Number.isFinite(unitPriceUsd) || unitPriceUsd <= 0) {
+        // Do not create a ledger value for volatile native assets without a timestamped market quote.
         skipped += 1;
+        console.warn("paymegate-evm-payout-price-unavailable", {
+          orderNo: candidate.orderNo,
+          asset: payout.assetSymbol,
+          network: payout.network,
+          txHash,
+        });
         continue;
       }
-      if (settlement.receivedAmount) {
-        const reportedMicros = parseUsdcMicros(settlement.receivedAmount);
-        const chainMicros = parseUsdcMicros(transfer.quantity);
-        if (reportedMicros === null || reportedMicros !== chainMicros) {
-          skipped += 1;
-          continue;
-        }
-      }
 
-      // The payout asset is USD-pegged USDC even when the customer order was AUD.
-      // Use the USD/MYR rate for the actual asset, never the customer's order currency.
-      const valuationDate = candidate.paidAt ?? candidate.createdAt;
-      const fx = await resolveTransactionFxRate(database, "USD", valuationDate.getTime());
-      const rate = fx.rate;
-      const quantity = Number(transfer.quantity);
-      if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("PAYMEGATE_BASE_USDC_AMOUNT_INVALID");
-      const valueMyr = Math.round(quantity * rate * 100) / 100;
-      if (!Number.isFinite(valueMyr) || valueMyr <= 0) throw new Error("PAYMEGATE_BASE_USDC_VALUE_INVALID");
+      const quantity = Number(payout.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("PAYMEGATE_EVM_PAYOUT_AMOUNT_INVALID");
+      const valueMyr = Math.round(quantity * unitPriceUsd * fx.rate * 100) / 100;
+      if (!Number.isFinite(valueMyr) || valueMyr <= 0) throw new Error("PAYMEGATE_EVM_PAYOUT_VALUE_INVALID");
 
+      const assetAccount = await getOrCreatePaymegateAssetAccount(
+        database,
+        payout.assetSymbol,
+        payout.network,
+        payout.networkLabel,
+        walletAddress,
+      );
       await createDigitalAssetEvent(database, {
-        eventDate: transfer.eventDate,
+        eventDate: payout.eventDate,
         eventType: "RECEIPT",
         destinationAccountId: assetAccount.accountId,
         counterAccountId: gatewayAccountId,
-        quantity: transfer.quantity,
+        quantity: payout.quantity,
         outputValueMyr: valueMyr,
         counterValueMyr: valueMyr,
         externalRef: attempt.paymentOrderNo,
         txHash,
-        counterpartyAddress: transfer.sender,
-        exchangeRateSource: `USDC/USD 1:1 × BNM monthly USD/MYR ${rate} (${fx.yearMonth}, ${fx.source})`,
+        counterpartyAddress: payout.sender,
+        exchangeRateSource: payout.valuation === "USD_PEG"
+          ? `${payout.assetSymbol}/USD 1:1 assumed × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`
+          : `${payout.assetSymbol}/USDT Binance 1-minute close ${unitPriceUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
         evidenceRef: candidate.orderNo,
-        notes: `Automatic Paymegate custom EVM payout reconciliation. Confirmed Circle native USDC transfer on Base for order ${candidate.orderNo}.`,
+        notes: [
+          "Automatic Paymegate Custom EVM payout reconciliation.",
+          `Verified chain ${payout.networkLabel} (chainId ${payout.chainId}).`,
+          payout.contractAddress ? `Allow-listed token contract ${payout.contractAddress}.` : "Direct native-coin transfer.",
+          "Payout destination matched the configured MetaMask EVM address.",
+        ].join(" "),
         createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
       });
       recorded += 1;
     } catch (cause) {
       failed += 1;
-      console.error("paymegate-base-usdc-reconciliation", {
+      console.error("paymegate-evm-settlement-reconciliation", {
         orderNo: candidate.orderNo,
         error: cause instanceof Error ? cause.message : String(cause),
       });
     }
   }
 
-  return { scanned, recorded, skipped, failed, configured: true, walletAddress };
+  return {
+    scanned,
+    recorded,
+    skipped,
+    failed,
+    configured: true,
+    walletAddress,
+    enabledNetworks: chains.map((chain) => chain.network),
+  };
 }
+
+/** Backward-compatible export for any callers using the old Base-only name. */
+export const reconcilePaymegateBaseUsdcSettlements = reconcilePaymegateEvmSettlements;
