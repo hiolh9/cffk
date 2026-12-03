@@ -361,7 +361,43 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
   return safeReloadRow(updated!);
 });
 
-export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
+export const onPreviewSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
+  const { database, db, context } = await requireAdminSecure();
+  const reloadId = String(input?.reloadId ?? "").trim();
+  if (!reloadId || reloadId.length > 128) appError("SIDESHIFT_RELOAD_NOT_FOUND");
+  const [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.shiftId || reload.status !== "SETTLED_PENDING_CONFIRMATION") appError("SIDESHIFT_RELOAD_NOT_READY");
+  if (reload.walletTransferStatus !== "CONFIRMED" || !reload.walletTransferHash) appError("SIDESHIFT_WALLET_TRANSFER_NOT_CONFIRMED");
+  const shift = await getSideShiftShift(context.env ?? {}, reload.shiftId);
+  if (shift.status !== "settled" || !shift.depositHash || !shift.settleHash) appError("SIDESHIFT_RELOAD_NOT_SETTLED");
+  if (
+    shift.settleCoin?.toUpperCase() !== "USDT"
+    || shift.settleNetwork?.toLowerCase() !== "tron"
+    || shift.settleAddress !== reload.moogoldPaymentAddress
+    || Number(shift.settleAmount) !== Number(reload.settleAmount)
+  ) appError("SIDESHIFT_SETTLEMENT_DETAILS_MISMATCH");
+  const [account] = await db.select().from(supplierAccount).where(eq(supplierAccount.id, reload.supplierAccountId)).limit(1);
+  if (!account || account.provider !== "moogold") appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  const balance = await adapter.testConnection();
+  const beforeMinor = Number(reload.supplierBalanceBeforeMinor ?? 0);
+  const afterMinor = Number(balance.balance.amountMinor);
+  if (balance.balance.currency !== "MYR" || !Number.isSafeInteger(afterMinor) || afterMinor <= beforeMinor) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
+  return {
+    reloadId,
+    currency: "MYR",
+    beforeMinor,
+    afterMinor,
+    creditedMinor: afterMinor - beforeMinor,
+    beforeMyr: beforeMinor / 100,
+    afterMyr: afterMinor / 100,
+    creditedMyr: (afterMinor - beforeMinor) / 100,
+    checkedAt: new Date().toISOString(),
+  };
+});
+
+export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string; expectedBalanceAfterMinor: number }) => {
   const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const reloadId = String(input?.reloadId ?? "").trim();
@@ -404,6 +440,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   const after = await adapter.testConnection();
   const beforeMinor = Number(reload.supplierBalanceBeforeMinor ?? 0);
   const creditedMinor = after.balance.amountMinor - beforeMinor;
+  if (!Number.isSafeInteger(input.expectedBalanceAfterMinor) || after.balance.currency !== "MYR" || after.balance.amountMinor !== input.expectedBalanceAfterMinor) appError("SIDESHIFT_MOOGOLD_BALANCE_CHANGED_RECHECK_REQUIRED");
   if (!Number.isFinite(creditedMinor)) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
 
   const [assetAccount] = await db.select().from(acctAccount).where(and(
