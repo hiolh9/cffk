@@ -12,7 +12,7 @@ import {
 import { createTestDatabase } from "../helpers/sqlite-d1";
 
 function createAccountingTables(sqlite: ReturnType<typeof createTestDatabase>["sqlite"]) {
-  sqlite.run("CREATE TABLE acctAccount (accountId TEXT PRIMARY KEY NOT NULL, accountType TEXT NOT NULL, accountName TEXT NOT NULL, providerKey TEXT, assetSymbol TEXT, network TEXT, walletAddress TEXT, currency TEXT NOT NULL DEFAULT 'MYR', openingBalanceMyr REAL NOT NULL DEFAULT 0, openingBalanceDate INTEGER, isSystem INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, notes TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)");
+  sqlite.run("CREATE TABLE acctAccount (accountId TEXT PRIMARY KEY NOT NULL, accountType TEXT NOT NULL, accountName TEXT NOT NULL, providerKey TEXT, assetSymbol TEXT, network TEXT, walletAddress TEXT, tokenContractAddress TEXT, currency TEXT NOT NULL DEFAULT 'MYR', openingBalanceMyr REAL NOT NULL DEFAULT 0, openingBalanceDate INTEGER, isSystem INTEGER NOT NULL DEFAULT 0, isActive INTEGER NOT NULL DEFAULT 1, notes TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)");
   sqlite.run("CREATE TABLE acctJournalEntry (entryId TEXT PRIMARY KEY NOT NULL, entryDate INTEGER NOT NULL, sourceType TEXT NOT NULL, sourceId TEXT NOT NULL, description TEXT NOT NULL, createdAt INTEGER NOT NULL, createdBy TEXT)");
   sqlite.run("CREATE UNIQUE INDEX acctJournalEntry_source_unique ON acctJournalEntry(sourceType, sourceId)");
   sqlite.run("CREATE TABLE acctJournalLine (lineId INTEGER PRIMARY KEY AUTOINCREMENT, entryId TEXT NOT NULL, accountId TEXT NOT NULL, debitMyr REAL NOT NULL DEFAULT 0, creditMyr REAL NOT NULL DEFAULT 0, memo TEXT)");
