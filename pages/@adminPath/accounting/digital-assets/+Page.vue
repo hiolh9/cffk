@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">创建固定汇率订单：Paymegate Base USDC → SideShift → MooGold 动态 TRON 地址（USDT-TRC20）。系统自动轮询状态；供应商余额确认后才记账。</p>
+          <p class="mt-1 text-xs text-muted-foreground">选择已由 Paymegate 到账并核实的任意支持 EVM 资产；系统根据币种、网络及代币合约匹配 SideShift 固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -131,10 +131,20 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate Base 钱包地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">重要：目前已自动化报价、创建兑换单、状态轮询与会计入账，但 Base USDC 的链上转出还没有自动签名。</p>
-        <p class="mt-1">创建后，需从 Paymegate 配置的 Base 钱包向下面的 SideShift 存款地址发送显示的精确 USDC 数量。固定报价约 15 分钟失效；必须使用 Base 网络，并且钱包仍需有少量 ETH 支付 Base Gas。不要转入 MooGold 的 TRON 地址，也不要超时补转。</p>
+        <p class="font-semibold">自动兑换链路已支持多种 EVM 资产；钱包自动签名与链上转出尚未启用，系统不会在没有安全签名器的情况下擅自转账。</p>
+        <p class="mt-1">创建后会显示 SideShift 实际要求的来源网络、币种、精确金额和存款地址。固定报价约 15 分钟失效；来源网络需要有对应原生 Gas。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
       </div>
-      <div class="grid gap-3 md:grid-cols-3">
+      <div class="grid gap-3 md:grid-cols-4">
+        <div class="grid gap-1">
+          <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
+          <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="">选择已到账资产</option>
+            <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
+              {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
+            </option>
+          </select>
+          <p v-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "原生币" }}</p>
+        </div>
         <div class="grid gap-1">
           <label class="text-xs font-medium">MooGold 供应商账户</label>
           <select v-model="sideShiftForm.supplierAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
@@ -155,7 +165,7 @@
       <div v-if="sideShiftRows.length" class="overflow-x-auto">
         <table class="w-full min-w-[900px] text-xs">
           <thead class="text-left text-muted-foreground">
-            <tr><th class="py-2">创建时间</th><th>MooGold 订单</th><th>SideShift 状态</th><th>存入 USDC (Base)</th><th>目标 USDT (TRON)</th><th>交易凭证</th><th>操作</th></tr>
+            <tr><th class="py-2">创建时间</th><th>MooGold 订单</th><th>SideShift 状态</th><th>来源资产 → SideShift</th><th>目标 USDT (TRON)</th><th>交易凭证</th><th>操作</th></tr>
           </thead>
           <tbody>
             <tr v-for="r in sideShiftRows" :key="r.reloadId" class="border-t align-top">
@@ -167,9 +177,12 @@
                 <div v-if="r.errorCode" class="max-w-[220px] break-words text-destructive">{{ r.errorCode }}</div>
               </td>
               <td>
-                <div class="font-semibold">{{ r.depositAmount || "—" }} USDC</div>
+                <div class="font-semibold">{{ r.depositAmount || "—" }} {{ r.depositCoin || "—" }} / {{ r.depositNetwork || "—" }}</div>
+                <div v-if="r.depositTokenContractAddress" class="max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositTokenContractAddress }}</div>
+                <div v-if="r.walletTransferStatus" class="text-muted-foreground">钱包转账：{{ r.walletTransferStatus }}</div>
+                <div v-if="r.walletTransferHash" class="break-all font-mono">钱包 Tx: {{ r.walletTransferHash }}</div>
                 <div class="mt-1 max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositAddress || "地址未返回" }}</div>
-                <Button v-if="r.depositAddress" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAddress)">复制 Base 地址</Button>
+                <Button v-if="r.depositAddress" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAddress)">复制 SideShift 存款地址</Button>
                 <Button v-if="r.depositAmount" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAmount)">复制精确金额</Button>
                 <div v-if="r.expiresAt" class="mt-1 text-muted-foreground">到期：{{ new Date(r.expiresAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</div>
               </td>
@@ -178,7 +191,8 @@
                 <div class="max-w-[220px] break-all font-mono text-muted-foreground">{{ r.moogoldPaymentAddress }}</div>
               </td>
               <td>
-                <div v-if="r.depositHash">Base: <span class="font-mono">{{ r.depositHash }}</span></div>
+                <div v-if="r.walletTransferHash">钱包转账: <span class="font-mono">{{ r.walletTransferHash }}</span></div>
+                <div v-if="r.depositHash">SideShift sweep: <span class="font-mono">{{ r.depositHash }}</span></div>
                 <div v-if="r.settleHash">TRON: <span class="font-mono">{{ r.settleHash }}</span></div>
                 <span v-if="!r.depositHash && !r.settleHash">—</span>
               </td>
@@ -251,12 +265,20 @@ const eventForm = reactive({
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
 const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
-type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
+type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; sourceAssetCostMyr:number|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
 const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
-const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "" });
+const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "" });
+const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
+  account.providerKey === "PAYMEGATE"
+  && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
+  && account.assetSymbol
+  && account.network
+  && Number(account.balanceQuantity) > 0
+  && account.network !== "TRON"
+));
 const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
 
@@ -286,6 +308,7 @@ async function load() {
     moogoldAccounts.value = (suppliers.items || []).filter((a: { id: string; name: string; provider: string; enabled: boolean }) => a.provider === "moogold" && a.enabled).map((a: { id: string; name: string }) => ({ id: a.id, name: a.name }));
     if (!reloadForm.supplierAccountId && moogoldAccounts.value.length) reloadForm.supplierAccountId = moogoldAccounts.value[0]!.id;
     if (!sideShiftForm.supplierAccountId && moogoldAccounts.value.length) sideShiftForm.supplierAccountId = moogoldAccounts.value[0]!.id;
+    if (!sideShiftForm.sourceAssetAccountId && paymegateEvmAssetAccounts.value.length) sideShiftForm.sourceAssetAccountId = paymegateEvmAssetAccounts.value[0]!.accountId;
     await loadSideShiftReloads();
   } catch (e) { toast.error(userErrorMessage(e, "读取数字资产账本失败")); }
   finally { loading.value = false; }
@@ -323,14 +346,14 @@ function sideShiftStatusLabel(status: string) {
 }
 
 async function createSideShiftReload() {
-  if (!sideShiftForm.supplierAccountId || !sideShiftForm.amountUsdt.trim()) {
-    toast.error("请选择 MooGold 账户并填写目标 USDT 金额");
+  if (!sideShiftForm.supplierAccountId || !sideShiftForm.sourceAssetAccountId || !sideShiftForm.amountUsdt.trim()) {
+    toast.error("请选择 MooGold 账户、EVM 来源资产并填写目标 USDT 金额");
     return;
   }
   sideShiftCreating.value = true;
   try {
     await runTelefunc(() => onCreateSideShiftMooGoldReload({ ...sideShiftForm }));
-    toast.success("SideShift 固定兑换订单已创建；请按页面显示的 Base USDC 地址和精确金额操作");
+    toast.success("SideShift 固定兑换订单已创建；来源网络和币种按你选中的 EVM 资产自动匹配");
     await loadSideShiftReloads();
   } catch (e) {
     toast.error(userErrorMessage(e, "创建 SideShift 充值订单失败"));
@@ -340,7 +363,7 @@ async function createSideShiftReload() {
 }
 
 async function confirmSideShiftCredit(reloadId: string) {
-  if (!window.confirm("请先确认 SideShift 状态为 settled，并确认 MooGold 余额已实际增加。确定后系统会消耗 Base USDC FIFO 成本，并入账供应商预付款。")) return;
+  if (!window.confirm("请先确认 SideShift 状态为 settled，并确认 MooGold 余额已实际增加。确定后系统会消耗对应 EVM 来源资产的 FIFO 成本，并入账供应商预付款。")) return;
   sideShiftConfirmingId.value = reloadId;
   try {
     const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId }));
