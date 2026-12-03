@@ -132,7 +132,8 @@
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
         <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT；否则后台会要求你从 MetaMask 手动转账并附上交易 Hash。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
-        <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
+        <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
+        <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
       <div class="grid gap-3 md:grid-cols-4">
         <div class="grid gap-1">
