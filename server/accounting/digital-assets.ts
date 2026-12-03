@@ -75,16 +75,18 @@ function assertFiatQuantityPrecision(account: AccountRow, quantity: bigint) {
 
 export async function createDigitalAssetAccount(
   database: D1Database,
-  input: { accountName: string; providerKey: string; assetSymbol: string; network: string; walletAddress?: string | null; notes?: string | null; createdBy?: string | null },
+  input: { accountName: string; providerKey: string; assetSymbol: string; network: string; walletAddress?: string | null; tokenContractAddress?: string | null; notes?: string | null; createdBy?: string | null },
 ) {
   const accountName = input.accountName.trim();
   const providerKey = input.providerKey.trim().toUpperCase();
   const assetSymbol = validateSymbol(input.assetSymbol);
   const network = validateNetwork(input.network);
   const walletAddress = input.walletAddress?.trim() || null;
+  const tokenContractAddress = input.tokenContractAddress?.trim().toLowerCase() || null;
   if (!accountName || accountName.length > 100) throw new Error("DIGITAL_ASSET_ACCOUNT_NAME_INVALID");
   if (!["PAYMEGATE", "METAMASK", "TRONLINK", "LUNO", "MOOGOLD", "OTHER"].includes(providerKey)) throw new Error("DIGITAL_ASSET_PROVIDER_INVALID");
   if (walletAddress && walletAddress.length > 200) throw new Error("DIGITAL_ASSET_ADDRESS_INVALID");
+  if (tokenContractAddress && !/^0x[0-9a-f]{40}$/.test(tokenContractAddress)) throw new Error("DIGITAL_ASSET_TOKEN_CONTRACT_INVALID");
   if (assetSymbol === "MYR" && network !== "FIAT") throw new Error("DIGITAL_ASSET_FIAT_NETWORK_INVALID");
 
   const db = createDrizzleDb(database);
@@ -98,6 +100,7 @@ export async function createDigitalAssetAccount(
     assetSymbol,
     network,
     walletAddress,
+    tokenContractAddress,
     currency: "MYR",
     openingBalanceMyr: 0,
     isSystem: false,
@@ -106,7 +109,7 @@ export async function createDigitalAssetAccount(
     createdAt: now,
     updatedAt: now,
   });
-  return { accountId, accountName, providerKey, assetSymbol, network, walletAddress };
+  return { accountId, accountName, providerKey, assetSymbol, network, walletAddress, tokenContractAddress };
 }
 
 async function getDigitalAccount(db: ReturnType<typeof createDrizzleDb>, id: string | null | undefined) {
@@ -337,8 +340,10 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_PREPAYMENT_VALUE_REQUIRED");
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
-    const isDirectBaseUsdcRoute = assetSymbol.toUpperCase() === "USDC" && network.toUpperCase() === "BASE";
-    if (isDirectBaseUsdcRoute) {
+    const hasExchangeOutput = Boolean(input.outputAssetSymbol || input.outputNetwork || input.outputQuantity);
+    if (hasExchangeOutput) {
+      // SideShift may convert any supported EVM source asset/network into the
+      // exact USDT-TRC20 amount requested by MooGold's one-time reload order.
       const outputAssetSymbol = validateSymbol(input.outputAssetSymbol ?? "");
       const outputNetwork = validateNetwork(input.outputNetwork ?? "");
       if (
@@ -605,6 +610,7 @@ export async function listDigitalAssetLedger(database: D1Database) {
       assetSymbol: account.assetSymbol,
       network: account.network,
       walletAddress: account.walletAddress,
+      tokenContractAddress: account.tokenContractAddress,
       notes: account.notes,
       balanceQuantity: formatDigitalAssetQuantity(balance.units),
       balanceMyr: fromCents(amountCents(Math.abs(balance.valueMyr))) * Math.sign(balance.valueMyr),
