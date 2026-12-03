@@ -417,8 +417,8 @@ export async function reconcilePaymegateEvmSettlements(
   const adapter = definition.createAdapter(JSON.parse(provider.configJson) as Record<string, unknown>);
   if (!adapter.query) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, providerEnabled: true };
 
-  // Re-check recent PAID orders for two hours so provider payout hashes can appear after the webhook.
-  const cutoff = new Date(now.getTime() - 2 * 60 * 60_000);
+  // Re-check PAID orders for 30 days so both late provider payout hashes and failed fee postings can be retried.
+  const cutoff = new Date(now.getTime() - 30 * 24 * 60 * 60_000);
   const candidates = await db.select({
     id: order.id,
     orderNo: order.orderNo,
@@ -457,6 +457,14 @@ export async function reconcilePaymegateEvmSettlements(
           eq(acctDigitalAssetEvent.externalRef, attempt.paymentOrderNo),
         )).limit(1);
       const receiptAlreadyRecorded = Boolean(existing);
+      const feeExternalRef = "PAYMEGATE_FEE:" + attempt.paymentOrderNo;
+      const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+        .from(acctDigitalAssetEvent)
+        .where(and(
+          eq(acctDigitalAssetEvent.eventType, "FEE"),
+          eq(acctDigitalAssetEvent.externalRef, feeExternalRef),
+        )).limit(1);
+      if (receiptAlreadyRecorded && existingFee) { skipped += 1; continue; }
 
       scanned += 1;
       const result = await adapter.query({
@@ -562,13 +570,6 @@ export async function reconcilePaymegateEvmSettlements(
         recorded += 1;
       }
 
-      const feeExternalRef = "PAYMEGATE_FEE:" + attempt.paymentOrderNo;
-      const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
-        .from(acctDigitalAssetEvent)
-        .where(and(
-          eq(acctDigitalAssetEvent.eventType, "FEE"),
-          eq(acctDigitalAssetEvent.externalRef, feeExternalRef),
-        )).limit(1);
       if (!existingFee) {
         const orderFx = await resolveTransactionFxRate(database, candidate.currency, (candidate.paidAt ?? candidate.createdAt).getTime());
         const feeMyr = calculatePaymegateSettlementFeeMyr(candidate.amount, orderFx.rate, valueMyr);
