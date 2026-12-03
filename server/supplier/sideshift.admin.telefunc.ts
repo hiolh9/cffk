@@ -24,6 +24,16 @@ function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
     moogoldPaymentAddress: row.moogoldPaymentAddress,
     moogoldAmount: row.moogoldAmount,
     walletCurrency: row.walletCurrency,
+    depositAssetAccountId: row.depositAssetAccountId,
+    depositCoin: row.depositCoin,
+    depositNetwork: row.depositNetwork,
+    depositTokenContractAddress: row.depositTokenContractAddress,
+    walletTransferHash: row.walletTransferHash,
+    walletTransferStatus: row.walletTransferStatus,
+    walletTransferFeeQuantity: row.walletTransferFeeQuantity,
+    walletTransferFeeAsset: row.walletTransferFeeAsset,
+    walletTransferFeeMyr: row.walletTransferFeeMyr,
+    sourceAssetCostMyr: row.sourceAssetCostMyr,
     shiftId: row.shiftId,
     status: row.status,
     sideShiftStatus: row.sideShiftStatus,
@@ -67,21 +77,36 @@ export const onCheckSideShiftReadiness = telefuncAction(async () => {
   return {
     configured: true,
     createShiftAllowed: permissions.createShift,
-    baseToTronPair: "USDC / base → USDT / tron",
+    supportedDepositChains: ["ethereum", "base", "arbitrum", "optimism", "polygon", "bsc", "avax"],
+    settleRoute: "USDT / tron (TRC20)",
   };
 });
 
-export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string }) => {
+export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string; sourceAssetAccountId: string }) => {
   const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const supplierAccountId = String(input?.supplierAccountId ?? "").trim();
   const amountUsdt = String(input?.amountUsdt ?? "").trim();
-  if (!supplierAccountId || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
+  const sourceAssetAccountId = String(input?.sourceAssetAccountId ?? "").trim();
+  if (!supplierAccountId || !sourceAssetAccountId || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
     appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   }
   const runtime = context.env ?? {};
   if (!context.clientIp) appError("SIDESHIFT_USER_IP_REQUIRED");
   const sideShiftConfig = getSideShiftConfig(runtime);
+  const payoutWalletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  if (!/^0x[0-9a-f]{40}$/i.test(payoutWalletAddress)) appError("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+
+  const [sourceAssetAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, sourceAssetAccountId),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.walletAddress, payoutWalletAddress),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!sourceAssetAccount || !sourceAssetAccount.assetSymbol || !sourceAssetAccount.network) {
+    appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
+  }
 
   const [account] = await db.select().from(supplierAccount).where(and(
     eq(supplierAccount.id, supplierAccountId),
@@ -115,11 +140,16 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   }
 
   try {
-    const { quote, shift } = await createSideShiftFixedReload(runtime, {
+    const { quote, shift, route } = await createSideShiftFixedReload(runtime, {
       settleAmount: reload.requestedAmount,
       settleAddress: reload.paymentAddress,
       userIp: context.clientIp,
       externalId: reloadId,
+      source: {
+        assetSymbol: sourceAssetAccount.assetSymbol!,
+        network: sourceAssetAccount.network!,
+        tokenContractAddress: sourceAssetAccount.tokenContractAddress,
+      },
     });
     const now = new Date();
     await db.insert(sideShiftSupplierReload).values({
@@ -129,6 +159,11 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       moogoldPaymentAddress: reload.paymentAddress,
       moogoldAmount: reload.amount,
       walletCurrency: reload.walletCurrency,
+      depositAssetAccountId: sourceAssetAccount.accountId,
+      depositCoin: route.depositAssetSymbol,
+      depositNetwork: route.depositNetwork,
+      depositTokenContractAddress: route.depositTokenContractAddress,
+      walletTransferStatus: "NOT_SENT",
       shiftId: shift.id,
       quoteId: quote.id,
       status: shift.status === "waiting" ? "WAITING_DEPOSIT" : "PENDING",
@@ -146,29 +181,8 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       fxRateToMyr,
       createdAt: now,
       updatedAt: now,
-      notes: "Fixed SideShift USDC/Base → USDT/TRON. USDC transfer has not been broadcast by Sparkpay.",
+      notes: `Fixed SideShift ${route.depositAssetSymbol}/${route.depositNetwork} → USDT/TRON. The wallet transfer is not yet signed or broadcast.`,
     });
-    const [baseAssetAccount] = await db.select({ accountId: acctAccount.accountId })
-      .from(acctAccount)
-      .where(and(
-        eq(acctAccount.accountType, "DIGITAL_ASSET"),
-        eq(acctAccount.providerKey, "PAYMEGATE"),
-        eq(acctAccount.assetSymbol, "USDC"),
-        eq(acctAccount.network, "BASE"),
-        eq(acctAccount.walletAddress, sideShiftConfig.refundAddress),
-        eq(acctAccount.isActive, true),
-      )).limit(1);
-    if (!baseAssetAccount) {
-      await createDigitalAssetAccount(database, {
-        accountName: "Paymegate Base USDC",
-        providerKey: "PAYMEGATE",
-        assetSymbol: "USDC",
-        network: "BASE",
-        walletAddress: sideShiftConfig.refundAddress,
-        notes: "Paymegate card settlement wallet; Base USDC. Record on-chain receipts before consuming funds for SideShift reloads.",
-        createdBy: adminUserId,
-      });
-    }
     await writeAuditLog(database, {
       actorUserId: adminUserId,
       action: "SIDESHIFT_MOOGOLD_RELOAD_CREATED",
@@ -188,8 +202,9 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     });
     return {
       ...safeReloadRow((await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1))[0]!),
-      baseWalletAddress: sideShiftConfig.refundAddress,
-      requiresManualBaseTransfer: true,
+      sourceWalletAddress: payoutWalletAddress,
+      requiresManualTransfer: true,
+      transferStatus: "NOT_SENT",
     };
   } catch (cause) {
     const now = new Date();
@@ -207,7 +222,11 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       fxRateToMyr,
       createdAt: now,
       updatedAt: now,
-      notes: "MooGold reload request was created, but the SideShift shift could not be created. Do not pay the MooGold address.",
+      depositAssetAccountId: sourceAssetAccount.accountId,
+      depositCoin: sourceAssetAccount.assetSymbol,
+      depositNetwork: sourceAssetAccount.network,
+      depositTokenContractAddress: sourceAssetAccount.tokenContractAddress,
+      notes: "MooGold reload request was created, but the SideShift shift could not be created. Do not transfer funds to any address.",
     }).onConflictDoNothing();
     await writeAuditLog(database, {
       actorUserId: adminUserId,
@@ -265,17 +284,25 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   const creditedMinor = after.balance.amountMinor - beforeMinor;
   if (!Number.isFinite(creditedMinor)) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
 
-  const [assetAccount] = await db.select({ accountId: acctAccount.accountId })
-    .from(acctAccount)
-    .where(and(
-      eq(acctAccount.accountType, "DIGITAL_ASSET"),
-      eq(acctAccount.providerKey, "PAYMEGATE"),
-      eq(acctAccount.assetSymbol, "USDC"),
-      eq(acctAccount.network, "BASE"),
-      eq(acctAccount.walletAddress, reload.refundAddress ?? ""),
-      eq(acctAccount.isActive, true),
-    )).limit(1);
-  if (!assetAccount) appError("SIDESHIFT_BASE_USDC_ACCOUNT_MISSING");
+  const [assetAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, reload.depositAssetAccountId ?? ""),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!assetAccount || !assetAccount.assetSymbol || !assetAccount.network) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISSING");
+  if (
+    assetAccount.assetSymbol !== reload.depositCoin
+    || assetAccount.network.toLowerCase() !== String(reload.depositNetwork ?? "").toLowerCase()
+    || (assetAccount.tokenContractAddress?.toLowerCase() ?? null) !== (reload.depositTokenContractAddress?.toLowerCase() ?? null)
+  ) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
+  if (
+    supplierShift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
+    || supplierShift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
+    || supplierShift.settleCoin?.toUpperCase() !== "USDT"
+    || supplierShift.settleNetwork?.toLowerCase() !== "tron"
+    || supplierShift.settleAddress !== reload.moogoldPaymentAddress
+    || Number(supplierShift.settleAmount) !== Number(reload.settleAmount)
+  ) appError("SIDESHIFT_SETTLEMENT_DETAILS_MISMATCH");
 
   const depositQuantity = String(reload.depositAmount ?? "");
   const settledQuantity = String(reload.settleAmount ?? "");
@@ -288,14 +315,14 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   let event: Omit<Awaited<ReturnType<typeof createDigitalAssetEvent>>, "alreadyRecorded"> & { alreadyRecorded: boolean };
   if (existingEvent) {
     const matches = existingEvent.sourceAccountId === assetAccount.accountId
-      && existingEvent.assetSymbol === "USDC"
-      && existingEvent.network === "BASE"
+      && existingEvent.assetSymbol === assetAccount.assetSymbol
+      && existingEvent.network === assetAccount.network
       && existingEvent.quantity === depositQuantity
       && existingEvent.outputAssetSymbol === "USDT"
       && existingEvent.outputNetwork === "TRON"
       && existingEvent.outputQuantity === settledQuantity
       && existingEvent.externalRef === reload.shiftId
-      && existingEvent.txHash === supplierShift.depositHash
+      && existingEvent.txHash === (reload.walletTransferHash || supplierShift.depositHash)
       && Boolean(existingEvent.journalEntryId);
     if (!matches || Number(existingEvent.outputValueMyr) <= 0) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
     event = {
@@ -322,11 +349,11 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       supplierKey: "moogold",
       supplierReference: reload.moogoldOrderId,
       externalRef: reload.shiftId,
-      txHash: supplierShift.depositHash,
+      txHash: reload.walletTransferHash || supplierShift.depositHash,
       counterpartyAddress: reload.depositAddress,
       exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
       evidenceRef: supplierShift.settleHash,
-      notes: `SideShift settled ${reload.depositAmount} USDC/Base → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}.`,
+      notes: `SideShift settled ${reload.depositAmount} ${reload.depositCoin}/${reload.depositNetwork} → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}. SideShift sweep hash: ${supplierShift.depositHash}.`,
       createdBy: adminUserId,
     });
   }
