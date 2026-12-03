@@ -161,7 +161,8 @@ export async function reconcilePaymegateBaseUsdcSettlements(
   const adapter = definition.createAdapter(JSON.parse(provider.configJson) as Record<string, unknown>);
   if (!adapter.query) return { scanned: 0, recorded: 0, skipped: 0, failed: 0, configured: true, providerEnabled: true };
 
-  const cutoff = new Date(now.getTime() - 45 * 24 * 60 * 60_000);
+  // Retry recent provider payouts for up to two hours without rescanning the whole order history every five minutes.
+  const cutoff = new Date(now.getTime() - 2 * 60 * 60_000);
   const candidates = await db.select({
     id: order.id,
     orderNo: order.orderNo,
