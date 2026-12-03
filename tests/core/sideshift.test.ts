@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { createSideShiftFixedReload } from "../../server/supplier/sideshift";
+import { createSideShiftFixedReload, resolveSideShiftDepositRoute } from "../../server/supplier/sideshift";
 
 const runtime = {
   SIDESHIFT_ACCOUNT_SECRET: "legacy-test-secret",
@@ -26,12 +26,12 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
     calls.push({ url: url.pathname, request });
     if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
     if (url.pathname === "/api/v2/coins") return jsonResponse([
-      { coin: "USDC", networks: ["base"], depositVariableOnly: false, depositOffline: false },
+      { coin: "USDC", networks: ["base"], tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } }, depositVariableOnly: false, depositOffline: false },
       { coin: "USDT", networks: ["tron"], settleVariableOnly: false, settleOffline: false },
     ]);
     if (url.pathname === "/api/v2/quotes") return jsonResponse({
       id: "quote-123",
-      depositCoin: "USDC",
+      depositCoin: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       depositNetwork: "base",
       settleCoin: "USDT",
       settleNetwork: "tron",
@@ -66,10 +66,13 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
       settleAddress: "T1111111111111111111111111111111111",
       userIp: "203.0.113.10",
       externalId: "SSR-test-1",
+      source: { assetSymbol: "USDC", network: "BASE", tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
     });
     assert.equal(result.quote.id, "quote-123");
     assert.equal(result.shift.id, "shift-12345678");
     assert.equal(result.shift.depositAddress, "0x2222222222222222222222222222222222222222");
+    assert.equal(result.route.depositAssetSymbol, "USDC");
+    assert.equal(result.route.depositTokenContractAddress, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
     assert.deepEqual(calls.map((call) => call.url), [
       "/api/v2/permissions",
       "/api/v2/coins",
@@ -105,7 +108,7 @@ test("SideShift refuses a fixed quote if Base deposit network is variable-only",
     const url = new URL(request.url);
     if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
     if (url.pathname === "/api/v2/coins") return jsonResponse([
-      { coin: "USDC", networks: ["base"], depositVariableOnly: ["base"], depositOffline: false },
+      { coin: "USDC", networks: ["base"], tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } }, depositVariableOnly: ["base"], depositOffline: false },
       { coin: "USDT", networks: ["tron"], settleVariableOnly: false, settleOffline: false },
     ]);
     return jsonResponse({ error: { code: "UNEXPECTED", message: "Should not create quote" } }, 500);
@@ -119,9 +122,71 @@ test("SideShift refuses a fixed quote if Base deposit network is variable-only",
         userIp: "203.0.113.10",
         externalId: "SSR-test-2",
       }),
-      /SIDESHIFT_BASE_USDC_TO_TRON_USDT_FIXED_UNAVAILABLE/,
+      /SIDESHIFT_FIXED_ROUTE_UNAVAILABLE/,
     );
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("SideShift resolves BSC USDT only when the exact token contract and decimals match live tokenDetails", () => {
+  const coins = [
+    {
+      coin: "USDT",
+      networks: ["bsc", "tron"],
+      tokenDetails: {
+        bsc: { contractAddress: "0x55d398326f99059ff775485246999027b3197955", decimals: 18 },
+        tron: { contractAddress: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", decimals: 6 },
+      },
+      depositVariableOnly: false,
+      settleVariableOnly: false,
+    },
+  ];
+  const route = resolveSideShiftDepositRoute(coins, {
+    assetSymbol: "USDT",
+    network: "BSC",
+    tokenContractAddress: "0x55d398326f99059ff775485246999027b3197955",
+  });
+  assert.deepEqual(route, {
+    depositCoin: "0x55d398326f99059ff775485246999027b3197955",
+    depositNetwork: "bsc",
+    depositAssetSymbol: "USDT",
+    depositTokenContractAddress: "0x55d398326f99059ff775485246999027b3197955",
+    depositDecimals: 18,
+    settleCoin: "USDT",
+    settleNetwork: "tron",
+  });
+  assert.throws(() => resolveSideShiftDepositRoute(coins, {
+    assetSymbol: "USDT",
+    network: "BSC",
+    tokenContractAddress: "0x1111111111111111111111111111111111111111",
+  }), /SIDESHIFT_SOURCE_TOKEN_CONTRACT_UNSUPPORTED/);
+});
+
+test("SideShift resolves native BNB without a token contract", () => {
+  const coins = [
+    { coin: "BNB", networks: ["bsc"], depositVariableOnly: false, depositOffline: false },
+    { coin: "USDT", networks: ["tron"], settleVariableOnly: false, settleOffline: false },
+  ];
+  const route = resolveSideShiftDepositRoute(coins, { assetSymbol: "BNB", network: "BSC" });
+  assert.equal(route.depositCoin, "BNB");
+  assert.equal(route.depositNetwork, "bsc");
+  assert.equal(route.depositDecimals, 18);
+  assert.equal(route.depositTokenContractAddress, null);
+});
+
+test("SideShift refuses token routes without a stored contract address", () => {
+  const coins = [
+    {
+      coin: "USDC",
+      networks: ["base"],
+      tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } },
+    },
+    { coin: "USDT", networks: ["tron"] },
+  ];
+  assert.throws(() => resolveSideShiftDepositRoute(coins, {
+    assetSymbol: "USDC",
+    network: "BASE",
+  }), /SIDESHIFT_SOURCE_TOKEN_CONTRACT_REQUIRED/);
+});
+
