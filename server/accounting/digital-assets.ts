@@ -14,6 +14,8 @@ export type DigitalAssetEventInput = {
   counterAccountId?: string | null;
   quantity: string;
   outputQuantity?: string | null;
+  outputAssetSymbol?: string | null;
+  outputNetwork?: string | null;
   outputValueMyr?: number;
   counterValueMyr?: number;
   assetSymbol?: string;
@@ -335,7 +337,25 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
     if (outputValueMyr <= 0) throw new Error("DIGITAL_ASSET_PREPAYMENT_VALUE_REQUIRED");
     assetSymbol = source!.assetSymbol!;
     network = source!.network!;
-    if (assetSymbol.toUpperCase() !== "USDT" || !["TRON", "TRC20"].includes(network.toUpperCase())) {
+    const isDirectBaseUsdcRoute = assetSymbol.toUpperCase() === "USDC" && network.toUpperCase() === "BASE";
+    if (isDirectBaseUsdcRoute) {
+      const outputAssetSymbol = validateSymbol(input.outputAssetSymbol ?? "");
+      const outputNetwork = validateNetwork(input.outputNetwork ?? "");
+      if (
+        outputAssetSymbol !== "USDT" ||
+        !["TRON", "TRC20"].includes(outputNetwork) ||
+        !input.outputQuantity
+      ) {
+        throw new Error("DIGITAL_ASSET_SUPPLIER_TOPUP_OUTPUT_INVALID");
+      }
+      const outputQuantity = parseDigitalAssetQuantity(input.outputQuantity);
+      input = {
+        ...input,
+        outputAssetSymbol,
+        outputNetwork: "TRON",
+        outputQuantity: formatDigitalAssetQuantity(outputQuantity),
+      };
+    } else if (assetSymbol.toUpperCase() !== "USDT" || !["TRON", "TRC20"].includes(network.toUpperCase())) {
       throw new Error("DIGITAL_ASSET_SUPPLIER_TOPUP_ASSET_INVALID");
     }
     assertFiatQuantityPrecision(source!, quantity);
@@ -488,7 +508,7 @@ export async function createDigitalAssetEvent(database: D1Database, input: Digit
       "INSERT INTO acctDigitalAssetEvent (eventId, eventDate, eventType, sourceAccountId, destinationAccountId, counterAccountId, assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey, supplierReference, externalRef, txHash, counterpartyAddress, exchangeRateSource, evidenceRef, notes, journalEntryId, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).bind(
       eventId, input.eventDate.getTime(), type, source?.accountId ?? null, destination?.accountId ?? null, finalCounterAccountId,
-      assetSymbol, network, quantityValue, destination?.assetSymbol ?? null, destination?.network ?? null,
+      assetSymbol, network, quantityValue, input.outputAssetSymbol ?? destination?.assetSymbol ?? null, input.outputNetwork ?? destination?.network ?? null,
       input.outputQuantity?.trim() || null, outputValueMyr, counterValueMyr, inputCostMyr, realisedGainLossMyr, supplierKey,
       supplierReference, externalRef, txHash, input.counterpartyAddress?.trim() || null,
       input.exchangeRateSource?.trim() || null, input.evidenceRef?.trim() || null, input.notes?.trim() || null,
