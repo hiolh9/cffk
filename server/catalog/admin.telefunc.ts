@@ -459,6 +459,7 @@ type SupplierPresentationSkuInput = {
   price: string;
   status: "ACTIVE" | "INACTIVE";
   sort: number;
+  regionalPrices?: Partial<Record<RegionalPriceCode, string>>;
 };
 
 async function internalOnSaveSupplierProductPresentation(input: {
@@ -490,7 +491,17 @@ async function internalOnSaveSupplierProductPresentation(input: {
   const normalizedSkus = input.skus.map((sku) => {
     const price = parseAmountToCents(sku.price);
     if (!price || price < 1 || (sku.status !== "ACTIVE" && sku.status !== "INACTIVE")) appError("PRODUCT_INPUT_INVALID");
-    return { id: sku.id, name: requiredText(sku.name, "PRODUCT_SKU_NAME_REQUIRED", 120, "PRODUCT_SKU_NAME_TOO_LONG"), price, status: sku.status, sort: nonNegativeInteger(sku.sort, "PRODUCT_SORT_INVALID") };
+    return {
+      id: sku.id,
+      name: requiredText(sku.name, "PRODUCT_SKU_NAME_REQUIRED", 120, "PRODUCT_SKU_NAME_TOO_LONG"),
+      price,
+      status: sku.status,
+      sort: nonNegativeInteger(sku.sort, "PRODUCT_SORT_INVALID"),
+      // Do not erase existing regional prices for older callers that omit this field.
+      ...(sku.regionalPrices === undefined
+        ? {}
+        : { regionalPricesJson: normalizeRegionalPricesInput(sku.regionalPrices) }),
+    };
   });
   if (new Set(normalizedSkus.map((sku) => sku.name)).size !== normalizedSkus.length) appError("PRODUCT_SKU_NAME_CONFLICT");
   const categoryId = await resolveProductCategoryId(db, input.categoryId);
@@ -509,7 +520,16 @@ async function internalOnSaveSupplierProductPresentation(input: {
   for (const sku of normalizedSkus) {
     // An unbound supplier SKU cannot be sold, regardless of its draft status.
     const status = boundSkuIds.has(sku.id) ? sku.status : "INACTIVE";
-    await db.update(productSku).set({ name: sku.name, price: sku.price, status, sort: sku.sort, updatedAt: now }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
+    await db.update(productSku).set({
+      name: sku.name,
+      price: sku.price,
+      status,
+      sort: sku.sort,
+      ...(sku.regionalPricesJson === undefined
+        ? {}
+        : { regionalPricesJson: sku.regionalPricesJson }),
+      updatedAt: now,
+    }).where(and(eq(productSku.id, sku.id), eq(productSku.productId, input.id)));
   }
   const [saved] = await db.update(productV2).set({
     categoryId,
