@@ -2,7 +2,11 @@ type SideShiftRuntime = Record<string, unknown>;
 
 export type SideShiftQuote = {
   id: string;
+  depositCoin?: string;
+  depositNetwork?: string;
   depositAmount: string;
+  settleCoin?: string;
+  settleNetwork?: string;
   settleAmount: string;
   rate: string;
   expiresAt: string;
@@ -29,7 +33,16 @@ export type SideShiftShift = {
   issue?: string;
 };
 
-type SideShiftCoin = { coin: string; networks: string[]; depositVariableOnly?: string[] | boolean; settleVariableOnly?: string[] | boolean; depositOffline?: string[] | boolean; settleOffline?: string[] | boolean };
+type SideShiftTokenDetails = { contractAddress: string; decimals: number };
+type SideShiftCoin = {
+  coin: string;
+  networks: string[];
+  tokenDetails?: Record<string, SideShiftTokenDetails>;
+  depositVariableOnly?: string[] | boolean;
+  settleVariableOnly?: string[] | boolean;
+  depositOffline?: string[] | boolean;
+  settleOffline?: string[] | boolean;
+};
 
 type SideShiftConfig = {
   accountSecret?: string;
@@ -39,10 +52,45 @@ type SideShiftConfig = {
   refundAddress: string;
 };
 
+export type SideShiftDepositSource = {
+  assetSymbol: string;
+  network: string;
+  tokenContractAddress?: string | null;
+};
+
+export type SideShiftRoute = {
+  depositCoin: string;
+  depositNetwork: string;
+  depositAssetSymbol: string;
+  depositTokenContractAddress: string | null;
+  depositDecimals: number;
+  settleCoin: "USDT";
+  settleNetwork: "tron";
+};
+
 const API_BASE = "https://sideshift.ai";
 const HEX_32 = /^[0-9a-f]{64}$/i;
 const EVM_ADDRESS = /^0x[0-9a-f]{40}$/i;
+const TRON_ADDRESS = /^T[1-9A-HJ-NP-Za-km-z]{25,36}$/;
 const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420";
+const NETWORK_ALIASES: Record<string, string> = {
+  ETHEREUM: "ethereum",
+  BASE: "base",
+  ARBITRUM: "arbitrum",
+  OPTIMISM: "optimism",
+  POLYGON: "polygon",
+  BSC: "bsc",
+  AVALANCHE: "avax",
+};
+const NATIVE_ASSET_BY_NETWORK: Record<string, string> = {
+  ethereum: "ETH",
+  base: "ETH",
+  arbitrum: "ETH",
+  optimism: "ETH",
+  polygon: "POL",
+  bsc: "BNB",
+  avax: "AVAX",
+};
 
 function readString(runtime: SideShiftRuntime, key: string) {
   const value = runtime[key];
@@ -55,7 +103,7 @@ export function getSideShiftConfig(runtime: SideShiftRuntime): SideShiftConfig {
     publicKey: readString(runtime, "SIDESHIFT_PUBLIC_KEY") || undefined,
     privateKey: readString(runtime, "SIDESHIFT_PRIVATE_KEY") || undefined,
     affiliateId: readString(runtime, "SIDESHIFT_AFFILIATE_ID"),
-    refundAddress: readString(runtime, "SIDESHIFT_REFUND_ADDRESS"),
+    refundAddress: readString(runtime, "SIDESHIFT_REFUND_ADDRESS") || readString(runtime, "PAYMEGATE_EVM_PAYOUT_ADDRESS"),
   };
   const signedConfigured = Boolean(config.publicKey && config.privateKey);
   const legacyConfigured = Boolean(config.accountSecret);
@@ -128,12 +176,22 @@ async function request<T>(
       headers.set("x-sideshift-secret", config.accountSecret);
     }
   }
-  const response = await fetch(`${API_BASE}${path}`, {
-    method,
-    headers,
-    ...(body ? { body } : {}),
-  });
-  const text = await response.text();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers,
+      ...(body ? { body } : {}),
+      redirect: "error",
+      signal: controller.signal,
+    });
+    text = await response.text();
+  } finally {
+    clearTimeout(timeout);
+  }
   let payload: unknown = null;
   try { payload = text ? JSON.parse(text) : null; } catch { /* handled below */ }
   if (!response.ok) {
@@ -147,6 +205,28 @@ async function request<T>(
   return payload as T;
 }
 
+function containsNetwork(value: string[] | boolean | undefined, network: string) {
+  return Array.isArray(value) && value.some((item) => item.toLowerCase() === network);
+}
+
+function networkOffline(value: string[] | boolean | undefined, network: string) {
+  return value === true || containsNetwork(value, network);
+}
+
+function normalizeSideShiftSource(source: SideShiftDepositSource): { network: string; asset: string; contract: string | null } {
+  const asset = source.assetSymbol.trim().toUpperCase();
+  const configuredNetwork = source.network.trim().toUpperCase();
+  const network = NETWORK_ALIASES[configuredNetwork] ?? configuredNetwork.toLowerCase();
+  if (!/^[a-z0-9_-]{2,24}$/.test(network)) throw new Error("SIDESHIFT_SOURCE_NETWORK_INVALID");
+  if (!/^[A-Z0-9]{2,12}$/.test(asset)) throw new Error("SIDESHIFT_SOURCE_ASSET_INVALID");
+  const contract = source.tokenContractAddress?.trim().toLowerCase() || null;
+  if (contract && !EVM_ADDRESS.test(contract)) throw new Error("SIDESHIFT_SOURCE_TOKEN_CONTRACT_INVALID");
+  const nativeAsset = NATIVE_ASSET_BY_NETWORK[network];
+  if (contract && nativeAsset === asset) throw new Error("SIDESHIFT_NATIVE_ASSET_MUST_NOT_HAVE_CONTRACT");
+  if (!contract && nativeAsset !== asset) throw new Error("SIDESHIFT_SOURCE_TOKEN_CONTRACT_REQUIRED");
+  return { network, asset, contract };
+}
+
 export async function checkSideShiftPermissions(runtime: SideShiftRuntime, userIp: string) {
   const result = await request<{ createShift?: boolean }>(runtime, "GET", "/api/v2/permissions", undefined, {
     userIp,
@@ -155,45 +235,94 @@ export async function checkSideShiftPermissions(runtime: SideShiftRuntime, userI
   return { createShift: result.createShift === true };
 }
 
+export async function listSideShiftCoins(runtime: SideShiftRuntime, userIp: string) {
+  return request<SideShiftCoin[]>(runtime, "GET", "/api/v2/coins", undefined, {
+    userIp,
+    authenticated: false,
+  });
+}
+
+export function resolveSideShiftDepositRoute(
+  coins: SideShiftCoin[],
+  source: SideShiftDepositSource,
+): SideShiftRoute {
+  const normalized = normalizeSideShiftSource(source);
+  const depositCoin = coins.find((coin) => coin.coin.toUpperCase() === normalized.asset);
+  const settleCoin = coins.find((coin) => coin.coin.toUpperCase() === "USDT");
+  if (!depositCoin || !depositCoin.networks.some((network) => network.toLowerCase() === normalized.network)) {
+    throw new Error("SIDESHIFT_SOURCE_ASSET_NETWORK_UNAVAILABLE");
+  }
+  if (!settleCoin || !settleCoin.networks.some((network) => network.toLowerCase() === "tron")) {
+    throw new Error("SIDESHIFT_USDT_TRON_SETTLE_UNAVAILABLE");
+  }
+  if (
+    containsNetwork(depositCoin.depositVariableOnly, normalized.network)
+    || containsNetwork(settleCoin.settleVariableOnly, "tron")
+    || networkOffline(depositCoin.depositOffline, normalized.network)
+    || networkOffline(settleCoin.settleOffline, "tron")
+  ) {
+    // MooGold's reload order requires an exact USDT amount. Variable shifts
+    // cannot guarantee that amount and must never be substituted silently.
+    throw new Error("SIDESHIFT_FIXED_ROUTE_UNAVAILABLE");
+  }
+
+  let depositCoinParameter = normalized.asset;
+  let depositDecimals = 18;
+  let tokenContractAddress: string | null = null;
+  if (normalized.contract) {
+    const token = depositCoin.tokenDetails?.[normalized.network];
+    if (!token || !EVM_ADDRESS.test(token.contractAddress) || token.contractAddress.toLowerCase() !== normalized.contract) {
+      throw new Error("SIDESHIFT_SOURCE_TOKEN_CONTRACT_UNSUPPORTED");
+    }
+    if (!Number.isInteger(token.decimals) || token.decimals < 0 || token.decimals > 36) {
+      throw new Error("SIDESHIFT_SOURCE_TOKEN_DECIMALS_INVALID");
+    }
+    depositCoinParameter = token.contractAddress;
+    tokenContractAddress = token.contractAddress.toLowerCase();
+    depositDecimals = token.decimals;
+  }
+
+  return {
+    depositCoin: depositCoinParameter,
+    depositNetwork: normalized.network,
+    depositAssetSymbol: normalized.asset,
+    depositTokenContractAddress: tokenContractAddress,
+    depositDecimals,
+    settleCoin: "USDT",
+    settleNetwork: "tron",
+  };
+}
+
 export async function createSideShiftFixedReload(
   runtime: SideShiftRuntime,
-  input: { settleAmount: string; settleAddress: string; userIp: string; externalId: string },
+  input: {
+    settleAmount: string;
+    settleAddress: string;
+    userIp: string;
+    externalId: string;
+    source?: SideShiftDepositSource;
+  },
 ) {
   const config = getSideShiftConfig(runtime);
-  if (!/^T[1-9A-HJ-NP-Za-km-z]{25,36}$/.test(input.settleAddress)) {
-    throw new Error("SIDESHIFT_TRON_SETTLE_ADDRESS_INVALID");
+  if (!TRON_ADDRESS.test(input.settleAddress)) throw new Error("SIDESHIFT_TRON_SETTLE_ADDRESS_INVALID");
+  if (!/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(input.settleAmount) || Number(input.settleAmount) <= 0) {
+    throw new Error("SIDESHIFT_SETTLE_AMOUNT_INVALID");
   }
   const permission = await checkSideShiftPermissions(runtime, input.userIp);
   if (!permission.createShift) throw new Error("SIDESHIFT_USER_NOT_ALLOWED");
 
-  // Check the live network list before requesting a fixed quote. SideShift may
-  // pause networks or restrict one side of a pair to variable-rate shifts.
-  const coins = await request<SideShiftCoin[]>(runtime, "GET", "/api/v2/coins", undefined, {
-    userIp: input.userIp,
-    authenticated: false,
-  });
-  const depositCoin = coins.find((coin) => coin.coin.toUpperCase() === "USDC");
-  const settleCoin = coins.find((coin) => coin.coin.toUpperCase() === "USDT");
-  const includes = (value: string[] | boolean | undefined, network: string) =>
-    Array.isArray(value) && value.some((item) => item.toLowerCase() === network);
-  const offline = (value: string[] | boolean | undefined, network: string) =>
-    value === true || includes(value, network);
-  if (
-    !depositCoin?.networks.some((network) => network.toLowerCase() === "base") ||
-    !settleCoin?.networks.some((network) => network.toLowerCase() === "tron") ||
-    includes(depositCoin.depositVariableOnly, "base") ||
-    includes(settleCoin.settleVariableOnly, "tron") ||
-    offline(depositCoin.depositOffline, "base") ||
-    offline(settleCoin.settleOffline, "tron")
-  ) {
-    throw new Error("SIDESHIFT_BASE_USDC_TO_TRON_USDT_FIXED_UNAVAILABLE");
-  }
-
+  const source = input.source ?? {
+    assetSymbol: "USDC",
+    network: "BASE",
+    tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  };
+  const coins = await listSideShiftCoins(runtime, input.userIp);
+  const route = resolveSideShiftDepositRoute(coins, source);
   const quote = await request<SideShiftQuote>(runtime, "POST", "/api/v2/quotes", {
-    depositCoin: "USDC",
-    depositNetwork: "base",
-    settleCoin: "USDT",
-    settleNetwork: "tron",
+    depositCoin: route.depositCoin,
+    depositNetwork: route.depositNetwork,
+    settleCoin: route.settleCoin,
+    settleNetwork: route.settleNetwork,
     settleAmount: input.settleAmount,
     affiliateId: config.affiliateId,
   }, { userIp: input.userIp });
@@ -202,12 +331,12 @@ export async function createSideShiftFixedReload(
   const settleAmount = Number(quote.settleAmount);
   const expiresAt = new Date(quote.expiresAt);
   if (
-    !quote.id ||
-    !Number.isFinite(depositAmount) || depositAmount <= 0 ||
-    !Number.isFinite(settleAmount) || settleAmount <= 0 ||
-    !Number.isFinite(expiresAt.getTime()) ||
-    expiresAt.getTime() <= Date.now() + 30_000 ||
-    Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
+    !quote.id
+    || !Number.isFinite(depositAmount) || depositAmount <= 0
+    || !Number.isFinite(settleAmount) || settleAmount <= 0
+    || !Number.isFinite(expiresAt.getTime())
+    || expiresAt.getTime() <= Date.now() + 30_000
+    || Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
   ) {
     throw new Error("SIDESHIFT_QUOTE_INVALID");
   }
@@ -221,19 +350,19 @@ export async function createSideShiftFixedReload(
   }, { userIp: input.userIp });
 
   if (
-    !shift.id ||
-    !shift.depositAddress ||
-    shift.depositCoin?.toUpperCase() !== "USDC" ||
-    shift.depositNetwork?.toLowerCase() !== "base" ||
-    shift.settleCoin?.toUpperCase() !== "USDT" ||
-    shift.settleNetwork?.toLowerCase() !== "tron" ||
-    shift.settleAddress !== input.settleAddress ||
-    Math.abs(Number(shift.depositAmount) - depositAmount) > 0.00000001 ||
-    Math.abs(Number(shift.settleAmount) - Number(input.settleAmount)) > 0.00000001
+    !shift.id
+    || !shift.depositAddress
+    || shift.depositCoin?.toUpperCase() !== route.depositAssetSymbol
+    || shift.depositNetwork?.toLowerCase() !== route.depositNetwork
+    || shift.settleCoin?.toUpperCase() !== "USDT"
+    || shift.settleNetwork?.toLowerCase() !== "tron"
+    || shift.settleAddress !== input.settleAddress
+    || Math.abs(Number(shift.depositAmount) - depositAmount) > 0.00000001
+    || Math.abs(Number(shift.settleAmount) - Number(input.settleAmount)) > 0.00000001
   ) {
     throw new Error("SIDESHIFT_SHIFT_RESPONSE_MISMATCH");
   }
-  return { quote, shift };
+  return { quote, shift, route };
 }
 
 export async function getSideShiftShift(runtime: SideShiftRuntime, shiftId: string) {
