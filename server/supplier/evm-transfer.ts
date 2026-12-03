@@ -133,8 +133,9 @@ async function binanceNativeUsdPrice(pair: string) {
 }
 
 function isAcknowledged(runtime: Record<string, unknown>) {
+  // SideShift deposit recipients are per-order dynamic addresses. This explicit acknowledgement records that the Worker validates the dynamic recipient; Turnkey can independently constrain token contract, method, chain and amount, but not a static recipient allowlist for every future shift.
   return String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").toLowerCase() === "true"
-    && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_STABLECOIN_ONLY";
+    && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK";
 }
 
 export async function canAutoFundSideShift(runtime: Record<string, unknown>, payoutWallet: string) {

@@ -20,3 +20,7 @@ BETTER_AUTH_SECRET=
 
 # Maximum native EVM gas cost per automated SideShift transfer, valued in MYR.
 # SIDESHIFT_AUTO_MAX_GAS_FEE_MYR=
+
+# Explicitly acknowledge that each SideShift shift has a dynamic EVM recipient validated by Worker code.
+# Set to SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK only after reviewing the Turnkey policy/trust-boundary warning.
+# SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=
