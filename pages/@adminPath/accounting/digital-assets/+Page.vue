@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">选择已由 Paymegate 到账并核实的任意支持 EVM 资产；系统根据币种、网络及代币合约匹配 SideShift 固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。</p>
+          <p class="mt-1 text-xs text-muted-foreground">选择已由 Paymegate 到账并核实的 USDC/USDT 等支持 EVM 资产；系统动态匹配 SideShift 固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -131,8 +131,8 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate Base 钱包地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">自动兑换链路已支持多种 EVM 资产；钱包自动签名与链上转出尚未启用，系统不会在没有安全签名器的情况下擅自转账。</p>
-        <p class="mt-1">创建后会显示 SideShift 实际要求的来源网络、币种、精确金额和存款地址。固定报价约 15 分钟失效；来源网络需要有对应原生 Gas。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
+        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT；否则后台会要求你从 MetaMask 手动转账并附上交易 Hash。</p>
+        <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
       </div>
       <div class="grid gap-3 md:grid-cols-4">
         <div class="grid gap-1">
@@ -179,8 +179,10 @@
               <td>
                 <div class="font-semibold">{{ r.depositAmount || "—" }} {{ r.depositCoin || "—" }} / {{ r.depositNetwork || "—" }}</div>
                 <div v-if="r.depositTokenContractAddress" class="max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositTokenContractAddress }}</div>
-                <div v-if="r.walletTransferStatus" class="text-muted-foreground">钱包转账：{{ r.walletTransferStatus }}</div>
+                <div v-if="r.walletTransferStatus" class="text-muted-foreground">钱包转账：{{ sideShiftTransferStatusLabel(r.walletTransferStatus) }}</div>
                 <div v-if="r.walletTransferHash" class="break-all font-mono">钱包 Tx: {{ r.walletTransferHash }}</div>
+                <div v-if="r.walletTransferFeeQuantity" class="text-muted-foreground">实际 Gas：{{ r.walletTransferFeeQuantity }} {{ r.walletTransferFeeAsset }} · {{ money(r.walletTransferFeeMyr || 0) }} MYR</div>
+                <div v-if="r.walletTransferErrorCode" class="max-w-[220px] break-all text-destructive">{{ r.walletTransferErrorCode }}</div>
                 <div class="mt-1 max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositAddress || "地址未返回" }}</div>
                 <Button v-if="r.depositAddress" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAddress)">复制 SideShift 存款地址</Button>
                 <Button v-if="r.depositAmount" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAmount)">复制精确金额</Button>
@@ -197,7 +199,10 @@
                 <span v-if="!r.depositHash && !r.settleHash">—</span>
               </td>
               <td>
-                <Button v-if="r.status === 'SETTLED_PENDING_CONFIRMATION'" size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">
+                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED'].includes(r.walletTransferStatus) && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
+                  附加 MetaMask 交易 Hash
+                </Button>
+                <Button v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'" size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">
                   {{ sideShiftConfirmingId === r.reloadId ? "核对中..." : "核对 MooGold 到账并记账" }}
                 </Button>
                 <span v-else-if="r.status === 'COMPLETED'" class="text-muted-foreground">已完成入账</span>
@@ -244,7 +249,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -265,7 +270,7 @@ const eventForm = reactive({
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
 const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
-type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; sourceAssetCostMyr:number|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
+type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; depositAssetDecimals:number|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferAttemptedAt:string|null; walletTransferErrorCode:string|null; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; walletTransferFeeMyr:number|null; sourceAssetCostMyr:number|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
 const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
@@ -362,8 +367,38 @@ async function createSideShiftReload() {
   }
 }
 
+function sideShiftTransferStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    NOT_SENT: "尚未发送",
+    MANUAL_REQUIRED: "需要 MetaMask 手动转账",
+    SIGNING: "Turnkey 正在签名",
+    BROADCAST: "已广播，等待链上确认",
+    CONFIRMED: "链上确认并已记 Gas",
+    FAILED: "自动签名失败，可手动发送",
+    REVERTED: "链上交易失败",
+    BROADCAST_UNKNOWN: "广播结果不确定，禁止重复发送",
+  };
+  return labels[status] || status;
+}
+
+async function attachSideShiftWalletTx(reloadId: string) {
+  const row = sideShiftRows.value.find((item) => item.reloadId === reloadId);
+  if (!row) return;
+  const txHash = window.prompt(
+    `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
+  );
+  if (!txHash) return;
+  try {
+    await runTelefunc(() => onAttachSideShiftWalletTransferHash({ reloadId, txHash: txHash.trim() }));
+    toast.success("已收到交易 Hash，正在独立核实链上转账和 Gas");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "附加交易 Hash 失败"));
+  }
+}
+
 async function confirmSideShiftCredit(reloadId: string) {
-  if (!window.confirm("请先确认 SideShift 状态为 settled，并确认 MooGold 余额已实际增加。确定后系统会消耗对应 EVM 来源资产的 FIFO 成本，并入账供应商预付款。")) return;
+  if (!window.confirm("系统已验证 MetaMask 到 SideShift 的实际转账、Gas 费用和 SideShift TRON 结算凭证。请再确认 MooGold MYR 余额确实增加，然后系统会消耗 EVM 来源资产的 FIFO 成本并入账供应商预付款。")) return;
   sideShiftConfirmingId.value = reloadId;
   try {
     const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId }));
