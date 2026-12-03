@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { BASE_USDC_CONTRACT, parseBaseUsdcTransferReceipt } from "../../server/payment/paymegate-settlement";
+import {
+  BASE_USDC_CONTRACT,
+  PAYMEGATE_EVM_CHAINS,
+  parseBaseUsdcTransferReceipt,
+  parseEvmNativeTransfer,
+  parseEvmStablecoinTransferReceipt,
+} from "../../server/payment/paymegate-settlement";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const sender = "0x2222222222222222222222222222222222222222";
+const otherWallet = "0x3333333333333333333333333333333333333333";
 const topicAddress = (address: string) => `0x${"0".repeat(24)}${address.slice(2).toLowerCase()}`;
 const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const transferLog = (amount: bigint, recipient = wallet, token = BASE_USDC_CONTRACT) => ({
@@ -13,13 +20,13 @@ const transferLog = (amount: bigint, recipient = wallet, token = BASE_USDC_CONTR
   data: `0x${amount.toString(16).padStart(64, "0")}`,
 });
 
-test("Paymegate payout parser accepts only successful native Base USDC transfers to the configured EVM wallet", () => {
+test("Base USDC compatibility parser accepts only successful transfers to the configured EVM wallet", () => {
   const receipt = {
     status: "0x1",
     blockNumber: "0x123abc",
     logs: [
       transferLog(12_345_678n),
-      transferLog(90_000_000n, "0x3333333333333333333333333333333333333333"),
+      transferLog(90_000_000n, otherWallet),
       transferLog(50_000_000n, wallet, "0x4444444444444444444444444444444444444444"),
     ],
   };
@@ -31,7 +38,68 @@ test("Paymegate payout parser accepts only successful native Base USDC transfers
   });
 });
 
-test("Paymegate payout parser rejects failed receipts, wrong wallets and non-USDC token contracts", () => {
+test("multi-chain stablecoin parser detects the allow-listed BSC USDT contract and its 18 decimals", () => {
+  const bsc = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "BSC")!;
+  const usdt = bsc.stablecoins.find((token) => token.symbol === "USDT")!;
+  const receipt = {
+    status: "0x1",
+    blockNumber: "0x10",
+    logs: [transferLog(1_234_567_890_123_456_789n, wallet, usdt.contract)],
+  };
+
+  const result = parseEvmStablecoinTransferReceipt(receipt, wallet, bsc);
+  assert.equal(result?.assetSymbol, "USDT");
+  assert.equal(result?.quantity, "1.234567890123456789");
+  assert.equal(result?.network, undefined);
+  assert.equal(result?.contractAddress, usdt.contract);
+  assert.equal(result?.valuation, "USD_PEG");
+});
+
+test("multi-chain stablecoin parser accepts Ethereum native USDC only at its exact contract and recipient", () => {
+  const ethereum = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "ETHEREUM")!;
+  const usdc = ethereum.stablecoins.find((token) => token.symbol === "USDC")!;
+  const result = parseEvmStablecoinTransferReceipt({
+    status: "0x1",
+    blockNumber: "0xabc",
+    logs: [transferLog(25_000_000n, wallet, usdc.contract)],
+  }, wallet, ethereum);
+
+  assert.equal(result?.assetSymbol, "USDC");
+  assert.equal(result?.quantity, "25");
+  assert.equal(result?.contractAddress, usdc.contract);
+  assert.equal(parseEvmStablecoinTransferReceipt({
+    status: "0x1",
+    blockNumber: "0xabc",
+    logs: [transferLog(25_000_000n, wallet, "0x4444444444444444444444444444444444444444")],
+  }, wallet, ethereum), null);
+});
+
+test("native ETH payouts are detected only for a successful direct transfer to the configured wallet", () => {
+  const ethereum = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "ETHEREUM")!;
+  const receipt = { status: "0x1", blockNumber: "0x123" };
+  const result = parseEvmNativeTransfer({
+    from: sender,
+    to: wallet,
+    value: "0xde0b6b3a7640000",
+  }, receipt, wallet, ethereum);
+
+  assert.equal(result?.assetSymbol, "ETH");
+  assert.equal(result?.quantity, "1");
+  assert.equal(result?.sender, sender);
+  assert.equal(result?.valuation, "BINANCE_1M");
+  assert.equal(parseEvmNativeTransfer({
+    from: sender,
+    to: otherWallet,
+    value: "0xde0b6b3a7640000",
+  }, receipt, wallet, ethereum), null);
+  assert.equal(parseEvmNativeTransfer({
+    from: sender,
+    to: wallet,
+    value: "0xde0b6b3a7640000",
+  }, { ...receipt, status: "0x0" }, wallet, ethereum), null);
+});
+
+test("EVM payout parsers reject failed receipts, wrong wallets and invalid addresses", () => {
   assert.equal(parseBaseUsdcTransferReceipt({
     status: "0x0",
     blockNumber: "0x1",
@@ -41,12 +109,12 @@ test("Paymegate payout parser rejects failed receipts, wrong wallets and non-USD
   assert.equal(parseBaseUsdcTransferReceipt({
     status: "0x1",
     blockNumber: "0x1",
-    logs: [transferLog(1_000_000n, "0x3333333333333333333333333333333333333333")],
+    logs: [transferLog(1_000_000n, otherWallet)],
   }, wallet), null);
 
   assert.equal(parseBaseUsdcTransferReceipt({
     status: "0x1",
     blockNumber: "0x1",
-    logs: [transferLog(1_000_000n, wallet, "0x4444444444444444444444444444444444444444")],
-  }, wallet), null);
+    logs: [transferLog(1_000_000n)],
+  }, "not-an-address"), null);
 });
