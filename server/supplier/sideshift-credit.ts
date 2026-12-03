@@ -8,11 +8,6 @@ import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { getSideShiftShift } from "./sideshift";
 import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
 
-/**
- * Independently verify SideShift settlement on TRON before recognizing the
- * MooGold supplier prepayment. A balance delta is not used as proof because
- * concurrent supplier orders can change the wallet balance.
- */
 export async function reconcileSideShiftMooGoldOnchainCredit(
   database: D1Database,
   runtime: Record<string, unknown>,
@@ -33,6 +28,10 @@ export async function reconcileSideShiftMooGoldOnchainCredit(
   }
   const shift = await getSideShiftShift(runtime, reload.shiftId);
   if (shift.status !== "settled" || !shift.depositHash || !shift.settleHash) return { status: "WAITING_FOR_SIDESHIFT" as const };
+  const normalizeHash = (value: string) => value.trim().replace(/^0x/i, "").toLowerCase();
+  if (normalizeHash(shift.depositHash) !== normalizeHash(reload.walletTransferHash)) {
+    throw new Error("SIDESHIFT_EVM_DEPOSIT_HASH_MISMATCH");
+  }
   if (
     shift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
     || shift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()

@@ -43,6 +43,10 @@ function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
     supplierCreditAttemptedAt: row.supplierCreditAttemptedAt?.toISOString() ?? null,
     supplierCreditConfirmedAt: row.supplierCreditConfirmedAt?.toISOString() ?? null,
     supplierCreditTxHash: row.supplierCreditTxHash,
+    supplierCreditStatus: row.supplierCreditStatus,
+    supplierCreditAttemptedAt: row.supplierCreditAttemptedAt?.toISOString() ?? null,
+    supplierCreditConfirmedAt: row.supplierCreditConfirmedAt?.toISOString() ?? null,
+    supplierCreditTxHash: row.supplierCreditTxHash,
     shiftId: row.shiftId,
     status: row.status,
     sideShiftStatus: row.sideShiftStatus,
@@ -430,7 +434,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   // Claim the reconciliation atomically so two admin clicks / retries cannot
   // consume the same USDC FIFO lots or post duplicate supplier prepayments.
   const claim = await database.prepare(
-    "UPDATE sideShiftSupplierReload SET status = 'RECONCILING', updatedAt = ? WHERE reloadId = ? AND status = 'SETTLED_PENDING_CONFIRMATION'",
+    "UPDATE sideShiftSupplierReload SET status = 'RECONCILING', updatedAt = ? WHERE reloadId = ? AND status = 'SETTLED_PENDING_CONFIRMATION' AND supplierCreditStatus <> 'VERIFYING'",
   ).bind(Date.now(), reloadId).run();
   if ((claim.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_RELOAD_RECONCILIATION_IN_PROGRESS");
 
@@ -537,6 +541,9 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   await db.update(sideShiftSupplierReload).set({
     status: "COMPLETED",
     sourceAssetCostMyr: event.inputCostMyr,
+    supplierCreditStatus: "BALANCE_CONFIRMED",
+    supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
+    supplierCreditTxHash: supplierShift.settleHash,
     supplierCreditStatus: "BALANCE_CONFIRMED",
     supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
     supplierCreditTxHash: supplierShift.settleHash,

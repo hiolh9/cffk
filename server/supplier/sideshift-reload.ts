@@ -4,6 +4,7 @@ import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
+import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
@@ -61,6 +62,7 @@ export async function processPendingSideShiftReloads(
   let transfersConfirmed = 0;
   let transfersSubmitted = 0;
   let transferFeesRecorded = 0;
+  let supplierPaymentsConfirmed = 0;
   let supplierPaymentsConfirmed = 0;
   for (const row of rows) {
     if (!row.shiftId) continue;
