@@ -7,6 +7,7 @@ import { writeAuditLog } from "@/server/accounting/audit";
 import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/accounting/digital-assets";
@@ -262,25 +263,58 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     )).limit(1);
   if (!assetAccount) appError("SIDESHIFT_BASE_USDC_ACCOUNT_MISSING");
 
-  const event = await createDigitalAssetEvent(database, {
-    eventDate: new Date(),
-    eventType: "SUPPLIER_TOPUP",
-    sourceAccountId: assetAccount.accountId,
-    quantity: String(reload.depositAmount ?? ""),
-    outputQuantity: String(reload.settleAmount ?? ""),
-    outputAssetSymbol: "USDT",
-    outputNetwork: "TRON",
-    outputValueMyr: creditedMinor / 100,
-    supplierKey: "moogold",
-    supplierReference: reload.moogoldOrderId,
-    externalRef: reload.shiftId,
-    txHash: supplierShift.depositHash,
-    counterpartyAddress: reload.depositAddress,
-    exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
-    evidenceRef: supplierShift.settleHash,
-    notes: `SideShift settled ${reload.depositAmount} USDC/Base → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}.`,
-    createdBy: adminUserId,
-  });
+  const depositQuantity = String(reload.depositAmount ?? "");
+  const settledQuantity = String(reload.settleAmount ?? "");
+  const [existingEvent] = await db.select().from(acctDigitalAssetEvent).where(and(
+    eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
+    eq(acctDigitalAssetEvent.supplierKey, "moogold"),
+    eq(acctDigitalAssetEvent.supplierReference, reload.moogoldOrderId),
+  )).limit(1);
+
+  let event: Awaited<ReturnType<typeof createDigitalAssetEvent>>;
+  if (existingEvent) {
+    const matches = existingEvent.sourceAccountId === assetAccount.accountId
+      && existingEvent.assetSymbol === "USDC"
+      && existingEvent.network === "BASE"
+      && existingEvent.quantity === depositQuantity
+      && existingEvent.outputAssetSymbol === "USDT"
+      && existingEvent.outputNetwork === "TRON"
+      && existingEvent.outputQuantity === settledQuantity
+      && existingEvent.externalRef === reload.shiftId
+      && existingEvent.txHash === supplierShift.depositHash
+      && Boolean(existingEvent.journalEntryId);
+    if (!matches) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
+    event = {
+      eventId: existingEvent.eventId,
+      journalEntryId: existingEvent.journalEntryId!,
+      eventType: "SUPPLIER_TOPUP",
+      inputCostMyr: Number(existingEvent.inputCostMyr),
+      outputValueMyr: Number(existingEvent.outputValueMyr),
+      counterValueMyr: Number(existingEvent.counterValueMyr),
+      realisedGainLossMyr: Number(existingEvent.realisedGainLossMyr),
+      alreadyRecorded: true,
+    };
+  } else {
+    event = await createDigitalAssetEvent(database, {
+      eventDate: new Date(),
+      eventType: "SUPPLIER_TOPUP",
+      sourceAccountId: assetAccount.accountId,
+      quantity: depositQuantity,
+      outputQuantity: settledQuantity,
+      outputAssetSymbol: "USDT",
+      outputNetwork: "TRON",
+      outputValueMyr: creditedMinor / 100,
+      supplierKey: "moogold",
+      supplierReference: reload.moogoldOrderId,
+      externalRef: reload.shiftId,
+      txHash: supplierShift.depositHash,
+      counterpartyAddress: reload.depositAddress,
+      exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
+      evidenceRef: supplierShift.settleHash,
+      notes: `SideShift settled ${reload.depositAmount} USDC/Base → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}.`,
+      createdBy: adminUserId,
+    });
+  }
 
   const now = new Date();
   await db.update(supplierAccount).set({
