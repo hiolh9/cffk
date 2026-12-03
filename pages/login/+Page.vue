@@ -123,7 +123,12 @@ declare global {
     turnstile?: {
       render: (
         element: HTMLElement,
-        options: { sitekey: string; callback: (token: string) => void; "expired-callback": () => void },
+        options: {
+        sitekey: string;
+        callback: (token: string) => void;
+        "expired-callback": () => void;
+        "error-callback"?: (errorCode?: string) => void;
+      },
       ) => string;
       reset: (widgetId?: string) => void;
     };
@@ -158,6 +163,12 @@ async function loadTurnstile() {
         },
         "expired-callback": () => {
           turnstileToken.value = "";
+        },
+        "error-callback": (errorCode) => {
+          turnstileToken.value = "";
+          formError.value = errorCode
+            ? `${messages.value.auth.login.captchaLoadFailed} (${errorCode})`
+            : messages.value.auth.login.captchaLoadFailed;
         },
       }) ?? null;
 }
@@ -208,8 +219,9 @@ const submit = handleSubmit(async (input) => {
       ...(turnstileToken.value ? { fetchOptions: { headers: { "x-captcha-response": turnstileToken.value } } } : {}),
     });
     if (result.error) {
+      const errorKind = classifyAuthError(result.error);
       resetTurnstile();
-      formError.value = loginErrorMessages.value[classifyAuthError(result.error)];
+      formError.value = loginErrorMessages.value[errorKind] || messages.value.auth.login.requestFailed;
       return;
     }
     if ((result.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) return;

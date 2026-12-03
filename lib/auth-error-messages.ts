@@ -1,110 +1,97 @@
-export interface ClassifiedAuthError {
-  code: string;
-  message: string;
+export type AuthErrorKind =
+  | "captcha"
+  | "rateLimited"
+  | "origin"
+  | "emailNotVerified"
+  | "accountDisabled"
+  | "credentials"
+  | "unknown";
+
+type AuthErrorLike = {
+  code?: unknown;
+  message?: unknown;
+  status?: unknown;
+  statusCode?: unknown;
+  error?: { code?: unknown; message?: unknown } | unknown;
+};
+
+function readText(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
-export function classifyAuthError(error: unknown): ClassifiedAuthError {
-  if (!error) {
-    return {
-      code: "UNKNOWN_ERROR",
-      message: "登录或验证失败，请稍后重试。",
-    };
-  }
+export function classifyAuthError(error: unknown): AuthErrorKind {
+  if (!error) return "unknown";
 
-  const rawMessage =
-    typeof error === "string"
-      ? error
-      : error instanceof Error
-        ? error.message
-        : typeof (error as { message?: unknown })?.message === "string"
-          ? String((error as { message: unknown }).message)
-          : typeof (error as { error?: { message?: unknown } })?.error?.message === "string"
-            ? String((error as { error: { message: unknown } }).error.message)
-            : "";
+  const value = error as AuthErrorLike;
+  const nested = value.error && typeof value.error === "object"
+    ? value.error as { code?: unknown; message?: unknown }
+    : null;
+  const code = [
+    readText(value.code),
+    readText(nested?.code),
+  ].join(" ").toLowerCase().replace(/[_-]+/g, " ");
+  const message = [
+    error instanceof Error ? error.message : "",
+    readText(value.message),
+    readText(nested?.message),
+    typeof value.error === "string" ? value.error : "",
+    typeof error === "string" ? error : "",
+  ].filter(Boolean).join(" ").toLowerCase();
+  const normalized = `${code} ${message}`;
 
-  const normalized = rawMessage.toLowerCase();
-
+  // Match CAPTCHA errors before generic "verification" text. Better Auth's
+  // CAPTCHA_VERIFICATION_FAILED message also contains the word "verification".
   if (
-    normalized.includes("invalid email or password") ||
-    normalized.includes("invalid credentials") ||
-    normalized.includes("wrong password")
+    normalized.includes("captcha")
+    || normalized.includes("turnstile")
+    || normalized.includes("challenge")
   ) {
-    return {
-      code: "INVALID_CREDENTIALS",
-      message: "邮箱或密码错误，请检查后重试。",
-    };
+    return "captcha";
   }
 
   if (
-    normalized.includes("email not verified") ||
-    normalized.includes("verification") ||
-    normalized.includes("verify")
+    normalized.includes("too many requests")
+    || normalized.includes("rate limit")
+    || normalized.includes("rate limited")
+    || normalized.includes("login locked")
+    || Number(value.status ?? value.statusCode) === 429
   ) {
-    return {
-      code: "EMAIL_NOT_VERIFIED",
-      message: "邮箱尚未验证，请先前往邮箱完成验证。",
-    };
+    return "rateLimited";
   }
 
   if (
-    normalized.includes("user already exists") ||
-    normalized.includes("already registered") ||
-    normalized.includes("duplicate")
+    normalized.includes("account disabled")
+    || normalized.includes("user disabled")
+    || normalized.includes("account is disabled")
   ) {
-    return {
-      code: "USER_EXISTS",
-      message: "该邮箱已被注册，请直接登录或使用其他邮箱。",
-    };
+    return "accountDisabled";
   }
 
   if (
-    normalized.includes("too many requests") ||
-    normalized.includes("rate limit")
+    normalized.includes("invalid origin")
+    || normalized.includes("origin not allowed")
+    || normalized.includes("cors rejected")
+    || normalized.includes("trusted origin")
   ) {
-    return {
-      code: "RATE_LIMITED",
-      message: "操作过于频繁，请稍后再试。",
-    };
+    return "origin";
   }
 
   if (
-    normalized.includes("turnstile") ||
-    normalized.includes("captcha") ||
-    normalized.includes("challenge")
+    normalized.includes("email not verified")
+    || normalized.includes("email is not verified")
+    || normalized.includes("email verification required")
+    || normalized.includes("verification email")
   ) {
-    return {
-      code: "CAPTCHA_FAILED",
-      message: "人机验证未通过，请重新完成验证。",
-    };
+    return "emailNotVerified";
   }
 
   if (
-    normalized.includes("oauth") ||
-    normalized.includes("state") ||
-    normalized.includes("provider") ||
-    normalized.includes("popup") ||
-    normalized.includes("cancelled") ||
-    normalized.includes("canceled")
+    normalized.includes("invalid email or password")
+    || normalized.includes("invalid credentials")
+    || normalized.includes("wrong password")
   ) {
-    return {
-      code: "OAUTH_ERROR",
-      message: "第三方登录未完成或已取消，请重试。",
-    };
+    return "credentials";
   }
 
-  if (
-    normalized.includes("network") ||
-    normalized.includes("fetch") ||
-    normalized.includes("timeout")
-  ) {
-    return {
-      code: "NETWORK_ERROR",
-      message: "网络连接异常，请检查网络后重试。",
-    };
-  }
-
-  return {
-    code: "AUTH_ERROR",
-    message: rawMessage.trim() || "认证请求失败，请稍后重试。",
-  };
+  return "unknown";
 }
