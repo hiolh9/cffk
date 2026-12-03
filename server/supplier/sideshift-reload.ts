@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
@@ -31,6 +31,18 @@ export async function processPendingSideShiftReloads(
 ) {
   if (!isSideShiftConfigured(runtime)) return { checked: 0, updated: 0, failed: 0, skipped: true as const };
   const db = createDrizzleDb(database);
+  // A Worker can be terminated after Turnkey has accepted a signing activity but
+  // before its signed transaction is returned. Never re-sign that reload; mark
+  // stale claims as unknown so an administrator can attach the already-broadcast hash.
+  await db.update(sideShiftSupplierReload).set({
+    walletTransferStatus: "BROADCAST_UNKNOWN",
+    walletTransferErrorCode: "TURNKEY_SIGNING_STALE_CHECK_WALLET_ACTIVITY_BEFORE_RESEND",
+    updatedAt: now,
+  }).where(and(
+    eq(sideShiftSupplierReload.walletTransferStatus, "SIGNING"),
+    isNull(sideShiftSupplierReload.walletTransferHash),
+    lt(sideShiftSupplierReload.walletTransferAttemptedAt, new Date(now.getTime() - 2 * 60_000)),
+  ));
   const rows = await db.select().from(sideShiftSupplierReload)
     .where(or(
       inArray(sideShiftSupplierReload.status, [...POLLABLE]),
