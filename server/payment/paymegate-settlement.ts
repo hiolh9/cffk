@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
@@ -170,16 +170,14 @@ export function parseEvmStablecoinTransferReceipt(
     matches.push({ token, amount, sender: `0x${topics[1].slice(-40)}`.toLowerCase() });
   }
 
-  if (!matches.length) return null;
-  const contractSet = new Set(matches.map((item) => item.token.contract));
-  const senderSet = new Set(matches.map((item) => item.sender));
-  if (contractSet.size !== 1 || senderSet.size !== 1) return null;
+  // One provider payout hash must represent one unambiguous token transfer.
+  // Batched/multi-log payouts need explicit provider allocation data before booking.
+  if (matches.length !== 1) return null;
   const token = matches[0]!.token;
-  const total = matches.reduce((sum, item) => sum + item.amount, 0n);
-  if (total <= 0n) return null;
+  if (matches[0]!.amount <= 0n) return null;
   return {
     assetSymbol: token.symbol,
-    quantity: formatUnits(total, token.decimals),
+    quantity: formatUnits(matches[0]!.amount, token.decimals),
     sender: matches[0]!.sender,
     blockNumber: receipt.blockNumber.toLowerCase(),
     contractAddress: token.contract,
@@ -396,15 +394,14 @@ async function getOrCreatePaymegateAssetAccount(
   walletAddress: string,
 ) {
   const db = createDrizzleDb(database);
-  const where = and(
+  const candidates = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
     eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.assetSymbol, assetSymbol),
     eq(acctAccount.network, network),
-    eq(acctAccount.walletAddress, walletAddress),
     eq(acctAccount.isActive, true),
-  );
-  const [existing] = await db.select().from(acctAccount).where(where).limit(1);
+  ));
+  const existing = candidates.find((item) => item.walletAddress?.toLowerCase() === walletAddress.toLowerCase());
   if (existing) return existing;
   const created = await createDigitalAssetAccount(database, {
     accountName: `Paymegate ${assetSymbol} (${networkLabel})`,
@@ -530,6 +527,17 @@ export async function reconcilePaymegateEvmSettlements(
       if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("PAYMEGATE_EVM_PAYOUT_AMOUNT_INVALID");
       const valueMyr = Math.round(quantity * unitPriceUsd * fx.rate * 100) / 100;
       if (!Number.isFinite(valueMyr) || valueMyr <= 0) throw new Error("PAYMEGATE_EVM_PAYOUT_VALUE_INVALID");
+
+      const [existingTx] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+        .from(acctDigitalAssetEvent)
+        .where(and(
+          eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
+          eq(acctDigitalAssetEvent.txHash, txHash),
+        )).limit(1);
+      if (existingTx) {
+        skipped += 1;
+        continue;
+      }
 
       const assetAccount = await getOrCreatePaymegateAssetAccount(
         database,
