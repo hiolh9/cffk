@@ -362,7 +362,8 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
 });
 
 export const onPreviewSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
-  const { database, db, context } = await requireAdminSecure();
+  const { database, db, context, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
   const reloadId = String(input?.reloadId ?? "").trim();
   if (!reloadId || reloadId.length > 128) appError("SIDESHIFT_RELOAD_NOT_FOUND");
   const [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
