@@ -975,6 +975,7 @@ const submit = handleSubmit(async (form) => {
             seoTitleEn: form.seoTitleEn || null,
             seoDescriptionEn: form.seoDescriptionEn || null,
             purchaseNote: form.purchaseNote,
+            buyerFormJson: form.buyerFormJson || null,
             status: form.status,
             sort: form.sort,
             skus: skuDrafts.value.map((sku) => ({
@@ -983,6 +984,12 @@ const submit = handleSubmit(async (form) => {
               price: sku.price,
               status: sku.status,
               sort: sku.sort,
+              regionalPrices: {
+                USD: String(sku.regionalPrices?.USD ?? "").trim(),
+                SGD: String(sku.regionalPrices?.SGD ?? "").trim(),
+                AUD: String(sku.regionalPrices?.AUD ?? "").trim(),
+                JPY: String(sku.regionalPrices?.JPY ?? "").trim(),
+              },
             })),
           }),
         { successMessage: "供应商商品已保存。", notifyError: false },
