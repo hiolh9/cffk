@@ -11,6 +11,7 @@ import { runSupplierMaintenance } from "./supplier/maintenance";
 import { syncPreviousMonthBnmRates } from "./accounting/fx";
 import { processPendingSideShiftReloads } from "./supplier/sideshift-reload";
 import { reconcilePaymegateEvmSettlements } from "./payment/paymegate-settlement";
+import { processSideShiftAutoMooGoldReload } from "./supplier/sideshift-auto-reload";
 
 export const ORDER_PAYMENT_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -26,6 +27,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
   let supplierMaintenance: Awaited<ReturnType<typeof runSupplierMaintenance>> | null = null;
   let fxSync: Awaited<ReturnType<typeof syncPreviousMonthBnmRates>> | null = null;
   let sideShiftReloads: Awaited<ReturnType<typeof processPendingSideShiftReloads>> | null = null;
+  let sideShiftAutoReload: Awaited<ReturnType<typeof processSideShiftAutoMooGoldReload>> | null = null;
   let paymegateEvmSettlements: Awaited<ReturnType<typeof reconcilePaymegateEvmSettlements>> | null = null;
   const failures: string[] = [];
   let attemptedTasks = 0;
@@ -135,6 +137,18 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     reportUnexpectedServerError("scheduled-sideshift-reloads", cause);
   }
 
+  if (runFiveMinuteMaintenance) {
+    attemptedTasks += 1;
+    try {
+      sideShiftAutoReload = await processSideShiftAutoMooGoldReload(database, runtime, now);
+      if (sideShiftAutoReload.failed) failures.push(`MooGold 自动补充失败: ${sideShiftAutoReload.errorCode ?? "UNKNOWN"}`);
+    } catch (cause) {
+      failedTasks += 1;
+      failures.push(`MooGold 自动补充: ${errorMessage(cause)}`);
+      reportUnexpectedServerError("scheduled-sideshift-auto-reload", cause);
+    }
+  }
+
   // Monthly BNM average FX: run once around 01:00–01:05 UTC on day 2 of month (after prior month complete)
   const klParts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kuala_Lumpur",
@@ -181,7 +195,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     reportUnexpectedServerError("scheduled-ops-health-alerts", cause);
   }
 
-  return { runFiveMinuteMaintenance, reconciliation, paymegateEvmSettlements, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads };
+  return { runFiveMinuteMaintenance, reconciliation, paymegateEvmSettlements, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads, sideShiftAutoReload };
 }
 
 function errorMessage(cause: unknown) {

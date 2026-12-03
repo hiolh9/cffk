@@ -14,7 +14,9 @@ import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured }
 import { planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
-const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "CREATED", "BROADCAST", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+
+type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
 function isIpAddress(value: string) {
   const ip = value.trim();
@@ -36,11 +38,12 @@ function parseMinor(value: unknown) {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-export async function processSideShiftAutoMooGoldReload(database: D1Database, runtime: Record<string, unknown>, now = new Date()) {
+export async function processSideShiftAutoMooGoldReload(database: D1Database, runtime: Record<string, unknown>, now = new Date()): Promise<AutoReloadResult> {
   const db = createDrizzleDb(database);
   const [policy] = await db.select().from(sideShiftAutoReloadPolicy)
     .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
-  if (!policy?.enabled) return { triggered: 0, skipped: "DISABLED" as const };
+  if (!policy?.enabled) return { triggered: 0, skipped: "DISABLED" };
+  if (!policy.updatedBy) return { triggered: 0, skipped: "POLICY_ACTOR_MISSING" };
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
   if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !isIpAddress(userIp)) {
@@ -112,7 +115,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       ), 0) + ? <= ?
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftAutoReloadClaim
-        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'CREATED', 'BROADCAST', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
+        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
       )
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftSupplierReload
@@ -128,6 +131,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
 
   let reloadId = "SSR-" + crypto.randomUUID();
   let moogoldOrderId: string | null = null;
+  let moogoldReload: { orderId: string; paymentAddress: string; amount: string; walletCurrency: string; requestedAmount: string } | null = null;
   try {
     const walletAssetRows = await db.select().from(acctAccount).where(and(
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
@@ -163,7 +167,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     });
     if (!sourceCandidates.length) throw new Error("SIDESHIFT_NO_FUNDED_STABLECOIN_SOURCE_WITH_GAS");
 
-    const moogoldReload = await adapter.reloadBalance(plan.requestedUsdt);
+    moogoldReload = await adapter.reloadBalance(plan.requestedUsdt);
     moogoldOrderId = moogoldReload.orderId;
     const sideShiftConfig = getSideShiftConfig(runtime);
     const { quote, shift, route, sourceAccountId } = await createSideShiftFixedReload(runtime, {
@@ -224,14 +228,14 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     }
     await db.update(sideShiftAutoReloadClaim).set({
-      status: transferStatus === "BROADCAST" ? "BROADCAST" : "MANUAL_REQUIRED",
+      status: ["BROADCAST", "CONFIRMED"].includes(transferStatus) ? "BROADCAST" : transferStatus === "BROADCAST_UNKNOWN" ? "BROADCAST_UNKNOWN" : transferStatus === "SIGNING" ? "SIGNING" : "MANUAL_REQUIRED",
       reloadId,
       requestedUsdt: moogoldReload.requestedAmount,
       errorCode: transferError,
       updatedAt: new Date(),
     }).where(eq(sideShiftAutoReloadClaim.claimId, claimId));
     await writeAuditLog(database, {
-      actorUserId: "SYSTEM_AUTO_RELOAD",
+      actorUserId: policy.updatedBy,
       action: "SIDESHIFT_MOOGOLD_AUTO_RELOAD_CREATED",
       entityType: "sideShiftSupplierReload",
       entityId: reloadId,
@@ -243,14 +247,14 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     const errorCode = cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_AUTO_RELOAD_FAILED";
     await db.update(sideShiftAutoReloadClaim).set({ status: "FAILED", errorCode, updatedAt: new Date() })
       .where(eq(sideShiftAutoReloadClaim.claimId, claimId));
-    if (moogoldOrderId) {
+    if (moogoldOrderId && moogoldReload) {
       await db.insert(sideShiftSupplierReload).values({
         reloadId,
         supplierAccountId: account.id,
         moogoldOrderId,
-        moogoldPaymentAddress: "",
-        moogoldAmount: plan.requestedUsdt,
-        walletCurrency: "USD",
+        moogoldPaymentAddress: moogoldReload.paymentAddress,
+        moogoldAmount: moogoldReload.amount,
+        walletCurrency: moogoldReload.walletCurrency,
         status: "FAILED",
         errorCode,
         createdAt: now,
@@ -259,7 +263,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       }).onConflictDoNothing();
     }
     await writeAuditLog(database, {
-      actorUserId: "SYSTEM_AUTO_RELOAD",
+      actorUserId: policy.updatedBy,
       action: "SIDESHIFT_MOOGOLD_AUTO_RELOAD_FAILED",
       entityType: "sideShiftAutoReloadClaim",
       entityId: claimId,
