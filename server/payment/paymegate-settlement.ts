@@ -333,7 +333,9 @@ function currencyMatches(reportedCurrency: string | undefined, orderCurrency: st
   // remains authoritative and the fiat figure must not be compared with tokens.
   if (currency === orderCurrency.trim().toUpperCase()) return true;
   const supported = new Set(["USDC", "USDT", "ETH", "BNB", "POL", "MATIC", "AVAX"]);
-  if (!supported.has(currency)) return false;
+  // Values outside this registry may describe the customer's input asset or
+  // fiat denomination, not the merchant's outgoing EVM payout asset.
+  if (!supported.has(currency)) return true;
   if (payout.assetSymbol === "POL") return currency === "POL" || currency === "MATIC";
   return currency === payout.assetSymbol;
 }
@@ -341,6 +343,8 @@ function currencyMatches(reportedCurrency: string | undefined, orderCurrency: st
 function reportedAmountMatches(reportedAmount: string | undefined, reportedCurrency: string | undefined, orderCurrency: string, payout: ParsedEvmPayout) {
   if (!reportedAmount || !reportedCurrency || reportedCurrency.trim().toUpperCase() === orderCurrency.trim().toUpperCase()) return true;
   const currency = reportedCurrency.trim().toUpperCase();
+  const supported = new Set(["USDC", "USDT", "ETH", "BNB", "POL", "MATIC", "AVAX"]);
+  if (!supported.has(currency)) return true;
   if (payout.assetSymbol === "POL" && currency !== "POL" && currency !== "MATIC") return false;
   if (payout.assetSymbol !== "POL" && currency !== payout.assetSymbol) return false;
   const config = payout.contractAddress
