@@ -15,6 +15,7 @@ Optional RPC overrides:
 
 - `PAYMEGATE_EVM_RPC_URLS`: JSON object mapping supported network names (`ETHEREUM`, `BASE`, `ARBITRUM`, `OPTIMISM`, `POLYGON`, `BSC`, `AVALANCHE`) to HTTPS JSON-RPC URLs. Each endpoint is checked against its expected chain ID. All supported chains must be scannable for automatic payout reconciliation.
 - `BASE_RPC_URL`: legacy Base-only RPC override; `PAYMEGATE_EVM_RPC_URLS.BASE` takes precedence.
+- `TRONGRID_API_KEY`: optional TronGrid API key used for confirmed TRC-20 settlement lookups. Without it, requests use the public endpoint and may be rate-limited.
 
 ## 2. First-stage operation: manual wallet transfer
 
