@@ -230,6 +230,9 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
           currency?: unknown;
           status?: unknown;
           forced?: unknown;
+          transactionRef?: unknown;
+          transactionUUID?: unknown;
+          transactionId?: unknown;
           paidTransactionUUID?: unknown;
           receivingWallet?: unknown;
           providerPayoutAddress?: unknown;
@@ -255,10 +258,17 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
       const data = envelope.data;
       const actualCurrency = typeof data.currency === "string" ? data.currency.toUpperCase() : "";
       const actualAmount = decimalToMinorAmount(data.amount);
-      const transactionId = typeof data.paidTransactionUUID === "string" ? data.paidTransactionUUID : "";
+      // Current Paymegate Order schema exposes transactionRef for verified provider
+      // settlements. Older/alternate responses may use transaction UUID aliases.
+      const transactionReference = [
+        data.transactionRef,
+        data.transactionUUID,
+        data.transactionId,
+        data.paidTransactionUUID,
+      ].find((value) => typeof value === "string" && value.trim().length > 0);
       const matchesOrder = data.orderUUID === paymentOrderNo && data.externalId === orderNo;
       const matchesPayment = actualAmount === amount && actualCurrency === expectedCurrency;
-      const providerSettled = data.status === "PAID" && data.forced !== true && transactionId.length > 0;
+      const providerSettled = data.status === "PAID" && data.forced !== true && Boolean(transactionReference);
 
       if (!matchesOrder || !matchesPayment || !config.currencies.includes(actualCurrency as PaymegateCurrency)) {
         return paymentResult({ verified: false, status: "PENDING", message: "PAYMEGATE_QUERY_ORDER_MISMATCH" });
