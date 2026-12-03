@@ -46,12 +46,12 @@ function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
 }
 
 export const onGetSideShiftReloads = telefuncAction(async () => {
-  const { db } = requireAdmin();
+  const { db, context } = requireAdmin();
   const rows = await db.select().from(sideShiftSupplierReload)
     .orderBy(desc(sideShiftSupplierReload.createdAt))
     .limit(20);
   return {
-    configured: isSideShiftConfigured((requireAdmin() as { context?: { env?: Record<string, unknown> } }).context?.env ?? {}),
+    configured: isSideShiftConfigured(context.env ?? {}),
     rows: rows.map(safeReloadRow),
   };
 });
@@ -221,14 +221,23 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
 });
 
 export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
-  const { database, db, adminUserId } = await requireAdminSecure();
+  const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const reloadId = String(input?.reloadId ?? "").trim();
   if (!reloadId || reloadId.length > 128) appError("SIDESHIFT_RELOAD_NOT_FOUND");
   const [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   if (!reload || !reload.shiftId || reload.status !== "SETTLED_PENDING_CONFIRMATION") appError("SIDESHIFT_RELOAD_NOT_READY");
 
-  const supplierShift = await getSideShiftShift((await import("@/server/env")).env as unknown as Record<string, unknown>, reload.shiftId);
+  // Claim the reconciliation atomically so two admin clicks / retries cannot
+  // consume the same USDC FIFO lots or post duplicate supplier prepayments.
+  const claim = await database.prepare(
+    "UPDATE sideShiftSupplierReload SET status = 'RECONCILING', updatedAt = ? WHERE reloadId = ? AND status = 'SETTLED_PENDING_CONFIRMATION'",
+  ).bind(Date.now(), reloadId).run();
+  if ((claim.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_RELOAD_RECONCILIATION_IN_PROGRESS");
+
+  try {
+  const runtime = context.env ?? {};
+  const supplierShift = await getSideShiftShift(runtime, reload.shiftId);
   if (supplierShift.status !== "settled" || !supplierShift.depositHash || !supplierShift.settleHash) {
     appError("SIDESHIFT_RELOAD_NOT_SETTLED");
   }
@@ -303,4 +312,14 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     note: "MooGold balance increase confirmed; digital asset FIFO consumption and supplier prepayment journal posted.",
   });
   return { reloadId, status: "COMPLETED", creditedMyr: creditedMinor / 100, accountingEventId: event.eventId };
+  } catch (cause) {
+    // Allow a deliberate retry after a transient API/ledger failure. If the
+    // journal already posted, its event reference prevents a second posting.
+    await db.update(sideShiftSupplierReload).set({
+      status: "SETTLED_PENDING_CONFIRMATION",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_RECONCILIATION_FAILED",
+      updatedAt: new Date(),
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    throw cause;
+  }
 });
