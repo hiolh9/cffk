@@ -313,7 +313,7 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
   const [reload] = await db.select().from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   if (!reload || !reload.shiftId || !reload.depositAssetAccountId) appError("SIDESHIFT_RELOAD_NOT_FOUND");
-  if (reload.walletTransferHash || !["MANUAL_REQUIRED", "NOT_SENT", "FAILED"].includes(reload.walletTransferStatus)) {
+  if (reload.walletTransferHash || !["MANUAL_REQUIRED", "NOT_SENT", "FAILED", "BROADCAST_UNKNOWN"].includes(reload.walletTransferStatus)) {
     appError("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   }
   await db.update(sideShiftSupplierReload).set({
