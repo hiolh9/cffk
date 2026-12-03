@@ -21,6 +21,7 @@ export const acctAccount = sqliteTable(
     assetSymbol: text("assetSymbol"),
     network: text("network"),
     walletAddress: text("walletAddress"),
+    tokenContractAddress: text("tokenContractAddress"),
     currency: text("currency").notNull().default("MYR"),
     openingBalanceMyr: real("openingBalanceMyr").notNull().default(0),
     openingBalanceDate: integer("openingBalanceDate", { mode: "timestamp_ms" }),
