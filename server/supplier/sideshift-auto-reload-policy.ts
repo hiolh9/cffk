@@ -5,7 +5,7 @@ export type SideShiftAutoReloadPolicy = {
   maxReloadMinor: number;
   maxDailyReloadMinor: number;
   cooldownMinutes: number;
-  minimumUsdtMyrRate: number | null;
+  maximumUsdtMyrRate: number | null;
 };
 
 export type SideShiftAutoReloadPlanInput = {
@@ -64,8 +64,8 @@ export function planSideShiftAutoReload(input: SideShiftAutoReloadPlanInput): Si
   );
   if (!Number.isSafeInteger(requestedMyrMinor) || requestedMyrMinor <= 0) return { eligible: false, reason: "NO_RELOAD_AMOUNT" };
   const rate = policy.minimumUsdtMyrRate!;
-  // Round UP to cents so the conservative configured MYR/USDT floor is not underfunded.
-  const usdtCents = Math.ceil((requestedMyrMinor / 100 / rate) * 100 - 1e-9);
+  // Round DOWN to cents against a configured upper FX bound, so MYR spend cannot exceed the approved cap.
+  const usdtCents = Math.floor((requestedMyrMinor / 100 / rate) * 100 + 1e-9);
   if (!Number.isSafeInteger(usdtCents) || usdtCents <= 0) return { eligible: false, reason: "USDT_AMOUNT_INVALID" };
   return { eligible: true, requestedMyrMinor, requestedUsdt: (usdtCents / 100).toFixed(2) };
 }

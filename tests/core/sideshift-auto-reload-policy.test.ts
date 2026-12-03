@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
 
-const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, minimumUsdtMyrRate: 4.2 };
+const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
 
 test("auto-reload is disabled unless explicitly enabled", () => {
@@ -11,11 +11,11 @@ test("auto-reload is disabled unless explicitly enabled", () => {
 });
 
 test("plans only the capped gap to target and rounds USDT up", () => {
-  assert.deepEqual(planSideShiftAutoReload(base), { eligible: true, requestedMyrMinor: 25000, requestedUsdt: "59.53" });
+  assert.deepEqual(planSideShiftAutoReload(base), { eligible: true, requestedMyrMinor: 25000, requestedUsdt: "59.52" });
 });
 
 test("daily remaining budget further caps the plan", () => {
-  assert.deepEqual(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 45000 }), { eligible: true, requestedMyrMinor: 5000, requestedUsdt: "11.91" });
+  assert.deepEqual(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 45000 }), { eligible: true, requestedMyrMinor: 5000, requestedUsdt: "11.90" });
 });
 
 test("refuses active claims, cooldown, and balances above threshold", () => {

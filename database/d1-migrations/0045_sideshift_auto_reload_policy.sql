@@ -7,7 +7,7 @@ CREATE TABLE sideShiftAutoReloadPolicy (
   maxReloadMinor INTEGER NOT NULL DEFAULT 0 CHECK (maxReloadMinor >= 0),
   maxDailyReloadMinor INTEGER NOT NULL DEFAULT 0 CHECK (maxDailyReloadMinor >= 0),
   cooldownMinutes INTEGER NOT NULL DEFAULT 1440 CHECK (cooldownMinutes >= 0),
-  minimumUsdtMyrRate REAL,
+  maximumUsdtMyrRate REAL,
   updatedBy TEXT,
   createdAt INTEGER NOT NULL,
   updatedAt INTEGER NOT NULL,

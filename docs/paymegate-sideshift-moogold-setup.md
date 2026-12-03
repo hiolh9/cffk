@@ -68,7 +68,7 @@ Do not treat a balance increase alone as proof of a specific reload. MooGold's c
 
 ## Auto-reload policy foundation (not yet operational)
 
-The D1 migration `0045_sideshift_auto_reload_policy.sql` adds a singleton policy record and idempotent claim records. The pure planner requires an explicit MYR/USDT minimum-rate floor, computes the gap to target, caps a single reload and daily budget, and enforces a cooldown. Defaults are disabled and zero-valued caps. These tables do not themselves trigger transfers. Do not create production policy rows or enable automated reload until the admin settings action, atomic daily-claim transaction, scheduler integration, audit trail, and operational tests are completed.
+The D1 migration `0045_sideshift_auto_reload_policy.sql` adds a singleton policy record and idempotent claim records. The pure planner requires an explicit MYR/USDT maximum-rate ceiling, computes the gap to target, caps a single reload and daily budget, and enforces a cooldown. Defaults are disabled and zero-valued caps. These tables do not themselves trigger transfers. Do not create production policy rows or enable automated reload until the admin settings action, atomic daily-claim transaction, scheduler integration, audit trail, and operational tests are completed.
 
 ## Current limitations
 
