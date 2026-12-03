@@ -206,6 +206,7 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10_000);
       let response: Response;
+      let responseText: string;
       try {
         response = await fetch(`${API_ORIGIN}/v1/orders/${encodeURIComponent(paymentOrderNo)}`, {
           method: "GET",
@@ -216,11 +217,10 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
           redirect: "manual",
           signal: controller.signal,
         });
+        responseText = await response.text();
       } finally {
         clearTimeout(timeout);
       }
-
-      const responseText = await response.text();
       let envelope: {
         success?: unknown;
         data?: {
