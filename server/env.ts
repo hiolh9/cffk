@@ -29,6 +29,22 @@ type AppEnv = typeof cloudflareEnv & {
   SIDESHIFT_REFUND_ADDRESS?: string;
   /** Optional dedicated Base mainnet JSON-RPC URL; overrides the default Base public endpoint. */
   BASE_RPC_URL?: string;
+  /** Turnkey API public key (compressed P-256 hex) for a dedicated restricted signer user. */
+  TURNKEY_API_PUBLIC_KEY?: string;
+  /** Turnkey API private key (P-256 scalar hex); never use a root/admin key here. */
+  TURNKEY_API_PRIVATE_KEY?: string;
+  /** Turnkey organization that owns the imported MetaMask wallet. */
+  TURNKEY_ORGANIZATION_ID?: string;
+  /** Turnkey wallet account address (must equal PAYMEGATE_EVM_PAYOUT_ADDRESS). */
+  TURNKEY_SIGN_WITH?: string;
+  /** Optional Turnkey API origin; defaults to https://api.turnkey.com. */
+  TURNKEY_API_URL?: string;
+  /** Explicitly opt into SideShift ERC-20 transfer automation after configuring Turnkey restrictions. */
+  SIDESHIFT_AUTO_TRANSFER_ENABLED?: string;
+  /** Required literal acknowledgment: SIDESHIFT_STABLECOIN_ONLY. */
+  SIDESHIFT_AUTO_TRANSFER_POLICY_ACK?: string;
+  /** Required maximum estimated native gas cost per SideShift funding transaction, in MYR. */
+  SIDESHIFT_AUTO_MAX_GAS_FEE_MYR?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
