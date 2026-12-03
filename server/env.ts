@@ -13,6 +13,16 @@ type AppEnv = typeof cloudflareEnv & {
   MOOGOLD_RELAY_URL?: string;
   /** Shared HMAC secret; set as a Cloudflare Worker Secret. */
   MOOGOLD_RELAY_SECRET?: string;
+  /** SideShift legacy account secret (32 chars), stored as a Worker Secret. */
+  SIDESHIFT_ACCOUNT_SECRET?: string;
+  /** SideShift Ed25519 public key (64 hex chars). */
+  SIDESHIFT_PUBLIC_KEY?: string;
+  /** SideShift Ed25519 private seed (64 hex chars), stored as a Worker Secret. */
+  SIDESHIFT_PRIVATE_KEY?: string;
+  /** SideShift account ID used as affiliateId. */
+  SIDESHIFT_AFFILIATE_ID?: string;
+  /** Paymegate Base EVM wallet used as SideShift refund destination. */
+  SIDESHIFT_REFUND_ADDRESS?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
