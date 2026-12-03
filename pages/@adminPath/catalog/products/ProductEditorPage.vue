@@ -975,6 +975,7 @@ const submit = handleSubmit(async (form) => {
             seoTitleEn: form.seoTitleEn || null,
             seoDescriptionEn: form.seoDescriptionEn || null,
             purchaseNote: form.purchaseNote,
+            buyerFormJson: form.buyerFormJson || null,
             status: form.status,
             sort: form.sort,
             skus: skuDrafts.value.map((sku) => ({
