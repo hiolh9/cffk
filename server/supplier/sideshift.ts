@@ -29,6 +29,8 @@ export type SideShiftShift = {
   issue?: string;
 };
 
+type SideShiftCoin = { coin: string; networks: string[]; depositVariableOnly?: string[] | boolean; settleVariableOnly?: string[] | boolean; depositOffline?: string[] | boolean; settleOffline?: string[] | boolean };
+
 type SideShiftConfig = {
   accountSecret?: string;
   publicKey?: string;
@@ -163,6 +165,29 @@ export async function createSideShiftFixedReload(
   }
   const permission = await checkSideShiftPermissions(runtime, input.userIp);
   if (!permission.createShift) throw new Error("SIDESHIFT_USER_NOT_ALLOWED");
+
+  // Check the live network list before requesting a fixed quote. SideShift may
+  // pause networks or restrict one side of a pair to variable-rate shifts.
+  const coins = await request<SideShiftCoin[]>(runtime, "GET", "/api/v2/coins", undefined, {
+    userIp: input.userIp,
+    authenticated: false,
+  });
+  const depositCoin = coins.find((coin) => coin.coin.toUpperCase() === "USDC");
+  const settleCoin = coins.find((coin) => coin.coin.toUpperCase() === "USDT");
+  const includes = (value: string[] | boolean | undefined, network: string) =>
+    Array.isArray(value) && value.some((item) => item.toLowerCase() === network);
+  const offline = (value: string[] | boolean | undefined, network: string) =>
+    value === true || includes(value, network);
+  if (
+    !depositCoin?.networks.some((network) => network.toLowerCase() === "base") ||
+    !settleCoin?.networks.some((network) => network.toLowerCase() === "tron") ||
+    includes(depositCoin.depositVariableOnly, "base") ||
+    includes(settleCoin.settleVariableOnly, "tron") ||
+    offline(depositCoin.depositOffline, "base") ||
+    offline(settleCoin.settleOffline, "tron")
+  ) {
+    throw new Error("SIDESHIFT_BASE_USDC_TO_TRON_USDT_FIXED_UNAVAILABLE");
+  }
 
   const quote = await request<SideShiftQuote>(runtime, "POST", "/api/v2/quotes", {
     depositCoin: "USDC",
