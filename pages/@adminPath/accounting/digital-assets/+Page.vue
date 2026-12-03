@@ -131,7 +131,7 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT；否则后台会要求你从 MetaMask 手动转账并附上交易 Hash。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
+        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT。若创建订单时尚未配置，订单会先保留为待人工处理；之后完成签名器配置，系统会定时重试仍在有效期内、且从未签名或广播的订单。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
         <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
