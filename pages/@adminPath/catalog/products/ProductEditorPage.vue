@@ -1,11 +1,22 @@
 <template>
   <section class="flex w-full flex-col gap-6">
+    <Alert v-if="loadError" variant="destructive">
+      <AlertTitle>商品资料加载失败，暂时不能保存</AlertTitle>
+      <AlertDescription>{{ loadError }}</AlertDescription>
+      <Button type="button" variant="outline" size="sm" :disabled="loading" @click="load">
+        {{ loading ? "重新加载中..." : "重新加载" }}
+      </Button>
+    </Alert>
+    <Alert v-if="taxLoadError" variant="destructive">
+      <AlertTitle>税务关联未能加载</AlertTitle>
+      <AlertDescription>本次保存会保留数据库中现有的税务关联，不会将其清空。{{ taxLoadError }}</AlertDescription>
+    </Alert>
     <AdminPageHeader>
       <template #actions>
         <div class="flex items-center gap-2">
           <Button variant="outline" :disabled="saving" @click="goBack">返回商品列表</Button>
-          <Button type="submit" form="product-editor-form" :disabled="saving || loading">
-            {{ saving ? "保存中..." : loading ? "加载中..." : editing ? "保存商品" : "创建商品" }}
+          <Button type="submit" form="product-editor-form" :disabled="saving || loading || Boolean(loadError) || skuSaving">
+            {{ saving ? "保存中..." : loading ? "加载中..." : loadError ? "加载失败" : editing ? "保存商品" : "创建商品" }}
           </Button>
         </div>
       </template>
@@ -233,10 +244,11 @@
                   <FieldError v-if="errors.length" :errors="errors" />
                 </Field>
               </VeeField>
-              <VeeField v-slot="{ componentField }" name="sort">
-                <Field>
+              <VeeField v-slot="{ componentField, errors }" name="sort">
+                <Field :data-invalid="errors.length > 0">
                   <FieldLabel>商品排序</FieldLabel>
-                  <Input v-bind="componentField" type="number" min="0" />
+                  <Input v-bind="componentField" type="number" min="0" :aria-invalid="errors.length > 0" />
+                  <FieldError v-if="errors.length" :errors="errors" />
                 </Field>
               </VeeField>
             </FieldSet>
@@ -482,10 +494,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from "vue";
 import { usePageContext } from "vike-vue/usePageContext";
 import { navigate } from "vike/client/router";
 import { toast } from "vue-sonner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
 import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
@@ -501,7 +514,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { formatCentsAsYuan } from "@/lib/payment-utils";
-import { runTelefunc } from "@/lib/telefunc-client";
+import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import {
   onDeleteProductSku,
   onGetCatalogAdminData,
@@ -533,6 +546,9 @@ const adminPath = (pageContext.routeParams as { adminPath?: string }).adminPath 
 const editing = computed(() => Boolean(props.productId));
 const loading = ref(false);
 const saving = ref(false);
+const loadError = ref<string | null>(null);
+const taxLoadError = ref<string | null>(null);
+const taxLinksLoaded = ref(false);
 const skuSaving = ref(false);
 const mediaPickerOpen = ref(false);
 const deliveryChanging = ref(false);
@@ -876,24 +892,42 @@ function confirmDeliveryTypeChange() {
 
 async function load() {
   loading.value = true;
+  loadError.value = null;
+  taxLoadError.value = null;
+  taxLinksLoaded.value = false;
+
   try {
-    const catalog = await runTelefunc(() => onGetCatalogAdminData({ page: 1, pageSize: 20 }), { notifyError: false });
+    const catalog = await runTelefunc(
+      () => onGetCatalogAdminData({ page: 1, pageSize: 20 }),
+      { notifyError: false },
+    );
     categories.value = (catalog?.categories || []).map((c: any) => ({
       id: c.id,
       name: c.name,
       status: c.status,
     }));
+
     try {
-      const tax = await runTelefunc(() => onGetProductTaxLinks({ productId: props.productId || 0 }), {
-        notifyError: false,
-      });
+      const tax = await runTelefunc(
+        () => onGetProductTaxLinks({ productId: props.productId || 0 }),
+        { notifyError: false },
+      );
       taxTypeOptions.value = (tax as any)?.types || (tax as any)?.taxTypes || [];
-      selectedTaxTypeIds.value = ((tax as any)?.linkedIds || (tax as any)?.productTaxTypeIds || []) as number[];
-    } catch {
+      selectedTaxTypeIds.value = (
+        (tax as any)?.linkedIds || (tax as any)?.productTaxTypeIds || []
+      ) as number[];
+      taxLinksLoaded.value = true;
+    } catch (cause) {
       taxTypeOptions.value = [];
+      if (!props.productId) selectedTaxTypeIds.value = [];
+      taxLoadError.value = userErrorMessage(cause);
     }
+
     if (props.productId) {
-      const detail = await runTelefunc(() => onGetProductAdminDetail({ id: props.productId! }));
+      const detail = await runTelefunc(
+        () => onGetProductAdminDetail({ id: props.productId! }),
+        { notifyError: false },
+      );
       resetForm({ values: productDetailToForm(detail.product) });
       const first = detail.skus?.[0];
       if (first?.deliveryType && first.deliveryType !== "SUPPLIER") {
@@ -913,8 +947,9 @@ async function load() {
       skuDrafts.value = [];
       addSku();
     }
-  } catch {
-    /* */
+  } catch (cause) {
+    loadError.value = userErrorMessage(cause);
+    toast.error(`商品资料加载失败：${loadError.value}`);
   } finally {
     loading.value = false;
   }
@@ -950,7 +985,7 @@ const submit = handleSubmit(async (form) => {
               sort: sku.sort,
             })),
           }),
-        { successMessage: "供应商商品已保存。" },
+        { successMessage: "供应商商品已保存。", notifyError: false },
       );
     } else {
       const base = formToSaveInput(
@@ -1059,9 +1094,13 @@ const payload = {
   sort: Number(base.sort) || 0,
   deliveryType: deliveryType.value,
   skus: skusPayload,
-  taxLinks: selectedTaxTypeIds.value.map((taxTypeId) => ({
-    taxTypeId: Number(taxTypeId),
-  })),
+  ...(taxLinksLoaded.value
+    ? {
+        taxLinks: selectedTaxTypeIds.value.map((taxTypeId) => ({
+          taxTypeId: Number(taxTypeId),
+        })),
+      }
+    : {}),
 };
 
 // 去掉 undefined，避免个别 Telefunc 版本对「键存在但值为 undefined」过敏
@@ -1069,14 +1108,33 @@ const clean = JSON.parse(JSON.stringify(payload));
 
 await runTelefunc(() => onSaveProduct(clean), {
   successMessage: props.productId ? "商品已保存。" : "商品已创建。",
+  notifyError: false,
 });
     }
     goBack();
-  } catch {
-    /* */
+  } catch (cause) {
+    toast.error(userErrorMessage(cause));
   } finally {
     saving.value = false;
   }
+}, ({ errors }) => {
+  const firstError = Object.values(errors)
+    .flat()
+    .find((message) => typeof message === "string" && message.trim());
+
+  toast.error(
+    firstError
+      ? `商品资料未通过验证：${firstError}`
+      : "商品资料未通过验证，请检查必填字段。",
+  );
+
+  void nextTick().then(() => {
+    const firstInvalid = document.querySelector<HTMLElement>(
+      '#product-editor-form [aria-invalid="true"]',
+    );
+    firstInvalid?.scrollIntoView({ behavior: "smooth", block: "center" });
+    firstInvalid?.focus({ preventScroll: true });
+  });
 });
 
 onMounted(load);
