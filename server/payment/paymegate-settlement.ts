@@ -324,7 +324,7 @@ async function findEvmPayout(
 
 const nativePriceCache = new Map<string, Promise<number | null>>();
 
-async function historicalNativeUsdPrice(pair: string, eventDate: Date): Promise<number | null> {
+export async function historicalNativeUsdPrice(pair: string, eventDate: Date): Promise<number | null> {
   const minute = Math.floor(eventDate.getTime() / 60_000) * 60_000;
   const cacheKey = `${pair}:${minute}`;
   const cached = nativePriceCache.get(cacheKey);
