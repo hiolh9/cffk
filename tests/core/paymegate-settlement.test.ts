@@ -121,9 +121,9 @@ test("EVM payout parsers reject failed receipts, wrong wallets and invalid addre
 
 
 test("Paymegate fee reconciliation derives only the positive gross-order to verified-payout variance", () => {
-  assert.equal(calculatePaymegateSettlementFeeMyr("100", 4.5, 445.5), 4.5);
-  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 98.5), 1.5);
-  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 100), 0);
-  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 101), -1);
+  assert.equal(calculatePaymegateSettlementFeeMyr("10000", 4.5, 445.5), 4.5);
+  assert.equal(calculatePaymegateSettlementFeeMyr("10000", 1, 98.5), 1.5);
+  assert.equal(calculatePaymegateSettlementFeeMyr("10000", 1, 100), 0);
+  assert.equal(calculatePaymegateSettlementFeeMyr("10000", 1, 101), -1);
   assert.throws(() => calculatePaymegateSettlementFeeMyr("0", 1, 1), /VALUE_INVALID/);
 });

@@ -9,8 +9,8 @@ import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getEnabledPaymentProvider } from "./config";
 import { getProviderDefinition } from "./registry";
 
-export function calculatePaymegateSettlementFeeMyr(orderAmount: string | number, orderFxRate: number, payoutValueMyr: number) {
-  const amount = Number(orderAmount);
+export function calculatePaymegateSettlementFeeMyr(orderAmountMinor: string | number, orderFxRate: number, payoutValueMyr: number) {
+  const amount = Number(orderAmountMinor) / 100;
   if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(orderFxRate) || orderFxRate <= 0 || !Number.isFinite(payoutValueMyr) || payoutValueMyr < 0) throw new Error("PAYMEGATE_SETTLEMENT_VALUE_INVALID");
   return Math.round((amount * orderFxRate - payoutValueMyr) * 100) / 100;
 }
@@ -587,13 +587,13 @@ export async function reconcilePaymegateEvmSettlements(
             externalRef: feeExternalRef,
             evidenceRef: txHash,
             exchangeRateSource: "Order currency " + candidate.currency + " → MYR at BNM " + orderFx.rate + " (" + orderFx.yearMonth + ", " + orderFx.source + "); payout valued at MYR " + valueMyr,
-            notes: "Unclassified Paymegate settlement deduction. Gross local order value MYR " + (Number(candidate.amount) * orderFx.rate).toFixed(2) + "; verified on-chain payout value MYR " + valueMyr.toFixed(2) + "; difference MYR " + feeMyr.toFixed(2) + ". Provider/platform/network fee components are not separately disclosed in verified settlement data.",
+            notes: "Unclassified Paymegate settlement deduction. Gross local order value MYR " + (Number(candidate.amount) / 100 * orderFx.rate).toFixed(2) + "; verified on-chain payout value MYR " + valueMyr.toFixed(2) + "; difference MYR " + feeMyr.toFixed(2) + ". Provider/platform/network fee components are not separately disclosed in verified settlement data.",
             createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
           });
           feesRecorded += 1;
           feeVarianceMyr += feeMyr;
         } else if (feeMyr < -0.01) {
-          console.warn("paymegate-settlement-payout-exceeds-order-value-review", { orderNo: candidate.orderNo, grossOrderValueMyr: Number(candidate.amount) * orderFx.rate, payoutValueMyr: valueMyr });
+          console.warn("paymegate-settlement-payout-exceeds-order-value-review", { orderNo: candidate.orderNo, grossOrderValueMyr: Number(candidate.amount) / 100 * orderFx.rate, payoutValueMyr: valueMyr });
           skipped += 1;
         }
       }
