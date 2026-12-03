@@ -26,8 +26,8 @@ Optional RPC overrides:
 5. Create a MooGold reload from the administrator page. The system requests an exact fixed SideShift quote and uses MooGold's returned one-time TRON payment address.
 6. If automatic signing is not enabled, send the exact quoted deposit asset, network, amount, and address manually from the configured wallet. Never substitute a different chain or token.
 7. Submit the transaction hash for verification. The service verifies the receipt against the exact SideShift shift details.
-8. Allow the Worker cron to poll SideShift. Supplier credit is only considered paid after the exact USDT/TRON settlement transfer is verified on-chain to the reload's unique MooGold payment address.
-9. Check MooGold account history and wallet balance independently. A chain-confirmed transfer is evidence of payment to the address, not proof that MooGold's internal wallet has posted the credit.
+8. Allow the Worker cron to poll SideShift. Once the exact USDT/TRON settlement transfer is independently verified on-chain to the reload's unique MooGold payment address, the system automatically books the supplier-prepayment asset at the settlement-time BNM USD/MYR valuation and records the source asset FIFO cost. This does not wait for the supplier wallet display to update.
+9. Check MooGold account history and wallet balance independently. A chain-confirmed transfer is evidence of payment to the unique address, not proof that MooGold's internal wallet display has posted the credit. The administrator balance-sync confirmation updates the operational reconciliation status only; it does not create a second supplier-prepayment journal.
 
 ## 3. Optional Turnkey signing — keep disabled until independently secured
 
@@ -53,7 +53,7 @@ Additional guard:
 
 The Worker cron is configured in `wrangler.jsonc` to run once per minute. It polls active SideShift shifts, checks wallet-transfer receipts, and verifies the TRON settlement transaction. Keep the cron enabled for status reconciliation.
 
-Do not treat a balance increase alone as proof of a specific reload. MooGold's current public balance endpoint does not provide a reload-specific receipt; concurrent orders, other top-ups, and manual adjustments can change the balance. Use MooGold account history and administrator confirmation before posting supplier prepayment accounting.
+Do not treat a balance increase alone as proof of a specific reload. MooGold's current public balance endpoint does not provide a reload-specific receipt; concurrent orders, other top-ups, and manual adjustments can change the balance. The Worker instead verifies SideShift's settlement hash against TronGrid's confirmed TRC-20 history, exact USDT contract, exact amount and unique MooGold address before automatically posting supplier prepayment. The later administrator balance-sync confirmation is separate and cannot post a duplicate journal.
 
 ## 5. Production go-live checklist
 
@@ -62,13 +62,13 @@ Do not treat a balance increase alone as proof of a specific reload. MooGold's c
 - Confirm the correct supplier account is enabled and is a MooGold account with MYR wallet currency.
 - Confirm digital-asset ledger balances for the selected stablecoin and its native gas asset.
 - Run readiness and a small manual transfer first; verify the EVM receipt, SideShift shift, TRON settlement, MooGold account history, and accounting journals independently.
-- Review gateway settlement statements before treating any difference between customer gross payment and on-chain payout value as a confirmed gateway fee. An unexplained difference may include FX/settlement variance.
+- Review gateway settlement statements and reconcile the automatically posted Paymegate deduction. The journal uses one consolidated, unclassified settlement-fee/variance amount; it does not claim to split platform, provider, network and conversion components. Reclassify it if the provider statement shows a different treatment.
 - Keep automatic signing disabled until Turnkey policies and all operational limits have been reviewed and tested.
 - Do not merge or deploy this draft pull request as a substitute for production verification.
 
 ## Current limitations
 
 - This integration does not yet implement a persistent threshold/target auto-replenishment policy for the MooGold MYR balance.
-- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms the transfer to MooGold's address, not internal account posting.
+- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. The visible wallet balance remains a separate operational reconciliation.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.
