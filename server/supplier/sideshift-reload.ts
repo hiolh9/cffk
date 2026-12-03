@@ -4,7 +4,6 @@ import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
-import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
@@ -63,7 +62,6 @@ export async function processPendingSideShiftReloads(
   let transfersSubmitted = 0;
   let transferFeesRecorded = 0;
   let supplierPaymentsConfirmed = 0;
-  let supplierPaymentsConfirmed = 0;
   for (const row of rows) {
     if (!row.shiftId) continue;
     try {
@@ -83,10 +81,10 @@ export async function processPendingSideShiftReloads(
         }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
         updated += 1;
 
-        if (status === "SETTLED_PENDING_CONFIRMATION") {
+        if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING"].includes(row.supplierCreditStatus)) {
           try {
             const credit = await reconcileSideShiftMooGoldOnchainCredit(database, runtime, row.reloadId, now);
-            if (credit.status === "PAYMENT_CONFIRMED") supplierPaymentsConfirmed += 1;
+            if (credit.status === "PAYMENT_CONFIRMED" && !("alreadyConfirmed" in credit && credit.alreadyConfirmed)) supplierPaymentsConfirmed += 1;
           } catch (cause) {
             failed += 1;
             console.error("sideshift-moogold-onchain-credit-reconciliation", {
