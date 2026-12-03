@@ -175,8 +175,9 @@
               <td class="py-2 whitespace-nowrap">{{ new Date(r.createdAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</td>
               <td class="font-mono">{{ r.moogoldOrderId }}</td>
               <td>
-                <div class="font-medium">{{ sideShiftStatusLabel(r.status) }}</div>
+                <div class="font-medium">{{ r.status === "SETTLED_PENDING_CONFIRMATION" && r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "TRON 付款已核验，预付款已自动入账" : sideShiftStatusLabel(r.status) }}</div>
                 <div class="text-muted-foreground">{{ r.sideShiftStatus || "—" }}</div>
+                <div v-if="r.supplierCreditStatus" class="text-muted-foreground">MooGold 预付款：{{ sideShiftCreditStatusLabel(r.supplierCreditStatus) }}</div>
                 <div v-if="r.errorCode" class="max-w-[220px] break-words text-destructive">{{ r.errorCode }}</div>
               </td>
               <td>
@@ -207,14 +208,14 @@
                 </Button>
                 <template v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'">
                   <Button size="sm" variant="outline" :disabled="sideShiftConfirmingId === r.reloadId" @click="previewSideShiftCredit(r.reloadId)">
-                    {{ sideShiftConfirmingId === r.reloadId ? "读取中..." : "读取 MooGold 实时余额" }}
+                    {{ sideShiftConfirmingId === r.reloadId ? "读取中..." : r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "确认 MooGold 余额已同步" : "读取 MooGold 实时余额" }}
                   </Button>
                   <div v-if="sideShiftBalancePreviews[r.reloadId]" class="mt-2 space-y-1 rounded border p-2">
                     <div>充值前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.beforeMinor / 100) }}</div>
                     <div>当前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.afterMinor / 100) }}</div>
                     <div class="font-semibold">余额净增加：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.creditedMinor / 100) }}</div>
-                    <p class="max-w-[260px] text-muted-foreground">注意：MooGold 此接口只返回当前 MYR 钱包余额，不提供这笔 Reload 的独立到账回执。此处是从创建订单时起的净变化，期间的采购、其他充值或人工调整也会影响余额。请先核对 MooGold 账户记录，再确认记账。</p>
-                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">确认已核对的余额变化并记账</Button>
+                    <p class="max-w-[260px] text-muted-foreground">注意：MooGold API 只返回当前 MYR 钱包余额，不提供单笔 Reload 回执。链上 TRON USDT 到账已独立核验时，供应商预付款已按到账时 BNM 汇率自动入账；此处只用于核对 MooGold 钱包余额是否同步。若链上付款尚未核验，余额净变化仍可能受期间采购、其他充值或人工调整影响，必须先核对供应商账户记录。</p>
+                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">{{ r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "确认余额同步（不会重复入账）" : "确认已核对的余额变化并记账" }}</Button>
                   </div>
                 </template>
                 <span v-else-if="r.status === 'COMPLETED'" class="text-muted-foreground">已完成入账</span>
@@ -282,7 +283,7 @@ const eventForm = reactive({
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
 const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
-type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; depositAssetDecimals:number|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferAttemptedAt:string|null; walletTransferErrorCode:string|null; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; walletTransferFeeMyr:number|null; sourceAssetCostMyr:number|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
+type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; depositAssetDecimals:number|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferAttemptedAt:string|null; walletTransferErrorCode:string|null; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; walletTransferFeeMyr:number|null; sourceAssetCostMyr:number|null; supplierCreditStatus:string; supplierCreditAttemptedAt:string|null; supplierCreditConfirmedAt:string|null; supplierCreditTxHash:string|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
 const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
@@ -382,6 +383,15 @@ async function createSideShiftReload() {
   }
 }
 
+function sideShiftCreditStatusLabel(status: string) {
+  return ({
+    PENDING: "等待 TRON 链上付款核验",
+    VERIFYING: "正在核验 TRON 交易并记账",
+    PAYMENT_CONFIRMED: "链上已付款，预付款已自动入账；待余额同步",
+    BALANCE_CONFIRMED: "供应商余额已核对",
+  } as Record<string, string>)[status] || status;
+}
+
 function sideShiftTransferStatusLabel(status: string) {
   const labels: Record<string, string> = {
     NOT_SENT: "尚未发送",
@@ -432,12 +442,18 @@ async function previewSideShiftCredit(reloadId: string) {
 async function confirmSideShiftCredit(reloadId: string) {
   const preview = sideShiftBalancePreviews.value[reloadId];
   if (!preview) { toast.error("请先读取 MooGold 实时余额"); return; }
-  if (!window.confirm(`确认 MooGold 余额由 RM ${money(preview.beforeMinor / 100)} 变为 RM ${money(preview.afterMinor / 100)}，净增加 RM ${money(preview.creditedMinor / 100)}？系统会再次读取余额，只有数值完全一致才会记账。`)) return;
+  const paymentAlreadyBooked = sideShiftRows.value.find((row) => row.reloadId === reloadId)?.supplierCreditStatus === "PAYMENT_CONFIRMED";
+  const confirmationText = paymentAlreadyBooked
+    ? "链上 TRON 付款和供应商预付款已自动核验入账。现在只确认 MooGold 钱包余额已同步，不会重复记账。"
+    : "系统会再次读取 MooGold 余额；核对净变化和供应商记录后，才会创建供应商预付款分录。";
+  if (!window.confirm(`确认 MooGold 余额由 RM ${money(preview.beforeMinor / 100)} 变为 RM ${money(preview.afterMinor / 100)}，净增加 RM ${money(preview.creditedMinor / 100)}？${confirmationText}`)) return;
   sideShiftConfirmingId.value = reloadId;
   try {
     const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId, expectedBalanceAfterMinor: preview.afterMinor }));
     delete sideShiftBalancePreviews.value[reloadId];
-    toast.success(`MooGold 实际余额增加 RM ${money(result.creditedMyr)}，数字资产与供应商预付款已记账`);
+    toast.success(paymentAlreadyBooked
+      ? `已确认 MooGold 余额同步，预付款此前已自动入账（RM ${money(result.creditedMyr)}），不会重复记账`
+      : `MooGold 实际余额增加 RM ${money(result.creditedMyr)}，数字资产与供应商预付款已记账`);
     await load();
   } catch (e) {
     delete sideShiftBalancePreviews.value[reloadId];
