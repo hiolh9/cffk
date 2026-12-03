@@ -888,6 +888,99 @@ test("Paymegate webhook verifies signed raw body, event identity, settlement and
   assert.equal(stale.message, "PAYMEGATE_SIGNATURE_INVALID");
 });
 
+test("Paymegate order query confirms only matching provider-settled payments", async () => {
+  const originalFetch = globalThis.fetch;
+  const orderUUID = "9cb50d55-9e02-4fc0-a824-277ac39b4144";
+  let request: Request | null = null;
+  globalThis.fetch = async (input, init) => {
+    request = new Request(input, init);
+    return new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderUUID,
+        externalId: "ORD-PMG-QUERY-1",
+        amount: "12.34",
+        currency: "AUD",
+        status: "PAID",
+        forced: false,
+        paidTransactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const adapter = createProviderAdapter("PAYMEGATE", paymegateConfig);
+    const result = await adapter.query!({
+      orderNo: "ORD-PMG-QUERY-1",
+      paymentOrderNo: orderUUID,
+      amount: 1234,
+      currency: "AUD",
+    });
+
+    assert.ok(request);
+    assert.equal(request!.method, "GET");
+    assert.equal(request!.url, `https://api.paymegate.com/v1/orders/${orderUUID}`);
+    assert.equal(request!.headers.get("X-API-Key"), paymegateConfig.apiKey);
+    assert.deepEqual(result, {
+      provider: "PAYMEGATE",
+      verified: true,
+      orderNo: "ORD-PMG-QUERY-1",
+      paymentOrderNo: orderUUID,
+      amount: 1234,
+      currency: "AUD",
+      status: "PAID",
+      message: "PAYMEGATE_API_ORDER_QUERY",
+    });
+
+    // A manually forced PAID order has no provider-settled transaction and must not
+    // be auto-confirmed as a customer payment by the status-query fallback.
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderUUID,
+        externalId: "ORD-PMG-QUERY-1",
+        amount: "12.34",
+        currency: "AUD",
+        status: "PAID",
+        forced: true,
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    const forced = await adapter.query!({
+      orderNo: "ORD-PMG-QUERY-1",
+      paymentOrderNo: orderUUID,
+      amount: 1234,
+      currency: "AUD",
+    });
+    assert.equal(forced.verified, false);
+    assert.equal(forced.status, "PENDING");
+    assert.equal(forced.message, "PAYMEGATE_QUERY_FORCED_PAYMENT_NOT_PROVIDER_SETTLED");
+
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      success: true,
+      data: {
+        orderUUID,
+        externalId: "ORD-PMG-QUERY-1",
+        amount: "12.35",
+        currency: "AUD",
+        status: "PAID",
+        forced: false,
+        paidTransactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+    const mismatch = await adapter.query!({
+      orderNo: "ORD-PMG-QUERY-1",
+      paymentOrderNo: orderUUID,
+      amount: 1234,
+      currency: "AUD",
+    });
+    assert.equal(mismatch.verified, false);
+    assert.equal(mismatch.status, "PENDING");
+    assert.equal(mismatch.message, "PAYMEGATE_QUERY_ORDER_MISMATCH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Paymegate callback parser preserves raw JSON and ignores nested metadata values", () => {
   const rawBody = JSON.stringify({
     id: "event-1",
