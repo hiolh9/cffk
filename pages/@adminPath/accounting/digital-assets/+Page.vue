@@ -123,27 +123,29 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">选择已由 Paymegate 到账并核实的 USDC/USDT 等支持 EVM 资产；系统动态匹配 SideShift 固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。</p>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已由 Paymegate 入账的白名单 USDC/USDT 资产、SideShift 实时报价与账面余额，自动选择来源数量最低的可用固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。也可手动指定来源资产。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
       <div v-if="!sideShiftConfigured" class="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-        SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate Base 钱包地址。当前不会创建实际交易。
+        SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT；否则后台会要求你从 MetaMask 手动转账并附上交易 Hash。</p>
+        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT；否则后台会要求你从 MetaMask 手动转账并附上交易 Hash。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
       </div>
       <div class="grid gap-3 md:grid-cols-4">
         <div class="grid gap-1">
           <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
           <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="AUTO">自动选择最佳固定报价路线</option>
             <option value="">选择已到账资产</option>
             <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
               {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
             </option>
           </select>
-          <p v-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "原生币" }}</p>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较 USDC / USDT 的实时固定报价和可用余额，优先选择所需来源数量最低的路线。</p>
+          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
         </div>
         <div class="grid gap-1">
           <label class="text-xs font-medium">MooGold 供应商账户</label>
@@ -157,7 +159,7 @@
           <Input v-model="sideShiftForm.amountUsdt" inputmode="decimal" placeholder="例如 100.00" />
         </div>
         <div class="flex items-end">
-          <Button :disabled="!sideShiftConfigured || sideShiftCreating || !sideShiftForm.supplierAccountId || !sideShiftForm.amountUsdt.trim()" @click="createSideShiftReload">
+          <Button :disabled="!sideShiftConfigured || sideShiftCreating || !sideShiftForm.supplierAccountId || !paymegateEvmAssetAccounts.length || !sideShiftForm.amountUsdt.trim()" @click="createSideShiftReload">
             {{ sideShiftCreating ? "创建中..." : "创建跨链充值订单" }}
           </Button>
         </div>
@@ -275,14 +277,15 @@ const sideShiftRows = ref<SideShiftReloadRow[]>([]);
 const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
-const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "" });
+const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
 const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
   account.providerKey === "PAYMEGATE"
   && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
-  && account.assetSymbol
+  && ["USDC", "USDT"].includes(account.assetSymbol.toUpperCase())
   && account.network
+  && account.tokenContractAddress
   && Number(account.balanceQuantity) > 0
-  && account.network !== "TRON"
+  && ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())
 ));
 const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
@@ -313,7 +316,8 @@ async function load() {
     moogoldAccounts.value = (suppliers.items || []).filter((a: { id: string; name: string; provider: string; enabled: boolean }) => a.provider === "moogold" && a.enabled).map((a: { id: string; name: string }) => ({ id: a.id, name: a.name }));
     if (!reloadForm.supplierAccountId && moogoldAccounts.value.length) reloadForm.supplierAccountId = moogoldAccounts.value[0]!.id;
     if (!sideShiftForm.supplierAccountId && moogoldAccounts.value.length) sideShiftForm.supplierAccountId = moogoldAccounts.value[0]!.id;
-    if (!sideShiftForm.sourceAssetAccountId && paymegateEvmAssetAccounts.value.length) sideShiftForm.sourceAssetAccountId = paymegateEvmAssetAccounts.value[0]!.accountId;
+    if (!paymegateEvmAssetAccounts.value.length) sideShiftForm.sourceAssetAccountId = "";
+    else if (!sideShiftForm.sourceAssetAccountId || (sideShiftForm.sourceAssetAccountId !== "AUTO" && !paymegateEvmAssetAccounts.value.some((a) => a.accountId === sideShiftForm.sourceAssetAccountId))) sideShiftForm.sourceAssetAccountId = "AUTO";
     await loadSideShiftReloads();
   } catch (e) { toast.error(userErrorMessage(e, "读取数字资产账本失败")); }
   finally { loading.value = false; }
@@ -358,7 +362,7 @@ async function createSideShiftReload() {
   sideShiftCreating.value = true;
   try {
     await runTelefunc(() => onCreateSideShiftMooGoldReload({ ...sideShiftForm }));
-    toast.success("SideShift 固定兑换订单已创建；来源网络和币种按你选中的 EVM 资产自动匹配");
+    toast.success("SideShift 固定兑换订单已创建；系统已按实时固定报价选择来源资产路线");
     await loadSideShiftReloads();
   } catch (e) {
     toast.error(userErrorMessage(e, "创建 SideShift 充值订单失败"));
