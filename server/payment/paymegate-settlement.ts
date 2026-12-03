@@ -1,10 +1,11 @@
 import { and, asc, desc, eq, gte } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
-import { acctAccount, acctSale } from "@/database/drizzle/schema-settlement";
+import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createDigitalAssetEvent } from "@/server/accounting/digital-assets";
 import { ensureGatewayClearingAccount } from "@/server/accounting/accounts";
+import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getEnabledPaymentProvider } from "./config";
 import { getProviderDefinition } from "./registry";
 
@@ -229,12 +230,11 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         continue;
       }
 
-      const saleRows = await db.select({ transactionFxRate: acctSale.transactionFxRate }).from(acctSale)
-        .where(eq(acctSale.sourceOrderPk, candidate.id)).limit(1);
-      const rate = Number(saleRows[0]?.transactionFxRate);
-      if (!Number.isFinite(rate) || rate <= 0) {
-        throw new Error("PAYMEGATE_ORDER_ACCOUNTING_FX_RATE_MISSING");
-      }
+      // The payout asset is USD-pegged USDC even when the customer order was AUD.
+      // Use the USD/MYR rate for the actual asset, never the customer's order currency.
+      const valuationDate = candidate.paidAt ?? candidate.createdAt;
+      const fx = await resolveTransactionFxRate(database, "USD", valuationDate.getTime());
+      const rate = fx.rate;
       const quantity = Number(transfer.quantity);
       if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("PAYMEGATE_BASE_USDC_AMOUNT_INVALID");
       const valueMyr = Math.round(quantity * rate * 100) / 100;
@@ -251,7 +251,7 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         externalRef: attempt.paymentOrderNo,
         txHash,
         counterpartyAddress: transfer.sender,
-        exchangeRateSource: `USDC/USD 1:1 × locked order USD/MYR ${rate}`,
+        exchangeRateSource: `USDC/USD 1:1 × BNM monthly USD/MYR ${rate} (${fx.yearMonth}, ${fx.source})`,
         evidenceRef: candidate.orderNo,
         notes: `Automatic Paymegate custom EVM payout reconciliation. Confirmed Circle native USDC transfer on Base for order ${candidate.orderNo}.`,
         createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
