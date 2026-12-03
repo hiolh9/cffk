@@ -66,9 +66,13 @@ Do not treat a balance increase alone as proof of a specific reload. MooGold's c
 - Keep automatic signing disabled until Turnkey policies and all operational limits have been reviewed and tested.
 - Do not merge or deploy this draft pull request as a substitute for production verification.
 
+## Auto-reload policy foundation (not yet operational)
+
+The D1 migration `0045_sideshift_auto_reload_policy.sql` adds a singleton policy record and idempotent claim records. The pure planner requires an explicit MYR/USDT minimum-rate floor, computes the gap to target, caps a single reload and daily budget, and enforces a cooldown. Defaults are disabled and zero-valued caps. These tables do not themselves trigger transfers. Do not create production policy rows or enable automated reload until the admin settings action, atomic daily-claim transaction, scheduler integration, audit trail, and operational tests are completed.
+
 ## Current limitations
 
-- This integration does not yet implement a persistent threshold/target auto-replenishment policy for the MooGold MYR balance.
+- A persistent auto-reload policy schema and pure safety planner are being introduced, but the admin configuration UI, atomic daily-budget claim integration, cron trigger, and end-to-end tests are not yet wired. The policy defaults to disabled; do not enable or rely on it until those pieces are complete.
 - MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. The visible wallet balance remains a separate operational reconciliation.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.
