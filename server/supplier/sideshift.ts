@@ -53,6 +53,8 @@ type SideShiftConfig = {
 };
 
 export type SideShiftDepositSource = {
+  /** Ledger account used to fund the selected route (present for automatic account selection). */
+  accountId?: string;
   assetSymbol: string;
   network: string;
   tokenContractAddress?: string | null;
@@ -312,6 +314,8 @@ export async function createSideShiftFixedReload(
     userIp: string;
     externalId: string;
     source?: SideShiftDepositSource;
+    /** When provided, quote all funded candidates and choose the lowest exact fixed-quote input. */
+    sourceCandidates?: SideShiftDepositSource[];
   },
 ) {
   const config = getSideShiftConfig(runtime);
@@ -322,42 +326,74 @@ export async function createSideShiftFixedReload(
   const permission = await checkSideShiftPermissions(runtime, input.userIp);
   if (!permission.createShift) throw new Error("SIDESHIFT_USER_NOT_ALLOWED");
 
-  const source = input.source ?? {
+  const defaultSource = {
     assetSymbol: "USDC",
     network: "BASE",
     tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
   };
+  const candidates = input.sourceCandidates?.length
+    ? input.sourceCandidates
+    : [input.source ?? defaultSource];
+  // The supported payout scanner currently recognizes at most two stablecoins on each of seven EVM chains.
+  if (candidates.length > 14) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
   const coins = await listSideShiftCoins(runtime, input.userIp);
-  const route = resolveSideShiftDepositRoute(coins, source);
-  const quote = await request<SideShiftQuote>(runtime, "POST", "/api/v2/quotes", {
-    depositCoin: route.depositCoin,
-    depositNetwork: route.depositNetwork,
-    settleCoin: route.settleCoin,
-    settleNetwork: route.settleNetwork,
-    settleAmount: input.settleAmount,
-    affiliateId: config.affiliateId,
-  }, { userIp: input.userIp });
 
-  const depositAmount = Number(quote.depositAmount);
-  const settleAmount = Number(quote.settleAmount);
-  const expiresAt = new Date(quote.expiresAt);
-  if (
-    !quote.id
-    || !Number.isFinite(depositAmount) || depositAmount <= 0
-    || !Number.isFinite(settleAmount) || settleAmount <= 0
-    || !Number.isFinite(expiresAt.getTime())
-    || expiresAt.getTime() <= Date.now() + 30_000
-    || Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
-  ) {
-    throw new Error("SIDESHIFT_QUOTE_INVALID");
-  }
-  if (input.source?.maxDepositAmount !== undefined) {
-    const available = parseDecimalUnits(input.source.maxDepositAmount, route.depositDecimals);
-    const required = parseDecimalUnits(quote.depositAmount, route.depositDecimals);
-    if (available === null || required === null || required > available) {
-      throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+  const quoted = await Promise.allSettled(candidates.map(async (candidate) => {
+    const route = resolveSideShiftDepositRoute(coins, candidate);
+    const quote = await request<SideShiftQuote>(runtime, "POST", "/api/v2/quotes", {
+      depositCoin: route.depositCoin,
+      depositNetwork: route.depositNetwork,
+      settleCoin: route.settleCoin,
+      settleNetwork: route.settleNetwork,
+      settleAmount: input.settleAmount,
+      affiliateId: config.affiliateId,
+    }, { userIp: input.userIp });
+    const depositAmount = Number(quote.depositAmount);
+    const settleAmount = Number(quote.settleAmount);
+    const expiresAt = new Date(quote.expiresAt);
+    if (
+      !quote.id
+      || !Number.isFinite(depositAmount) || depositAmount <= 0
+      || !Number.isFinite(settleAmount) || settleAmount <= 0
+      || !Number.isFinite(expiresAt.getTime())
+      || expiresAt.getTime() <= Date.now() + 30_000
+      || Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
+      || (quote.depositNetwork && quote.depositNetwork.toLowerCase() !== route.depositNetwork)
+      || (quote.settleNetwork && quote.settleNetwork.toLowerCase() !== route.settleNetwork)
+    ) {
+      throw new Error("SIDESHIFT_QUOTE_INVALID");
     }
+    if (candidate.maxDepositAmount !== undefined) {
+      const available = parseDecimalUnits(candidate.maxDepositAmount, route.depositDecimals);
+      const required = parseDecimalUnits(quote.depositAmount, route.depositDecimals);
+      if (available === null || required === null || required > available) {
+        throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+      }
+    }
+    return { source: candidate, route, quote, depositAmount };
+  }));
+
+  const viable = quoted
+    .filter((result): result is PromiseFulfilledResult<{
+      source: SideShiftDepositSource;
+      route: SideShiftRoute;
+      quote: SideShiftQuote;
+      depositAmount: number;
+    }> => result.status === "fulfilled")
+    .map((result) => result.value)
+    .sort((a, b) => a.depositAmount - b.depositAmount
+      || a.route.depositNetwork.localeCompare(b.route.depositNetwork)
+      || a.route.depositAssetSymbol.localeCompare(b.route.depositAssetSymbol));
+
+  if (!viable.length) {
+    const firstFailure = quoted.find((result): result is PromiseRejectedResult => result.status === "rejected");
+    const reason = firstFailure?.reason instanceof Error ? firstFailure.reason.message : "";
+    throw new Error(reason || "SIDESHIFT_NO_FUNDED_FIXED_ROUTE");
   }
+
+  // Fixed quotes include SideShift's trading/network fees. Compare only allow-listed USD-pegged
+  // assets and pick the route requiring the least source quantity; native gas is checked later.
+  const { source, route, quote } = viable[0]!;
 
   const shift = await request<SideShiftShift>(runtime, "POST", "/api/v2/shifts/fixed", {
     settleAddress: input.settleAddress,
@@ -380,7 +416,7 @@ export async function createSideShiftFixedReload(
   ) {
     throw new Error("SIDESHIFT_SHIFT_RESPONSE_MISMATCH");
   }
-  return { quote, shift, route };
+  return { quote, shift, route, sourceAccountId: source.accountId ?? null };
 }
 
 export async function getSideShiftShift(runtime: SideShiftRuntime, shiftId: string) {
