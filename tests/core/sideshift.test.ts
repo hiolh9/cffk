@@ -66,7 +66,7 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
       settleAddress: "T1111111111111111111111111111111111",
       userIp: "203.0.113.10",
       externalId: "SSR-test-1",
-      source: { assetSymbol: "USDC", network: "BASE", tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+      source: { assetSymbol: "USDC", network: "BASE", tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", maxDepositAmount: "120" },
     });
     assert.equal(result.quote.id, "quote-123");
     assert.equal(result.shift.id, "shift-12345678");
@@ -82,7 +82,7 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
     assert.equal(calls[0]!.request.headers.get("x-user-ip"), "203.0.113.10");
     assert.equal(calls[2]!.request.headers.get("x-sideshift-secret"), "legacy-test-secret");
     assert.deepEqual(await calls[2]!.request.clone().json(), {
-      depositCoin: "USDC",
+      depositCoin: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       depositNetwork: "base",
       settleCoin: "USDT",
       settleNetwork: "tron",
@@ -188,5 +188,47 @@ test("SideShift refuses token routes without a stored contract address", () => {
     assetSymbol: "USDC",
     network: "BASE",
   }), /SIDESHIFT_SOURCE_TOKEN_CONTRACT_REQUIRED/);
+});
+
+
+test("SideShift refuses to create a fixed shift when the exact quote exceeds the ledger balance", async () => {
+  const originalFetch = globalThis.fetch;
+  let fixedShiftCalled = false;
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
+    if (url.pathname === "/api/v2/coins") return jsonResponse([
+      { coin: "USDC", networks: ["base"], tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } } },
+      { coin: "USDT", networks: ["tron"] },
+    ]);
+    if (url.pathname === "/api/v2/quotes") return jsonResponse({
+      id: "quote-insufficient",
+      depositAmount: "100.000001",
+      settleAmount: "97.76",
+      rate: "0.9776",
+      expiresAt,
+    });
+    if (url.pathname === "/api/v2/shifts/fixed") fixedShiftCalled = true;
+    return jsonResponse({ error: { code: "UNEXPECTED" } }, 500);
+  }) as typeof fetch;
+
+  try {
+    await assert.rejects(() => createSideShiftFixedReload(runtime, {
+      settleAmount: "97.76",
+      settleAddress: "T1111111111111111111111111111111111",
+      userIp: "203.0.113.10",
+      externalId: "SSR-insufficient",
+      source: {
+        assetSymbol: "USDC",
+        network: "BASE",
+        tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        maxDepositAmount: "100",
+      },
+    }), /SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT/);
+    assert.equal(fixedShiftCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
