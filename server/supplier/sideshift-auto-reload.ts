@@ -92,10 +92,8 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     not(inArray(sideShiftSupplierReload.status, ["FAILED", "REFUNDED", "EXPIRED"])),
   ));
   const manualCommittedMinor = reloadsToday.filter((reload) => !autoReloadIds.has(reload.reloadId)).reduce((sum, reload) => {
-    const estimated = Number(reload.estimatedCreditMyr);
-    if (Number.isFinite(estimated) && estimated > 0) return sum + Math.round(estimated * 100);
     const settleAmount = Number(reload.settleAmount);
-    if (Number.isFinite(settleAmount) && settleAmount > 0) return sum + Math.round(settleAmount * fx.rate * 100);
+    if (Number.isFinite(settleAmount) && settleAmount > 0) return sum + Math.round(settleAmount * maximumRate * 100);
     return sum + policy.maxReloadMinor;
   }, 0);
   const dailyCommittedMinor = claimsToday.reduce((sum, claim) => sum + claim.requestedMyrMinor, 0) + manualCommittedMinor;
@@ -171,7 +169,6 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       + COALESCE((
         SELECT SUM(
           CASE
-            WHEN estimatedCreditMyr IS NOT NULL AND estimatedCreditMyr > 0 THEN CAST(ROUND(estimatedCreditMyr * 100) AS INTEGER)
             WHEN settleAmount IS NOT NULL AND CAST(settleAmount AS REAL) > 0 THEN CAST(ROUND(CAST(settleAmount AS REAL) * ? * 100) AS INTEGER)
             ELSE ?
           END
@@ -195,7 +192,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     ON CONFLICT(idempotencyKey) DO NOTHING
   `).bind(
     claimId, account.id, businessDate, idempotencyKey, plan.requestedMyrMinor, plan.requestedUsdt, now.getTime(), now.getTime(),
-    account.id, businessDate, fx.rate, policy.maxReloadMinor, account.id, dayStart.getTime(), businessDate,
+    account.id, businessDate, maximumRate, policy.maxReloadMinor, account.id, dayStart.getTime(), businessDate,
     plan.requestedMyrMinor, policy.maxDailyReloadMinor, account.id, account.id,
   ).run();
   if ((claim.meta?.changes ?? 0) !== 1) return { triggered: 0, skipped: "AUTO_RELOAD_BUDGET_OR_IDEMPOTENCY_CLAIMED" };
@@ -260,11 +257,26 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       transferError = transfer.reason ?? null;
     } catch (cause) {
       transferError = cause instanceof Error ? cause.message : "SIDESHIFT_AUTO_TRANSFER_FAILED";
-      await db.update(sideShiftSupplierReload).set({
-        walletTransferStatus: "MANUAL_REQUIRED",
-        walletTransferErrorCode: transferError.slice(0, 240),
-        updatedAt: new Date(),
-      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      const [transferState] = await db.select({
+        walletTransferStatus: sideShiftSupplierReload.walletTransferStatus,
+        walletTransferAttemptedAt: sideShiftSupplierReload.walletTransferAttemptedAt,
+      }).from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+      transferStatus = transferState?.walletTransferStatus ?? "MANUAL_REQUIRED";
+      if (transferStatus === "NOT_SENT" && transferState?.walletTransferAttemptedAt) {
+        transferStatus = "BROADCAST_UNKNOWN";
+        await db.update(sideShiftSupplierReload).set({
+          walletTransferStatus: "BROADCAST_UNKNOWN",
+          walletTransferErrorCode: transferError.slice(0, 240),
+          updatedAt: new Date(),
+        }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      } else if (transferStatus === "NOT_SENT") {
+        transferStatus = "MANUAL_REQUIRED";
+        await db.update(sideShiftSupplierReload).set({
+          walletTransferStatus: "MANUAL_REQUIRED",
+          walletTransferErrorCode: transferError.slice(0, 240),
+          updatedAt: new Date(),
+        }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      }
     }
     await db.update(sideShiftAutoReloadClaim).set({
       status: ["BROADCAST", "CONFIRMED"].includes(transferStatus) ? "BROADCAST" : transferStatus === "BROADCAST_UNKNOWN" ? "BROADCAST_UNKNOWN" : transferStatus === "SIGNING" ? "SIGNING" : "MANUAL_REQUIRED",
