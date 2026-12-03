@@ -14,7 +14,7 @@ import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/acc
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 
-const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING"] as const;
+const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
 function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
   return {
