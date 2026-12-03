@@ -284,7 +284,45 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   const adapter = await createSupplierAdapterFromAccount(account);
   if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   const before = await adapter.testConnection();
-  const reload = await adapter.reloadBalance(amountUsdt);
+  const now = new Date();
+  const [autoPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
+    .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+  const budgetRate = autoPolicy?.enabled ? Number(autoPolicy.maximumUsdtMyrRate) : 1;
+  const reservedMyrMinor = Math.ceil(Number(amountUsdt) * (Number.isFinite(budgetRate) && budgetRate > 0 ? budgetRate : 1) * 100);
+  if (!Number.isSafeInteger(reservedMyrMinor) || reservedMyrMinor <= 0) appError("SIDESHIFT_MANUAL_RELOAD_AMOUNT_INVALID");
+  const manualClaimId = "SSMC-" + crypto.randomUUID();
+  const manualIdempotencyKey = "MANUAL:" + account.id + ":" + manualClaimId;
+  const manualClaim = await database.prepare(`
+    INSERT INTO sideShiftAutoReloadClaim
+      (claimId, supplierAccountId, businessDate, idempotencyKey, requestedMyrMinor, requestedUsdt, status, createdAt, updatedAt)
+    SELECT ?, ?, ?, ?, ?, ?, 'MANUAL_CREATING', ?, ?
+    WHERE NOT EXISTS (
+      SELECT 1 FROM sideShiftAutoReloadClaim
+      WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM sideShiftSupplierReload
+      WHERE supplierAccountId = ? AND status IN ('WAITING_DEPOSIT', 'PENDING', 'PROCESSING', 'REVIEW', 'SETTLING', 'SETTLED_PENDING_CONFIRMATION', 'RECONCILING', 'REFUNDING')
+    )
+    ON CONFLICT(idempotencyKey) DO NOTHING
+  `).bind(
+    manualClaimId, account.id,
+    new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit" }).format(now),
+    manualIdempotencyKey, reservedMyrMinor, amountUsdt, now.getTime(), now.getTime(),
+    account.id, account.id,
+  ).run();
+  if ((manualClaim.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_RELOAD_ALREADY_IN_PROGRESS");
+  let reload: Awaited<ReturnType<typeof adapter.reloadBalance>>;
+  try {
+    reload = await adapter.reloadBalance(amountUsdt);
+  } catch (cause) {
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: "FAILED",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "MOOGOLD_RELOAD_CREATE_FAILED",
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
+    throw cause;
+  }
   const reloadId = `SSR-${crypto.randomUUID()}`;
   let fxRateToMyr: number | null = null;
   let estimatedCreditMyr: number | null = null;
@@ -340,6 +378,12 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       updatedAt: now,
       notes: `Best funded fixed quote selected from ${sourceCandidates.length} Paymegate EVM stablecoin account(s): ${route.depositAssetSymbol}/${route.depositNetwork} → USDT/TRON.`,
     });
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: "MANUAL_REQUIRED",
+      reloadId,
+      requestedUsdt: reload.requestedAmount,
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     let transferResult: { status: string; txHash?: string; reason?: string } = { status: "MANUAL_REQUIRED", reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
     try {
       const readiness = await canAutoFundSideShift(runtime, payoutWalletAddress);
@@ -367,6 +411,14 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       transferResult = { status: current?.walletTransferStatus ?? "MANUAL_REQUIRED", reason: message };
     }
 
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: transferResult.status === "BROADCAST" || transferResult.status === "CONFIRMED" ? "BROADCAST"
+        : transferResult.status === "BROADCAST_UNKNOWN" ? "BROADCAST_UNKNOWN"
+          : transferResult.status === "SIGNING" ? "SIGNING" : "MANUAL_REQUIRED",
+      reloadId,
+      requestedUsdt: reload.requestedAmount,
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     await writeAuditLog(database, {
       actorUserId: adminUserId,
       action: "SIDESHIFT_MOOGOLD_RELOAD_CREATED",
@@ -402,6 +454,11 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     };
   } catch (cause) {
     const now = new Date();
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: "FAILED",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_CREATE_FAILED",
+      updatedAt: now,
+    }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     await db.insert(sideShiftSupplierReload).values({
       reloadId,
       supplierAccountId: account.id,
