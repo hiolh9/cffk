@@ -18,6 +18,7 @@ import { normalizeLegacyProtocolVersion, supplierPurchaseContextSchema } from ".
 import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
+import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -586,7 +587,12 @@ try {
         adapter.testConnection(),
         adapter.getSku(sourceBinding.upstreamProductId, sourceBinding.upstreamSkuId),
       ]);
-      if (!remoteSku.active || remoteSku.stockQuantity < task.quantity) throw new Error("supplier_stock_insufficient");
+      const availabilityFailure = getSupplierSkuAvailabilityFailure(remoteSku, task.quantity);
+      if (availabilityFailure) {
+        throw new Error(availabilityFailure === "SUPPLIER_SKU_UNAVAILABLE"
+          ? "supplier_sku_unavailable"
+          : "supplier_stock_insufficient");
+      }
       purchaseContext = remoteSku.purchaseContext ?? purchaseContext;
 
       const liveQuote = adapter.quote

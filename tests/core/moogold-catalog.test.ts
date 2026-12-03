@@ -509,3 +509,58 @@ describe("MooGold catalog", () => {
     });
   });
 });
+
+
+test("MooGold getSku refreshes stock status on every pre-payment lookup", async () => {
+  let stockStatus = "instock";
+  let detailCalls = 0;
+  const adapter = new MoogoldAdapter({
+    baseUrl: "https://moogold-live-stock.example",
+    partnerId: "partner-live-stock",
+    secretKey: "secret-key",
+    categoryIds: [50],
+    currency: "MYR",
+    currencyDecimals: 2,
+    fetcher: async (input) => {
+      const path = new URL(String(input)).pathname;
+      if (!path.endsWith("/product/product_detail")) throw new Error(`Unexpected endpoint: ${path}`);
+      detailCalls += 1;
+      return jsonResponse({
+        Product_Name: "Live stock test",
+        Variation: [{ variation_id: 501, variation_name: "1 unit", variation_price: "2.50", stock_status: stockStatus }],
+      });
+    },
+  });
+  await expect(adapter.getSku("500", "501")).resolves.toMatchObject({ active: true, stockQuantity: 1 });
+  stockStatus = "outofstock";
+  await expect(adapter.getSku("500", "501")).resolves.toMatchObject({ active: false, stockQuantity: 0 });
+  stockStatus = "pending_review";
+  await expect(adapter.getSku("500", "501")).resolves.toMatchObject({ active: false, stockQuantity: 0 });
+  expect(detailCalls).toBe(3);
+});
+
+test("MooGold uses explicit stock_quantity and fails closed when stock metadata is absent", async () => {
+  const adapter = new MoogoldAdapter({
+    baseUrl: "https://moogold-explicit-stock.example",
+    partnerId: "partner-explicit-stock",
+    secretKey: "secret-key",
+    categoryIds: [50],
+    currency: "MYR",
+    currencyDecimals: 2,
+    fetcher: async (_input, init) => {
+      const payload = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      if (String(payload.product_id) === "600") {
+        return jsonResponse({
+          Product_Name: "Explicit stock test",
+          Variation: [{ variation_id: 601, variation_name: "2 units", variation_price: "2.50", stock_status: "instock", stock_quantity: 2 }],
+        });
+      }
+      return jsonResponse({
+        Product_Name: "Missing stock test",
+        Variation: [{ variation_id: 701, variation_name: "Unknown", variation_price: "2.50" }],
+      });
+    },
+  });
+  await expect(adapter.getSku("600", "601")).resolves.toMatchObject({ active: true, stockQuantity: 2 });
+  await expect(adapter.getSku("700", "701")).resolves.toMatchObject({ active: false, stockQuantity: 0 });
+});

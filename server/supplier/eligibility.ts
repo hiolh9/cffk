@@ -7,6 +7,7 @@ import { loadSupplierCredentials } from "./credentials";
 import { supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
 import { createDrizzleDb } from "@/database/drizzle";
+import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
 
 function supplierErrorDetails(cause: unknown) {
   if (cause instanceof Error) {
@@ -147,8 +148,8 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
         adapter.testConnection(),
         adapter.getSku(binding.upstreamProductId, binding.upstreamSkuId),
       ]);
-      if (!remoteSku.active) appError("SUPPLIER_SKU_UNAVAILABLE");
-      if (remoteSku.stockQuantity < quantity) appError("SUPPLIER_STOCK_NOT_ENOUGH");
+      const availabilityFailure = getSupplierSkuAvailabilityFailure(remoteSku, quantity);
+      if (availabilityFailure) appError(availabilityFailure);
       const context = remoteSku.purchaseContext
         ? supplierPurchaseContextSchema.parse(remoteSku.purchaseContext)
         : binding.purchaseContextJson
