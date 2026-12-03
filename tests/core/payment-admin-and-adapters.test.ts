@@ -904,6 +904,16 @@ test("Paymegate order query confirms only matching provider-settled payments", a
         status: "PAID",
         forced: false,
         paidTransactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+        receivingWallet: "0x1111111111111111111111111111111111111111",
+        providerPayoutAddress: "0x1111111111111111111111111111111111111111",
+        providerTxOut: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        providerTxIn: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        receivedAmount: "12.30",
+        receivedCurrency: "USDC",
+        platformFeeAmount: "0.10",
+        netAmount: "12.30",
+        feeCollectionStatus: "PROVIDER_SPLIT",
+        paidAt: "2026-12-03T11:30:00.000Z",
       },
     }), { status: 200, headers: { "content-type": "application/json" } });
   };
@@ -930,6 +940,19 @@ test("Paymegate order query confirms only matching provider-settled payments", a
       currency: "AUD",
       status: "PAID",
       message: "PAYMEGATE_API_ORDER_QUERY",
+      settlement: {
+        receivingWallet: "0x1111111111111111111111111111111111111111",
+        providerPayoutAddress: "0x1111111111111111111111111111111111111111",
+        providerTxIn: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        providerTxOut: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        receivedAmount: "12.30",
+        receivedCurrency: "USDC",
+        platformFeeAmount: "0.10",
+        netAmount: "12.30",
+        feeCollectionStatus: "PROVIDER_SPLIT",
+        paidAt: "2026-12-03T11:30:00.000Z",
+        forced: false,
+      },
     });
 
     // A manually forced PAID order has no provider-settled transaction and must not
