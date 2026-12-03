@@ -9,6 +9,12 @@ import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getEnabledPaymentProvider } from "./config";
 import { getProviderDefinition } from "./registry";
 
+export function calculatePaymegateSettlementFeeMyr(orderAmount: string | number, orderFxRate: number, payoutValueMyr: number) {
+  const amount = Number(orderAmount);
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(orderFxRate) || orderFxRate <= 0 || !Number.isFinite(payoutValueMyr) || payoutValueMyr < 0) throw new Error("PAYMEGATE_SETTLEMENT_VALUE_INVALID");
+  return Math.round((amount * orderFxRate - payoutValueMyr) * 100) / 100;
+}
+
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const BINANCE_MARKET_DATA_ORIGIN = "https://data-api.binance.vision";
 
@@ -431,6 +437,8 @@ export async function reconcilePaymegateEvmSettlements(
   let recorded = 0;
   let skipped = 0;
   let failed = 0;
+  let feesRecorded = 0;
+  let feeVarianceMyr = 0;
 
   for (const candidate of candidates) {
     if (recorded >= limit) break;
@@ -448,7 +456,7 @@ export async function reconcilePaymegateEvmSettlements(
           eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
           eq(acctDigitalAssetEvent.externalRef, attempt.paymentOrderNo),
         )).limit(1);
-      if (existing) { skipped += 1; continue; }
+      const receiptAlreadyRecorded = Boolean(existing);
 
       scanned += 1;
       const result = await adapter.query({
@@ -508,13 +516,13 @@ export async function reconcilePaymegateEvmSettlements(
       const valueMyr = Math.round(quantity * unitPriceUsd * fx.rate * 100) / 100;
       if (!Number.isFinite(valueMyr) || valueMyr <= 0) throw new Error("PAYMEGATE_EVM_PAYOUT_VALUE_INVALID");
 
-      const [existingTx] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+      const [existingTx] = await db.select({ eventId: acctDigitalAssetEvent.eventId, externalRef: acctDigitalAssetEvent.externalRef })
         .from(acctDigitalAssetEvent)
         .where(and(
           eq(acctDigitalAssetEvent.eventType, "RECEIPT"),
           eq(acctDigitalAssetEvent.txHash, txHash),
         )).limit(1);
-      if (existingTx) {
+      if ((receiptAlreadyRecorded && existing?.txHash !== txHash) || (existingTx && existingTx.externalRef !== attempt.paymentOrderNo) || (existingTx && !receiptAlreadyRecorded)) {
         skipped += 1;
         continue;
       }
@@ -527,30 +535,67 @@ export async function reconcilePaymegateEvmSettlements(
         walletAddress,
         payout.contractAddress,
       );
-      await createDigitalAssetEvent(database, {
-        eventDate: payout.eventDate,
-        eventType: "RECEIPT",
-        destinationAccountId: assetAccount.accountId,
-        counterAccountId: gatewayAccountId,
-        quantity: payout.quantity,
-        outputValueMyr: valueMyr,
-        counterValueMyr: valueMyr,
-        externalRef: attempt.paymentOrderNo,
-        txHash,
-        counterpartyAddress: payout.sender,
-        exchangeRateSource: payout.valuation === "USD_PEG"
-          ? `${payout.assetSymbol}/USD 1:1 assumed × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`
-          : `${payout.assetSymbol}/USDT Binance 1-minute close ${unitPriceUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
-        evidenceRef: candidate.orderNo,
-        notes: [
-          "Automatic Paymegate Custom EVM payout reconciliation.",
-          `Verified chain ${payout.networkLabel} (chainId ${payout.chainId}).`,
-          payout.contractAddress ? `Allow-listed token contract ${payout.contractAddress}.` : "Direct native-coin transfer.",
-          "Payout destination matched the configured MetaMask EVM address.",
-        ].join(" "),
-        createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
-      });
-      recorded += 1;
+      if (!receiptAlreadyRecorded) {
+        await createDigitalAssetEvent(database, {
+          eventDate: payout.eventDate,
+          eventType: "RECEIPT",
+          destinationAccountId: assetAccount.accountId,
+          counterAccountId: gatewayAccountId,
+          quantity: payout.quantity,
+          outputValueMyr: valueMyr,
+          counterValueMyr: valueMyr,
+          externalRef: attempt.paymentOrderNo,
+          txHash,
+          counterpartyAddress: payout.sender,
+          exchangeRateSource: payout.valuation === "USD_PEG"
+            ? payout.assetSymbol + "/USD 1:1 assumed × BNM monthly USD/MYR " + fx.rate + " (" + fx.yearMonth + ", " + fx.source + ")"
+            : payout.assetSymbol + "/USDT Binance 1-minute close " + unitPriceUsd + " × BNM monthly USD/MYR " + fx.rate + " (" + fx.yearMonth + ", " + fx.source + ")",
+          evidenceRef: candidate.orderNo,
+          notes: [
+            "Automatic Paymegate Custom EVM payout reconciliation.",
+            "Verified chain " + payout.networkLabel + " (chainId " + payout.chainId + ").",
+            payout.contractAddress ? "Allow-listed token contract " + payout.contractAddress + "." : "Direct native-coin transfer.",
+            "Payout destination matched the configured MetaMask EVM address.",
+          ].join(" "),
+          createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
+        });
+        recorded += 1;
+      }
+
+      const feeExternalRef = "PAYMEGATE_FEE:" + attempt.paymentOrderNo;
+      const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+        .from(acctDigitalAssetEvent)
+        .where(and(
+          eq(acctDigitalAssetEvent.eventType, "FEE"),
+          eq(acctDigitalAssetEvent.externalRef, feeExternalRef),
+        )).limit(1);
+      if (!existingFee) {
+        const orderFx = await resolveTransactionFxRate(database, candidate.currency, (candidate.paidAt ?? candidate.createdAt).getTime());
+        const feeMyr = calculatePaymegateSettlementFeeMyr(candidate.amount, orderFx.rate, valueMyr);
+        if (feeMyr > 0.01) {
+          const feeEventDate = new Date(Math.max(payout.eventDate.getTime(), (candidate.paidAt ?? candidate.createdAt).getTime()));
+          await createDigitalAssetEvent(database, {
+            eventDate: feeEventDate,
+            eventType: "FEE",
+            counterAccountId: gatewayAccountId,
+            quantity: feeMyr.toFixed(2),
+            assetSymbol: "MYR",
+            network: "FIAT",
+            outputValueMyr: feeMyr,
+            counterValueMyr: feeMyr,
+            externalRef: feeExternalRef,
+            evidenceRef: txHash,
+            exchangeRateSource: "Order currency " + candidate.currency + " → MYR at BNM " + orderFx.rate + " (" + orderFx.yearMonth + ", " + orderFx.source + "); payout valued at MYR " + valueMyr,
+            notes: "Unclassified Paymegate settlement deduction. Gross local order value MYR " + (Number(candidate.amount) * orderFx.rate).toFixed(2) + "; verified on-chain payout value MYR " + valueMyr.toFixed(2) + "; difference MYR " + feeMyr.toFixed(2) + ". Provider/platform/network fee components are not separately disclosed in verified settlement data.",
+            createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
+          });
+          feesRecorded += 1;
+          feeVarianceMyr += feeMyr;
+        } else if (feeMyr < -0.01) {
+          console.warn("paymegate-settlement-payout-exceeds-order-value-review", { orderNo: candidate.orderNo, grossOrderValueMyr: Number(candidate.amount) * orderFx.rate, payoutValueMyr: valueMyr });
+          skipped += 1;
+        }
+      }
     } catch (cause) {
       failed += 1;
       console.error("paymegate-evm-settlement-reconciliation", {
@@ -563,6 +608,8 @@ export async function reconcilePaymegateEvmSettlements(
   return {
     scanned,
     recorded,
+    feesRecorded,
+    feeVarianceMyr: Math.round(feeVarianceMyr * 100) / 100,
     skipped,
     failed,
     configured: true,

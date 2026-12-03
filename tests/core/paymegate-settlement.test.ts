@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import {
   BASE_USDC_CONTRACT,
+  calculatePaymegateSettlementFeeMyr,
   PAYMEGATE_EVM_CHAINS,
   parseBaseUsdcTransferReceipt,
   parseEvmNativeTransfer,
@@ -116,4 +117,13 @@ test("EVM payout parsers reject failed receipts, wrong wallets and invalid addre
     blockNumber: "0x1",
     logs: [transferLog(1_000_000n)],
   }, "not-an-address"), null);
+});
+
+
+test("Paymegate fee reconciliation derives only the positive gross-order to verified-payout variance", () => {
+  assert.equal(calculatePaymegateSettlementFeeMyr("100", 4.5, 445.5), 4.5);
+  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 98.5), 1.5);
+  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 100), 0);
+  assert.equal(calculatePaymegateSettlementFeeMyr("100", 1, 101), -1);
+  assert.throws(() => calculatePaymegateSettlementFeeMyr("0", 1, 1), /VALUE_INVALID/);
 });
