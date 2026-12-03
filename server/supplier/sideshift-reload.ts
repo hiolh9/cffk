@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, isNull, lt, ne, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
-import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
@@ -86,6 +86,13 @@ export async function processPendingSideShiftReloads(
           errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
         }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
         updated += 1;
+        if (status === "REFUNDED" || status === "EXPIRED") {
+          await db.update(sideShiftAutoReloadClaim).set({ status: "CANCELLED", updatedAt: now })
+            .where(eq(sideShiftAutoReloadClaim.reloadId, row.reloadId));
+        } else if (status === "MANUAL_REVIEW") {
+          await db.update(sideShiftAutoReloadClaim).set({ status: "MANUAL_REQUIRED", updatedAt: now })
+            .where(eq(sideShiftAutoReloadClaim.reloadId, row.reloadId));
+        }
 
         if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING"].includes(row.supplierCreditStatus)) {
           try {

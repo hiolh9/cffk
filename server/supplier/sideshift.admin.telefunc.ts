@@ -6,7 +6,7 @@ import { assertStepUp } from "@/server/security/step-up";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
@@ -352,6 +352,7 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
     updatedAt: new Date(),
     notes: "Manual MetaMask transaction hash supplied by admin; awaiting independent on-chain recipient, token and amount verification.",
   }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "SIDESHIFT_EVM_WALLET_TRANSFER_HASH_ATTACHED",

@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
-import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { createDigitalAssetEvent } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { getSideShiftShift } from "./sideshift";
@@ -83,6 +83,7 @@ export async function reconcileSideShiftMooGoldOnchainCredit(
       supplierCreditTxHash: transfer.transactionId,
       updatedAt: now,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    await db.update(sideShiftAutoReloadClaim).set({ status: "PAYMENT_CONFIRMED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
     return { status: "PAYMENT_CONFIRMED" as const, alreadyRecorded: true, eventId: existing.eventId };
   }
 
@@ -125,6 +126,7 @@ export async function reconcileSideShiftMooGoldOnchainCredit(
       updatedAt: now,
       errorCode: null,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    await db.update(sideShiftAutoReloadClaim).set({ status: "PAYMENT_CONFIRMED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
     return { status: "PAYMENT_CONFIRMED" as const, eventId: event.eventId, journalEntryId: event.journalEntryId, outputValueMyr };
   } catch (cause) {
     await db.update(sideShiftSupplierReload).set({
