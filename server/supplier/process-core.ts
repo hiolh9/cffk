@@ -44,6 +44,7 @@ function errorCode(cause: unknown) {
 function isBusinessQuoteFailure(code: string) {
   return [
     "supplier_stock_insufficient",
+    "supplier_sku_unavailable",
     "supplier_binding_cost_limit",
     "supplier_account_cost_limit",
     "supplier_balance_insufficient",
