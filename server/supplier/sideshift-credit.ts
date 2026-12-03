@@ -51,10 +51,14 @@ export async function reconcileSideShiftMooGoldOnchainCredit(
   const [assetAccount] = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountId, reload.depositAssetAccountId),
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.isActive, true),
   )).limit(1);
-  if (!assetAccount || assetAccount.assetSymbol !== reload.depositCoin
-    || assetAccount.network?.toLowerCase() !== String(reload.depositNetwork).toLowerCase()) {
+  const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim().toLowerCase();
+  if (!assetAccount || !payoutWallet || assetAccount.walletAddress?.toLowerCase() !== payoutWallet
+    || assetAccount.assetSymbol !== reload.depositCoin
+    || assetAccount.network?.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
+    || assetAccount.tokenContractAddress?.toLowerCase() !== String(reload.depositTokenContractAddress ?? "").toLowerCase()) {
     throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
   }
   const [existing] = await db.select().from(acctDigitalAssetEvent).where(and(
