@@ -231,6 +231,16 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
           status?: unknown;
           forced?: unknown;
           paidTransactionUUID?: unknown;
+          receivingWallet?: unknown;
+          providerPayoutAddress?: unknown;
+          providerTxIn?: unknown;
+          providerTxOut?: unknown;
+          receivedAmount?: unknown;
+          receivedCurrency?: unknown;
+          platformFeeAmount?: unknown;
+          netAmount?: unknown;
+          feeCollectionStatus?: unknown;
+          paidAt?: unknown;
         };
       };
       try {
@@ -261,6 +271,20 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
         });
       }
 
+      const settlement = {
+        ...(typeof data.receivingWallet === "string" ? { receivingWallet: data.receivingWallet } : {}),
+        ...(typeof data.providerPayoutAddress === "string" ? { providerPayoutAddress: data.providerPayoutAddress } : {}),
+        ...(typeof data.providerTxIn === "string" ? { providerTxIn: data.providerTxIn } : {}),
+        ...(typeof data.providerTxOut === "string" ? { providerTxOut: data.providerTxOut } : {}),
+        ...(typeof data.receivedAmount === "string" ? { receivedAmount: data.receivedAmount } : {}),
+        ...(typeof data.receivedCurrency === "string" ? { receivedCurrency: data.receivedCurrency.toUpperCase() } : {}),
+        ...(typeof data.platformFeeAmount === "string" ? { platformFeeAmount: data.platformFeeAmount } : {}),
+        ...(typeof data.netAmount === "string" ? { netAmount: data.netAmount } : {}),
+        ...(typeof data.feeCollectionStatus === "string" ? { feeCollectionStatus: data.feeCollectionStatus } : {}),
+        ...(typeof data.paidAt === "string" ? { paidAt: data.paidAt } : {}),
+        ...(typeof data.forced === "boolean" ? { forced: data.forced } : {}),
+      };
+
       return paymentResult({
         verified: true,
         orderNo,
@@ -269,6 +293,7 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
         currency: actualCurrency,
         status: "PAID",
         message: "PAYMEGATE_API_ORDER_QUERY",
+        settlement,
       });
     },
   };
