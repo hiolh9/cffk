@@ -1,0 +1,306 @@
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { telefuncAction } from "@/server/telefunc-action";
+import { appError } from "@/lib/app-error";
+import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
+import { assertStepUp } from "@/server/security/step-up";
+import { writeAuditLog } from "@/server/accounting/audit";
+import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
+import { acctAccount } from "@/database/drizzle/schema-settlement";
+import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { createSupplierAdapterFromAccount } from "./providers/factory";
+import { MoogoldAdapter } from "./providers/moogold";
+import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/accounting/digital-assets";
+import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
+import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
+
+const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION"] as const;
+
+function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
+  return {
+    reloadId: row.reloadId,
+    supplierAccountId: row.supplierAccountId,
+    moogoldOrderId: row.moogoldOrderId,
+    moogoldPaymentAddress: row.moogoldPaymentAddress,
+    moogoldAmount: row.moogoldAmount,
+    walletCurrency: row.walletCurrency,
+    shiftId: row.shiftId,
+    status: row.status,
+    sideShiftStatus: row.sideShiftStatus,
+    depositAddress: row.depositAddress,
+    depositAmount: row.depositAmount,
+    settleAmount: row.settleAmount,
+    rate: row.rate,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    depositHash: row.depositHash,
+    settleHash: row.settleHash,
+    supplierBalanceBeforeMinor: row.supplierBalanceBeforeMinor,
+    supplierBalanceAfterMinor: row.supplierBalanceAfterMinor,
+    estimatedCreditMyr: row.estimatedCreditMyr,
+    fxRateToMyr: row.fxRateToMyr,
+    lastCheckedAt: row.lastCheckedAt?.toISOString() ?? null,
+    errorCode: row.errorCode,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    completedAt: row.completedAt?.toISOString() ?? null,
+  };
+}
+
+export const onGetSideShiftReloads = telefuncAction(async () => {
+  const { db } = requireAdmin();
+  const rows = await db.select().from(sideShiftSupplierReload)
+    .orderBy(desc(sideShiftSupplierReload.createdAt))
+    .limit(20);
+  return {
+    configured: isSideShiftConfigured((requireAdmin() as { context?: { env?: Record<string, unknown> } }).context?.env ?? {}),
+    rows: rows.map(safeReloadRow),
+  };
+});
+
+export const onCheckSideShiftReadiness = telefuncAction(async () => {
+  const { context } = await requireAdminSecure();
+  await assertStepUp(context.env?.DB as D1Database, context.user?.id ?? "");
+  const runtime = context.env ?? {};
+  if (!isSideShiftConfigured(runtime)) appError("SIDESHIFT_CONFIGURATION_INCOMPLETE");
+  if (!context.clientIp) appError("SIDESHIFT_USER_IP_REQUIRED");
+  const permissions = await checkSideShiftPermissions(runtime, context.clientIp);
+  return {
+    configured: true,
+    createShiftAllowed: permissions.createShift,
+    baseToTronPair: "USDC / base → USDT / tron",
+  };
+});
+
+export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string }) => {
+  const { database, db, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const supplierAccountId = String(input?.supplierAccountId ?? "").trim();
+  const amountUsdt = String(input?.amountUsdt ?? "").trim();
+  if (!supplierAccountId || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
+    appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  }
+  const runtime = context.env ?? {};
+  if (!context.clientIp) appError("SIDESHIFT_USER_IP_REQUIRED");
+  const sideShiftConfig = getSideShiftConfig(runtime);
+
+  const [account] = await db.select().from(supplierAccount).where(and(
+    eq(supplierAccount.id, supplierAccountId),
+    eq(supplierAccount.provider, "moogold"),
+    eq(supplierAccount.enabled, true),
+  )).limit(1);
+  if (!account) appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+
+  const [active] = await db.select({ reloadId: sideShiftSupplierReload.reloadId })
+    .from(sideShiftSupplierReload)
+    .where(and(
+      eq(sideShiftSupplierReload.supplierAccountId, account.id),
+      inArray(sideShiftSupplierReload.status, [...ACTIVE_STATUSES]),
+    ))
+    .limit(1);
+  if (active) appError("SIDESHIFT_RELOAD_ALREADY_IN_PROGRESS");
+
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  const before = await adapter.testConnection();
+  const reload = await adapter.reloadBalance(amountUsdt);
+  const reloadId = `SSR-${crypto.randomUUID()}`;
+  let fxRateToMyr: number | null = null;
+  let estimatedCreditMyr: number | null = null;
+  try {
+    const fx = await resolveTransactionFxRate(database, "USD", Date.now());
+    fxRateToMyr = fx.rate;
+    estimatedCreditMyr = round2(Number(reload.requestedAmount) * fx.rate);
+  } catch {
+    // Final accounting uses the actual MooGold balance increase, not this estimate.
+  }
+
+  try {
+    const { quote, shift } = await createSideShiftFixedReload(runtime, {
+      settleAmount: reload.requestedAmount,
+      settleAddress: reload.paymentAddress,
+      userIp: context.clientIp,
+      externalId: reloadId,
+    });
+    const now = new Date();
+    await db.insert(sideShiftSupplierReload).values({
+      reloadId,
+      supplierAccountId: account.id,
+      moogoldOrderId: reload.orderId,
+      moogoldPaymentAddress: reload.paymentAddress,
+      moogoldAmount: reload.amount,
+      walletCurrency: reload.walletCurrency,
+      shiftId: shift.id,
+      quoteId: quote.id,
+      status: shift.status === "waiting" ? "WAITING_DEPOSIT" : "PENDING",
+      sideShiftStatus: shift.status,
+      depositAddress: shift.depositAddress,
+      depositAmount: shift.depositAmount,
+      settleAmount: shift.settleAmount ?? reload.requestedAmount,
+      rate: shift.rate,
+      expiresAt: new Date(shift.expiresAt),
+      depositHash: shift.depositHash ?? null,
+      settleHash: shift.settleHash ?? null,
+      refundAddress: sideShiftConfig.refundAddress,
+      supplierBalanceBeforeMinor: before.balance.amountMinor,
+      estimatedCreditMyr,
+      fxRateToMyr,
+      createdAt: now,
+      updatedAt: now,
+      notes: "Fixed SideShift USDC/Base → USDT/TRON. USDC transfer has not been broadcast by Sparkpay.",
+    });
+    const [baseAssetAccount] = await db.select({ accountId: acctAccount.accountId })
+      .from(acctAccount)
+      .where(and(
+        eq(acctAccount.accountType, "DIGITAL_ASSET"),
+        eq(acctAccount.providerKey, "PAYMEGATE"),
+        eq(acctAccount.assetSymbol, "USDC"),
+        eq(acctAccount.network, "BASE"),
+        eq(acctAccount.walletAddress, sideShiftConfig.refundAddress),
+        eq(acctAccount.isActive, true),
+      )).limit(1);
+    if (!baseAssetAccount) {
+      await createDigitalAssetAccount(database, {
+        accountName: "Paymegate Base USDC",
+        providerKey: "PAYMEGATE",
+        assetSymbol: "USDC",
+        network: "BASE",
+        walletAddress: sideShiftConfig.refundAddress,
+        notes: "Paymegate card settlement wallet; Base USDC. Record on-chain receipts before consuming funds for SideShift reloads.",
+        createdBy: adminUserId,
+      });
+    }
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "SIDESHIFT_MOOGOLD_RELOAD_CREATED",
+      entityType: "sideShiftSupplierReload",
+      entityId: reloadId,
+      after: {
+        moogoldOrderId: reload.orderId,
+        shiftId: shift.id,
+        depositAmount: shift.depositAmount,
+        depositAddress: shift.depositAddress,
+        settleAmount: shift.settleAmount,
+        settleAddress: shift.settleAddress,
+        rate: shift.rate,
+        expiresAt: shift.expiresAt,
+      },
+      note: "Created MooGold reload + SideShift fixed shift. No Base transaction was signed or broadcast.",
+    });
+    return {
+      ...safeReloadRow((await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1))[0]!),
+      baseWalletAddress: sideShiftConfig.refundAddress,
+      requiresManualBaseTransfer: true,
+    };
+  } catch (cause) {
+    const now = new Date();
+    await db.insert(sideShiftSupplierReload).values({
+      reloadId,
+      supplierAccountId: account.id,
+      moogoldOrderId: reload.orderId,
+      moogoldPaymentAddress: reload.paymentAddress,
+      moogoldAmount: reload.amount,
+      walletCurrency: reload.walletCurrency,
+      status: "FAILED",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_CREATE_FAILED",
+      supplierBalanceBeforeMinor: before.balance.amountMinor,
+      estimatedCreditMyr,
+      fxRateToMyr,
+      createdAt: now,
+      updatedAt: now,
+      notes: "MooGold reload request was created, but the SideShift shift could not be created. Do not pay the MooGold address.",
+    }).onConflictDoNothing();
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "SIDESHIFT_MOOGOLD_RELOAD_CREATE_FAILED",
+      entityType: "sideShiftSupplierReload",
+      entityId: reloadId,
+      after: { moogoldOrderId: reload.orderId, error: cause instanceof Error ? cause.message : String(cause) },
+      note: "MooGold reload may remain unpaid/expired; no funds were sent.",
+    });
+    throw cause;
+  }
+});
+
+export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
+  const { database, db, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const reloadId = String(input?.reloadId ?? "").trim();
+  if (!reloadId || reloadId.length > 128) appError("SIDESHIFT_RELOAD_NOT_FOUND");
+  const [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.shiftId || reload.status !== "SETTLED_PENDING_CONFIRMATION") appError("SIDESHIFT_RELOAD_NOT_READY");
+
+  const supplierShift = await getSideShiftShift((await import("@/server/env")).env as unknown as Record<string, unknown>, reload.shiftId);
+  if (supplierShift.status !== "settled" || !supplierShift.depositHash || !supplierShift.settleHash) {
+    appError("SIDESHIFT_RELOAD_NOT_SETTLED");
+  }
+  const [account] = await db.select().from(supplierAccount).where(eq(supplierAccount.id, reload.supplierAccountId)).limit(1);
+  if (!account || account.provider !== "moogold") appError("SUPPLIER_ACCOUNT_NOT_FOUND");
+  const adapter = await createSupplierAdapterFromAccount(account);
+  if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
+  const after = await adapter.testConnection();
+  const beforeMinor = Number(reload.supplierBalanceBeforeMinor ?? 0);
+  const creditedMinor = after.balance.amountMinor - beforeMinor;
+  if (!Number.isFinite(creditedMinor) || creditedMinor <= 0) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
+
+  const [assetAccount] = await db.select({ accountId: acctAccount.accountId })
+    .from(acctAccount)
+    .where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.assetSymbol, "USDC"),
+      eq(acctAccount.network, "BASE"),
+      eq(acctAccount.walletAddress, reload.refundAddress ?? ""),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+  if (!assetAccount) appError("SIDESHIFT_BASE_USDC_ACCOUNT_MISSING");
+
+  const event = await createDigitalAssetEvent(database, {
+    eventDate: new Date(),
+    eventType: "SUPPLIER_TOPUP",
+    sourceAccountId: assetAccount.accountId,
+    quantity: String(reload.depositAmount ?? ""),
+    outputQuantity: String(reload.settleAmount ?? ""),
+    outputAssetSymbol: "USDT",
+    outputNetwork: "TRON",
+    outputValueMyr: creditedMinor / 100,
+    supplierKey: "moogold",
+    supplierReference: reload.moogoldOrderId,
+    externalRef: reload.shiftId,
+    txHash: supplierShift.depositHash,
+    counterpartyAddress: reload.depositAddress,
+    exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
+    evidenceRef: supplierShift.settleHash,
+    notes: `SideShift settled ${reload.depositAmount} USDC/Base → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}.`,
+    createdBy: adminUserId,
+  });
+
+  const now = new Date();
+  await db.update(supplierAccount).set({
+    balanceMinor: after.balance.amountMinor,
+    balanceSyncedAt: now,
+    healthStatus: "healthy",
+    consecutiveFailures: 0,
+    lastErrorCode: null,
+    lastErrorAt: null,
+    updatedAt: now,
+  }).where(eq(supplierAccount.id, account.id));
+  await db.update(sideShiftSupplierReload).set({
+    status: "COMPLETED",
+    sideShiftStatus: supplierShift.status,
+    depositHash: supplierShift.depositHash,
+    settleHash: supplierShift.settleHash,
+    supplierBalanceAfterMinor: after.balance.amountMinor,
+    lastCheckedAt: now,
+    updatedAt: now,
+    completedAt: now,
+    errorCode: null,
+  }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SIDESHIFT_MOOGOLD_RELOAD_RECONCILED",
+    entityType: "sideShiftSupplierReload",
+    entityId: reloadId,
+    after: { eventId: event.eventId, journalEntryId: event.journalEntryId, supplierBalanceBeforeMinor: beforeMinor, supplierBalanceAfterMinor: after.balance.amountMinor, creditedMyr: creditedMinor / 100 },
+    note: "MooGold balance increase confirmed; digital asset FIFO consumption and supplier prepayment journal posted.",
+  });
+  return { reloadId, status: "COMPLETED", creditedMyr: creditedMinor / 100, accountingEventId: event.eventId };
+});
