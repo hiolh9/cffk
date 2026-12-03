@@ -1,4 +1,6 @@
 import { and, eq } from "drizzle-orm";
+import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
@@ -14,7 +16,7 @@ type RpcReceipt = {
   gasUsed?: unknown;
   effectiveGasPrice?: unknown;
 };
-type RpcTransaction = { hash?: unknown };
+type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; input?: unknown };
 type JsonRpcError = { code?: number; message?: string };
 
 function isHex(value: unknown, bytes?: number): value is string {
@@ -34,6 +36,13 @@ function decimalUnits(value: string, decimals: number): bigint | null {
   if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
   return BigInt(match[1]!) * (10n ** BigInt(decimals))
     + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
+}
+
+function formatUnits(value: bigint, decimals: number) {
+  const scale = 10n ** BigInt(decimals);
+  const whole = value / scale;
+  const fraction = (value % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
 function hexQuantity(value: bigint) {
@@ -309,4 +318,149 @@ export async function submitSideShiftEvmDeposit(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     throw cause;
   }
+}
+
+
+function parseReceiptTransfer(
+  receipt: RpcReceipt & { logs?: unknown },
+  walletAddress: string,
+  depositAddress: string,
+  tokenAddress: string,
+  decimals: number,
+  expectedAmount: bigint,
+) {
+  if (receipt.status !== "0x1") return false;
+  const logs = Array.isArray(receipt.logs) ? receipt.logs as Array<{ address?: unknown; topics?: unknown; data?: unknown }> : [];
+  const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const topic = (address: string) => `0x${"0".repeat(24)}${address.slice(2).toLowerCase()}`;
+  const matches = logs.filter((log) =>
+    typeof log.address === "string"
+    && log.address.toLowerCase() === tokenAddress.toLowerCase()
+    && Array.isArray(log.topics)
+    && String(log.topics[0]).toLowerCase() === transferTopic
+    && String(log.topics[1]).toLowerCase() === topic(walletAddress)
+    && String(log.topics[2]).toLowerCase() === topic(depositAddress)
+    && isHex(log.data, 32)
+    && BigInt(String(log.data)) === expectedAmount,
+  );
+  return matches.length === 1;
+}
+
+/** Confirms the exact ERC-20 transfer and posts actual native gas consumption to the FIFO ledger. */
+export async function reconcileSideShiftEvmWalletTransfer(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  reloadId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [reload] = await db.select().from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.walletTransferHash || !reload.depositNetwork || !reload.depositAssetAccountId) {
+    return { status: "NOT_READY" as const };
+  }
+  if (reload.walletTransferStatus === "CONFIRMED") return { status: "CONFIRMED" as const };
+  if (reload.walletTransferStatus !== "BROADCAST") return { status: reload.walletTransferStatus as string };
+  const resolved = await resolveRpc(runtime, reload.depositNetwork);
+  const txHash = reload.walletTransferHash;
+  const receipt = await rpc<RpcReceipt & { logs?: unknown } | null>(resolved.rpcUrl, "eth_getTransactionReceipt", [txHash]);
+  if (!receipt) return { status: "PENDING" as const };
+  if (receipt.status !== "0x1") {
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferStatus: "REVERTED",
+      walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_REVERTED",
+      updatedAt: now,
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    return { status: "REVERTED" as const };
+  }
+  if (
+    !reload.depositTokenContractAddress
+    || !reload.depositAssetDecimals
+    || !reload.depositAddress
+  ) throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  const expected = decimalUnits(String(reload.depositAmount), reload.depositAssetDecimals);
+  if (expected === null || !parseReceiptTransfer(
+    receipt,
+    String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? ""),
+    reload.depositAddress,
+    reload.depositTokenContractAddress,
+    reload.depositAssetDecimals,
+    expected,
+  )) {
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferStatus: "BROADCAST_UNKNOWN",
+      walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_RECEIPT_MISMATCH",
+      updatedAt: now,
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    return { status: "BROADCAST_UNKNOWN" as const };
+  }
+
+  const [transaction] = await Promise.all([
+    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
+  ]);
+  const gasUsed = parseHexQuantity(receipt.gasUsed);
+  const effectiveGasPrice = receipt.effectiveGasPrice
+    ? parseHexQuantity(receipt.effectiveGasPrice)
+    : parseHexQuantity(transaction?.gasPrice);
+  const feeWei = gasUsed * effectiveGasPrice;
+  const native = resolved.chain.nativeAsset;
+  if (!native || feeWei <= 0n) throw new Error("SIDESHIFT_ACTUAL_GAS_FEE_INVALID");
+
+  const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  const [gasAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.assetSymbol, native.symbol),
+    eq(acctAccount.network, resolved.chain.network),
+    eq(acctAccount.walletAddress, payoutWallet),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+
+  let eventDate = now;
+  if (typeof receipt.blockNumber === "string") {
+    try {
+      const block = await rpc<{ timestamp?: unknown } | null>(resolved.rpcUrl, "eth_getBlockByNumber", [receipt.blockNumber, false]);
+      if (typeof block?.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)) {
+        eventDate = new Date(Number(BigInt(block.timestamp)) * 1000);
+      }
+    } catch {
+      // Use confirmation time if block lookup is temporarily unavailable.
+    }
+  }
+  const externalRef = `SIDESHIFT-GAS:${reloadId}`;
+  const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+    .from(acctDigitalAssetEvent).where(eq(acctDigitalAssetEvent.externalRef, externalRef)).limit(1);
+  const feeQuantity = formatUnits(feeWei, 18);
+  if (!existingFee) {
+    const nativeUsd = await historicalNativeUsdPrice(native.marketPair, eventDate);
+    if (!nativeUsd) throw new Error("SIDESHIFT_GAS_HISTORICAL_PRICE_UNAVAILABLE");
+    const fx = await resolveTransactionFxRate(database, "USD", eventDate.getTime());
+    const feeMyr = Math.round(Number(feeQuantity) * nativeUsd * fx.rate * 100) / 100;
+    if (!Number.isFinite(feeMyr) || feeMyr <= 0) throw new Error("SIDESHIFT_GAS_FEE_VALUE_INVALID");
+    await createDigitalAssetEvent(database, {
+      eventDate,
+      eventType: "FEE",
+      sourceAccountId: gasAccount.accountId,
+      quantity: feeQuantity,
+      outputValueMyr: feeMyr,
+      externalRef,
+      txHash,
+      counterpartyAddress: reload.depositAddress,
+      exchangeRateSource: `${native.symbol}/USDT Binance 1-minute close ${nativeUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
+      evidenceRef: reload.shiftId ?? reloadId,
+      notes: `Actual network gas for SideShift ${reload.depositCoin}/${reload.depositNetwork} funding transaction; receipt gasUsed × effectiveGasPrice.`,
+      createdBy: "SIDESHIFT_AUTO_TRANSFER_GAS",
+    });
+  }
+
+  await db.update(sideShiftSupplierReload).set({
+    walletTransferStatus: "CONFIRMED",
+    walletTransferFeeQuantity: feeQuantity,
+    walletTransferFeeAsset: native.symbol,
+    walletTransferFeeMyr: existingFee ? reload.walletTransferFeeMyr ?? null : undefined,
+    walletTransferErrorCode: null,
+    updatedAt: now,
+  }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  return { status: "CONFIRMED" as const, feeQuantity, feeAsset: native.symbol };
 }
