@@ -91,5 +91,6 @@ export type PaymentAdapter = {
     orderNo: string;
     paymentOrderNo?: string;
     amount: number;
+    currency?: string;
   }): Promise<PaymentQueryResult>;
 };
