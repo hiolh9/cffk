@@ -327,7 +327,8 @@ export class PaymentFlowService {
         amount: record.amount,
         currency: record.currency,
       });
-      if (result.verified && result.status === "PAID" && result.amount === record.amount) {
+      const currencyMatches = !result.currency || result.currency.toUpperCase() === record.currency.toUpperCase();
+      if (result.verified && result.status === "PAID" && result.amount === record.amount && currencyMatches) {
         await this.confirm(orderNo, "QUERY", result.amount, attempt?.id);
         return (await import("@/server/order/service")).getOrderForQuery(this.database, orderNo, ownerUserId, email);
       }
