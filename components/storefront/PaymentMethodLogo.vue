@@ -46,7 +46,6 @@
 <script lang="ts" setup>
 defineProps<{
   methodKey: string;
-  name?: string;
 }>();
 </script>
 
