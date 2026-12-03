@@ -372,7 +372,9 @@ export const onPreviewSideShiftSupplierCredit = telefuncAction(async (input: { r
   const shift = await getSideShiftShift(context.env ?? {}, reload.shiftId);
   if (shift.status !== "settled" || !shift.depositHash || !shift.settleHash) appError("SIDESHIFT_RELOAD_NOT_SETTLED");
   if (
-    shift.settleCoin?.toUpperCase() !== "USDT"
+    shift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
+    || shift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
+    || shift.settleCoin?.toUpperCase() !== "USDT"
     || shift.settleNetwork?.toLowerCase() !== "tron"
     || shift.settleAddress !== reload.moogoldPaymentAddress
     || Number(shift.settleAmount) !== Number(reload.settleAmount)
