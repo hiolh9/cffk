@@ -14,7 +14,7 @@ const recipient = "0x2222222222222222222222222222222222222222";
 test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
   assert.equal(
     encodeErc20TransferCalldata(recipient, 1_234_567n),
-    `0xa9059cbb${recipient.slice(2)}${"0".repeat(64 - "12d687".length)}12d687`,
+    `0xa9059cbb${recipient.slice(2).toLowerCase().padStart(64, "0")}${"0".repeat(64 - "12d687".length)}12d687`,
   );
 });
 
