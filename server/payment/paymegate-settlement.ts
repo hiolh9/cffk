@@ -92,6 +92,17 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
 ];
 
+export const BASE_USDC_CONTRACT = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "BASE")!.stablecoins.find((token) => token.symbol === "USDC")!.contract;
+
+/** Backwards-compatible Base-only parser retained for existing callers and regression tests. */
+export function parseBaseUsdcTransferReceipt(receipt: RpcReceipt, walletAddress: string) {
+  const base = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "BASE")!;
+  const parsed = parseEvmStablecoinTransferReceipt(receipt, walletAddress, base);
+  return parsed?.assetSymbol === "USDC"
+    ? { quantity: parsed.quantity, sender: parsed.sender, blockNumber: parsed.blockNumber }
+    : null;
+}
+
 type EvmRpcContext = EvmChainDefinition & { rpcUrl: string };
 export type ParsedEvmPayout = {
   assetSymbol: string;
