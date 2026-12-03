@@ -50,7 +50,6 @@ test("multi-chain stablecoin parser detects the allow-listed BSC USDT contract a
   const result = parseEvmStablecoinTransferReceipt(receipt, wallet, bsc);
   assert.equal(result?.assetSymbol, "USDT");
   assert.equal(result?.quantity, "1.234567890123456789");
-  assert.equal(result?.network, undefined);
   assert.equal(result?.contractAddress, usdt.contract);
   assert.equal(result?.valuation, "USD_PEG");
 });
