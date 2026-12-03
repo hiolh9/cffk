@@ -3,8 +3,9 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
+import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
 
-const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING"] as const;
+const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
 export function canRetryUnattemptedSideShiftFunding(input: { status: string; walletTransferStatus: string; walletTransferHash: string | null; expiresAt: Date | null }, now = new Date()) {
   return input.status === "WAITING_DEPOSIT" && input.walletTransferStatus === "MANUAL_REQUIRED" && !input.walletTransferHash && input.expiresAt !== null
@@ -60,6 +61,7 @@ export async function processPendingSideShiftReloads(
   let transfersConfirmed = 0;
   let transfersSubmitted = 0;
   let transferFeesRecorded = 0;
+  let supplierPaymentsConfirmed = 0;
   for (const row of rows) {
     if (!row.shiftId) continue;
     try {
@@ -78,6 +80,19 @@ export async function processPendingSideShiftReloads(
           errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
         }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
         updated += 1;
+
+        if (status === "SETTLED_PENDING_CONFIRMATION") {
+          try {
+            const credit = await reconcileSideShiftMooGoldOnchainCredit(database, runtime, row.reloadId, now);
+            if (credit.status === "PAYMENT_CONFIRMED") supplierPaymentsConfirmed += 1;
+          } catch (cause) {
+            failed += 1;
+            console.error("sideshift-moogold-onchain-credit-reconciliation", {
+              reloadId: row.reloadId,
+              error: cause instanceof Error ? cause.message : String(cause),
+            });
+          }
+        }
 
         // A reload created while Turnkey was not configured remains MANUAL_REQUIRED.
         // Once the restricted signer is enabled, safely retry only this never-attempted
@@ -137,5 +152,5 @@ export async function processPendingSideShiftReloads(
       }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
     }
   }
-  return { checked: rows.length, updated, failed, transfersSubmitted, transfersConfirmed, transferFeesRecorded, skipped: false as const };
+  return { checked: rows.length, updated, failed, transfersSubmitted, transfersConfirmed, transferFeesRecorded, supplierPaymentsConfirmed, skipped: false as const };
 }

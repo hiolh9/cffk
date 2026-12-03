@@ -38,6 +38,10 @@ export const sideShiftSupplierReload = sqliteTable(
     supplierBalanceAfterMinor: integer("supplierBalanceAfterMinor"),
     estimatedCreditMyr: real("estimatedCreditMyr"),
     fxRateToMyr: real("fxRateToMyr"),
+    supplierCreditStatus: text("supplierCreditStatus").notNull().default("PENDING"),
+    supplierCreditAttemptedAt: integer("supplierCreditAttemptedAt", { mode: "timestamp_ms" }),
+    supplierCreditConfirmedAt: integer("supplierCreditConfirmedAt", { mode: "timestamp_ms" }),
+    supplierCreditTxHash: text("supplierCreditTxHash"),
     lastCheckedAt: integer("lastCheckedAt", { mode: "timestamp_ms" }),
     errorCode: text("errorCode"),
     notes: text("notes"),
@@ -51,5 +55,6 @@ export const sideShiftSupplierReload = sqliteTable(
     index("sideShiftSupplierReload_status_created_idx").on(table.status, table.createdAt),
     index("sideShiftSupplierReload_supplier_idx").on(table.supplierAccountId, table.createdAt),
     index("sideShiftSupplierReload_asset_status_idx").on(table.depositAssetAccountId, table.status),
+    index("sideShiftSupplierReload_credit_status_idx").on(table.supplierCreditStatus, table.supplierCreditAttemptedAt),
   ],
 );

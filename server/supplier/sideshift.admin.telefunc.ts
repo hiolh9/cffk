@@ -39,6 +39,10 @@ function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
     walletTransferFeeAsset: row.walletTransferFeeAsset,
     walletTransferFeeMyr: row.walletTransferFeeMyr,
     sourceAssetCostMyr: row.sourceAssetCostMyr,
+    supplierCreditStatus: row.supplierCreditStatus,
+    supplierCreditAttemptedAt: row.supplierCreditAttemptedAt?.toISOString() ?? null,
+    supplierCreditConfirmedAt: row.supplierCreditConfirmedAt?.toISOString() ?? null,
+    supplierCreditTxHash: row.supplierCreditTxHash,
     shiftId: row.shiftId,
     status: row.status,
     sideShiftStatus: row.sideShiftStatus,
@@ -444,7 +448,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   const beforeMinor = Number(reload.supplierBalanceBeforeMinor ?? 0);
   const creditedMinor = after.balance.amountMinor - beforeMinor;
   if (!Number.isSafeInteger(input.expectedBalanceAfterMinor) || after.balance.currency !== "MYR" || after.balance.amountMinor !== input.expectedBalanceAfterMinor) appError("SIDESHIFT_MOOGOLD_BALANCE_CHANGED_RECHECK_REQUIRED");
-  if (!Number.isFinite(creditedMinor)) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
+  if (!Number.isFinite(creditedMinor) || creditedMinor <= 0) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
 
   const [assetAccount] = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountId, reload.depositAssetAccountId ?? ""),
@@ -533,6 +537,9 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   await db.update(sideShiftSupplierReload).set({
     status: "COMPLETED",
     sourceAssetCostMyr: event.inputCostMyr,
+    supplierCreditStatus: "BALANCE_CONFIRMED",
+    supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
+    supplierCreditTxHash: supplierShift.settleHash,
     sideShiftStatus: supplierShift.status,
     depositHash: supplierShift.depositHash,
     settleHash: supplierShift.settleHash,
