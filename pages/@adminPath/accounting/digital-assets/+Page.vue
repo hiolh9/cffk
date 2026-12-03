@@ -213,7 +213,8 @@
                     <div>充值前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.beforeMinor / 100) }}</div>
                     <div>当前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.afterMinor / 100) }}</div>
                     <div class="font-semibold">余额净增加：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.creditedMinor / 100) }}</div>
-                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">确认这笔余额变化并记账</Button>
+                    <p class="max-w-[260px] text-muted-foreground">注意：MooGold 此接口只返回当前 MYR 钱包余额，不提供这笔 Reload 的独立到账回执。此处是从创建订单时起的净变化，期间的采购、其他充值或人工调整也会影响余额。请先核对 MooGold 账户记录，再确认记账。</p>
+                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">确认已核对的余额变化并记账</Button>
                   </div>
                 </template>
                 <span v-else-if="r.status === 'COMPLETED'" class="text-muted-foreground">已完成入账</span>
