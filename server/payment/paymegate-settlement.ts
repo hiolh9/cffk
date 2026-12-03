@@ -129,15 +129,6 @@ function formatUnits(value: bigint, decimals: number) {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
-function parseUnits(value: string, decimals: number): bigint | null {
-  const match = /^(\d{1,24})(?:\.(\d+))?$/.exec(value.trim());
-  if (!match) return null;
-  const fraction = match[2] ?? "";
-  if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
-  const padded = fraction.slice(0, decimals).padEnd(decimals, "0");
-  return BigInt(match[1]!) * (10n ** BigInt(decimals)) + BigInt(padded || "0");
-}
-
 function validBlockNumber(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value);
 }
@@ -331,37 +322,6 @@ async function findEvmPayout(
   return matches.length === 1 ? matches[0]! : null;
 }
 
-function currencyMatches(reportedCurrency: string | undefined, orderCurrency: string, payout: ParsedEvmPayout) {
-  if (!reportedCurrency) return true;
-  const currency = reportedCurrency.trim().toUpperCase();
-  // Paymegate may expose the order's fiat receivedCurrency (e.g. AUD/USD) rather
-  // than the merchant's on-chain payout asset. In that case the chain receipt
-  // remains authoritative and the fiat figure must not be compared with tokens.
-  if (currency === orderCurrency.trim().toUpperCase()) return true;
-  const supported = new Set(["USDC", "USDT", "ETH", "BNB", "POL", "MATIC", "AVAX"]);
-  // Values outside this registry may describe the customer's input asset or
-  // fiat denomination, not the merchant's outgoing EVM payout asset.
-  if (!supported.has(currency)) return true;
-  if (payout.assetSymbol === "POL") return currency === "POL" || currency === "MATIC";
-  return currency === payout.assetSymbol;
-}
-
-function reportedAmountMatches(reportedAmount: string | undefined, reportedCurrency: string | undefined, orderCurrency: string, payout: ParsedEvmPayout) {
-  if (!reportedAmount || !reportedCurrency || reportedCurrency.trim().toUpperCase() === orderCurrency.trim().toUpperCase()) return true;
-  const currency = reportedCurrency.trim().toUpperCase();
-  const supported = new Set(["USDC", "USDT", "ETH", "BNB", "POL", "MATIC", "AVAX"]);
-  if (!supported.has(currency)) return true;
-  if (payout.assetSymbol === "POL" && currency !== "POL" && currency !== "MATIC") return false;
-  if (payout.assetSymbol !== "POL" && currency !== payout.assetSymbol) return false;
-  const config = payout.contractAddress
-    ? PAYMEGATE_EVM_CHAINS.flatMap((chain) => chain.stablecoins).find((item) => item.contract === payout.contractAddress)
-    : null;
-  const decimals = config?.decimals ?? 18;
-  const reported = parseUnits(reportedAmount, decimals);
-  const actual = parseUnits(payout.quantity, decimals);
-  return reported !== null && actual !== null && reported === actual;
-}
-
 const nativePriceCache = new Map<string, Promise<number | null>>();
 
 async function historicalNativeUsdPrice(pair: string, eventDate: Date): Promise<number | null> {
@@ -513,10 +473,14 @@ export async function reconcilePaymegateEvmSettlements(
         ? new Date(settlement.paidAt)
         : candidate.paidAt ?? candidate.createdAt;
       const payout = await findEvmPayout(chains, txHash, walletAddress, fallbackDate);
-      if (!payout || !currencyMatches(settlement.receivedCurrency, candidate.currency, payout) || !reportedAmountMatches(settlement.receivedAmount, settlement.receivedCurrency, candidate.currency, payout)) {
+      if (!payout) {
         skipped += 1;
         continue;
       }
+      // Paymegate's public Order schema exposes receivedAmount/receivedCurrency
+      // without defining whether they describe payer input or merchant payout.
+      // Do not reject a chain-proven payout using ambiguous provider metadata.
+      // The verified transaction receipt is authoritative for actual asset/amount.
 
       const fx = await resolveTransactionFxRate(database, "USD", payout.eventDate.getTime());
       const unitPriceUsd = payout.valuation === "USD_PEG"
