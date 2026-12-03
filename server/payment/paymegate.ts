@@ -191,5 +191,85 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
         message: "PAYMEGATE_WEBHOOK",
       });
     },
+
+    query: async ({ orderNo, paymentOrderNo, amount, currency }) => {
+      const expectedCurrency = String(currency ?? "").toUpperCase();
+      if (
+        !paymentOrderNo ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(paymentOrderNo) ||
+        !expectedCurrency ||
+        !config.currencies.includes(expectedCurrency as PaymegateCurrency)
+      ) {
+        return paymentResult({ verified: false, status: "PENDING", message: "PAYMEGATE_QUERY_INPUT_INVALID" });
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      let response: Response;
+      try {
+        response = await fetch(`${API_ORIGIN}/v1/orders/${encodeURIComponent(paymentOrderNo)}`, {
+          method: "GET",
+          headers: {
+            "X-API-Key": config.apiKey,
+            Accept: "application/json",
+          },
+          redirect: "manual",
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+
+      const responseText = await response.text();
+      let envelope: {
+        success?: unknown;
+        data?: {
+          orderUUID?: unknown;
+          externalId?: unknown;
+          amount?: unknown;
+          currency?: unknown;
+          status?: unknown;
+          forced?: unknown;
+          paidTransactionUUID?: unknown;
+        };
+      };
+      try {
+        envelope = JSON.parse(responseText) as typeof envelope;
+      } catch {
+        throw new Error("PAYMEGATE_QUERY_INVALID_RESPONSE");
+      }
+      if (!response.ok || envelope.success !== true || !envelope.data) {
+        throw new Error(`PAYMEGATE_QUERY_API_${response.status || "FAILED"}`);
+      }
+
+      const data = envelope.data;
+      const actualCurrency = typeof data.currency === "string" ? data.currency.toUpperCase() : "";
+      const actualAmount = decimalToMinorAmount(data.amount);
+      const transactionId = typeof data.paidTransactionUUID === "string" ? data.paidTransactionUUID : "";
+      const matchesOrder = data.orderUUID === paymentOrderNo && data.externalId === orderNo;
+      const matchesPayment = actualAmount === amount && actualCurrency === expectedCurrency;
+      const providerSettled = data.status === "PAID" && data.forced !== true && transactionId.length > 0;
+
+      if (!matchesOrder || !matchesPayment || !config.currencies.includes(actualCurrency as PaymegateCurrency)) {
+        return paymentResult({ verified: false, status: "PENDING", message: "PAYMEGATE_QUERY_ORDER_MISMATCH" });
+      }
+      if (!providerSettled) {
+        return paymentResult({
+          verified: false,
+          status: data.status === "FAILED" || data.status === "EXPIRED" || data.status === "CANCELLED" ? "FAILED" : "PENDING",
+          message: data.forced === true ? "PAYMEGATE_QUERY_FORCED_PAYMENT_NOT_PROVIDER_SETTLED" : "PAYMEGATE_QUERY_NOT_PROVIDER_SETTLED",
+        });
+      }
+
+      return paymentResult({
+        verified: true,
+        orderNo,
+        paymentOrderNo,
+        amount: actualAmount,
+        currency: actualCurrency,
+        status: "PAID",
+        message: "PAYMEGATE_API_ORDER_QUERY",
+      });
+    },
   };
 }
