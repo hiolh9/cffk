@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
@@ -32,7 +32,10 @@ export async function processPendingSideShiftReloads(
   if (!isSideShiftConfigured(runtime)) return { checked: 0, updated: 0, failed: 0, skipped: true as const };
   const db = createDrizzleDb(database);
   const rows = await db.select().from(sideShiftSupplierReload)
-    .where(inArray(sideShiftSupplierReload.status, [...POLLABLE]))
+    .where(or(
+      inArray(sideShiftSupplierReload.status, [...POLLABLE]),
+      eq(sideShiftSupplierReload.walletTransferStatus, "BROADCAST"),
+    ))
     .orderBy(desc(sideShiftSupplierReload.createdAt))
     .limit(20);
   let updated = 0;
@@ -42,20 +45,22 @@ export async function processPendingSideShiftReloads(
   for (const row of rows) {
     if (!row.shiftId) continue;
     try {
-      const shift = await getSideShiftShift(runtime, row.shiftId);
-      const status = mapStatus(shift.status);
-      await db.update(sideShiftSupplierReload).set({
-        status,
-        sideShiftStatus: shift.status,
-        depositHash: shift.depositHash ?? row.depositHash,
-        settleHash: shift.settleHash ?? row.settleHash,
-        depositAmount: shift.depositAmount ?? row.depositAmount,
-        settleAmount: shift.settleAmount ?? row.settleAmount,
-        lastCheckedAt: now,
-        updatedAt: now,
-        errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
-      }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
-      updated += 1;
+      if ((POLLABLE as readonly string[]).includes(row.status)) {
+        const shift = await getSideShiftShift(runtime, row.shiftId);
+        const status = mapStatus(shift.status);
+        await db.update(sideShiftSupplierReload).set({
+          status,
+          sideShiftStatus: shift.status,
+          depositHash: shift.depositHash ?? row.depositHash,
+          settleHash: shift.settleHash ?? row.settleHash,
+          depositAmount: shift.depositAmount ?? row.depositAmount,
+          settleAmount: shift.settleAmount ?? row.settleAmount,
+          lastCheckedAt: now,
+          updatedAt: now,
+          errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
+        }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
+        updated += 1;
+      }
       if (row.walletTransferStatus === "BROADCAST") {
         try {
           const transfer = await reconcileSideShiftEvmWalletTransfer(database, runtime, row.reloadId, now);
