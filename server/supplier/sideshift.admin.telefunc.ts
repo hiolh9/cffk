@@ -156,6 +156,7 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
         assetSymbol: sourceAssetAccount.assetSymbol!,
         network: sourceAssetAccount.network!,
         tokenContractAddress: sourceAssetAccount.tokenContractAddress,
+        maxDepositAmount: sourceLedgerAccount.balanceQuantity,
       },
     });
     const now = new Date();
