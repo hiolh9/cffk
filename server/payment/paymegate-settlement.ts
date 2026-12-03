@@ -1,4 +1,4 @@
-import { and, asc, eq, gte } from "drizzle-orm";
+import { and, asc, desc, eq, gte } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
 import { acctAccount, acctDigitalAssetEvent, acctSale } from "@/database/drizzle/schema-settlement";
