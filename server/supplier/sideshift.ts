@@ -56,6 +56,8 @@ export type SideShiftDepositSource = {
   assetSymbol: string;
   network: string;
   tokenContractAddress?: string | null;
+  /** Exact spendable quantity from the digital-asset ledger. */
+  maxDepositAmount?: string;
 };
 
 export type SideShiftRoute = {
@@ -213,6 +215,15 @@ function networkOffline(value: string[] | boolean | undefined, network: string) 
   return value === true || containsNetwork(value, network);
 }
 
+function parseDecimalUnits(value: string, decimals: number): bigint | null {
+  const match = /^(\\d{1,24})(?:\\.(\\d+))?$/.exec(String(value ?? "").trim());
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
+  return BigInt(match[1]!) * (10n ** BigInt(decimals))
+    + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
+}
+
 function normalizeSideShiftSource(source: SideShiftDepositSource): { network: string; asset: string; contract: string | null } {
   const asset = source.assetSymbol.trim().toUpperCase();
   const configuredNetwork = source.network.trim().toUpperCase();
@@ -339,6 +350,13 @@ export async function createSideShiftFixedReload(
     || Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
   ) {
     throw new Error("SIDESHIFT_QUOTE_INVALID");
+  }
+  if (input.source?.maxDepositAmount !== undefined) {
+    const available = parseDecimalUnits(input.source.maxDepositAmount, route.depositDecimals);
+    const required = parseDecimalUnits(quote.depositAmount, route.depositDecimals);
+    if (available === null || required === null || required > available) {
+      throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+    }
   }
 
   const shift = await request<SideShiftShift>(runtime, "POST", "/api/v2/shifts/fixed", {
