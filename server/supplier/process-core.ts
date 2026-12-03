@@ -19,6 +19,7 @@ import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
 import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
+import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -48,6 +49,9 @@ function isBusinessQuoteFailure(code: string) {
     "supplier_binding_cost_limit",
     "supplier_account_cost_limit",
     "supplier_balance_insufficient",
+    "supplier_balance_currency_mismatch",
+    "supplier_balance_invalid",
+    "supplier_live_quote_invalid",
     "supplier_live_quote_exceeds_limit",
   ].includes(code);
 }
@@ -599,19 +603,24 @@ try {
       const liveQuote = adapter.quote
         ? await adapter.quote({ skuId: sourceBinding.upstreamSkuId, quantity: task.quantity, purchaseContext })
         : null;
-      const unitCostMinor = liveQuote?.unitCostMinor ?? remoteSku.costMinor;
-      const totalCostMinor = liveQuote?.totalCostMinor
-        ?? (BigInt(unitCostMinor) * BigInt(task.quantity)).toString();
-      if (!isNonNegativeMinor(unitCostMinor) || !isNonNegativeMinor(totalCostMinor)) {
-        throw new Error("supplier_live_quote_invalid");
-      }
-      if (BigInt(unitCostMinor) > BigInt(sourceBinding.maxCostMinor)) throw new Error("supplier_binding_cost_limit");
-      if (account.maxOrderCostMinor !== null && BigInt(totalCostMinor) > BigInt(account.maxOrderCostMinor)) {
-        throw new Error("supplier_account_cost_limit");
-      }
-      if (BigInt(connection.balance.amountMinor) - BigInt(account.reserveBalanceMinor) < BigInt(totalCostMinor)) {
-        throw new Error("supplier_balance_insufficient");
-      }
+      const purchaseCost = resolveSupplierPurchaseCost({
+        quote: liveQuote,
+        fallbackUnitCostMinor: remoteSku.costMinor,
+        quantity: task.quantity,
+      });
+      if (!purchaseCost) throw new Error("supplier_live_quote_invalid");
+      const { unitCostMinor, totalCostMinor } = purchaseCost;
+      const coverageFailure = getSupplierPurchaseCoverageFailure({
+        accountCurrency: account.currency,
+        balanceCurrency: connection.balance.currency,
+        balanceMinor: connection.balance.amountMinor,
+        reserveBalanceMinor: account.reserveBalanceMinor,
+        unitCostMinor,
+        totalCostMinor,
+        bindingMaxCostMinor: sourceBinding.maxCostMinor,
+        accountMaxOrderCostMinor: account.maxOrderCostMinor,
+      });
+      if (coverageFailure) throw new Error(coverageFailure.toLowerCase());
 
       totalCostForCogs = totalCostMinor;
       currencyForCogs = account.currency;

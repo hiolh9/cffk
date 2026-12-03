@@ -76,6 +76,8 @@ export type PaymegateConfig = {
   apiKey: string;
   webhookSecret: string;
   currencies: PaymegateCurrency[];
+  /** Existing Paymegate Product UUID; price/currency are overridden per Sparkpay order. */
+  productUUID?: string;
   notifyUrl: string;
   returnUrl: string;
 };
@@ -275,11 +277,19 @@ export function parsePaymegateConfig(json: string): PaymegateConfig {
   const value = parseJsonObject(json, "Paymegate");
   requireSchemaVersion(value, "schemaVersion");
   const currencies = requireStringArray(value.currencies, "currencies", ["AUD", "USD"], 1) as PaymegateCurrency[];
+  let productUUID: string | undefined;
+  if (value.productUUID !== undefined && value.productUUID !== null && value.productUUID !== "") {
+    productUUID = requireString(value.productUUID, "productUUID");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(productUUID)) {
+      throw new Error("Invalid configuration: productUUID must be a Paymegate product UUID");
+    }
+  }
   return {
     schemaVersion: 1,
     apiKey: requireString(value.apiKey, "apiKey"),
     webhookSecret: requireString(value.webhookSecret, "webhookSecret"),
     currencies,
+    ...(productUUID ? { productUUID } : {}),
     notifyUrl: requirePaymentUrl(value.notifyUrl, "notifyUrl", true),
     returnUrl: requirePaymentUrl(value.returnUrl, "returnUrl", true),
   };

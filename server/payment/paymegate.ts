@@ -90,10 +90,13 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
             Accept: "application/json",
           },
           body: JSON.stringify({
+            ...(config.productUUID ? { productUUID: config.productUUID } : {}),
             externalId: input.orderNo,
             amount,
             currency,
-            paymentMethodsKeys: ["*"],
+            // A product-backed order inherits the concrete methods from its
+            // Paymegate Product template; ["*"] is not a valid subset override.
+            ...(!config.productUUID ? { paymentMethodsKeys: ["*"] } : {}),
             backUrl: input.returnUrl,
             customer: input.email ? { email: input.email } : undefined,
             metadata: { sparkpayOrderNo: input.orderNo },
