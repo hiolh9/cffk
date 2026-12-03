@@ -40,8 +40,8 @@ test("monthly accounting pack filters invoice and receipt documents by Malaysia-
     }
 
     const pack = await buildMonthlyExportPack(database, "2026-01");
-    const invoices = pack.files.find((file) => file.filename.endsWith("_19_invoices.csv"));
-    const receipts = pack.files.find((file) => file.filename.endsWith("_17_receipts.csv"));
+    const invoices = pack.files.find((file) => file.filename.endsWith("-19_invoices.csv"));
+    const receipts = pack.files.find((file) => file.filename.endsWith("-17_receipts.csv"));
 
     assert.ok(invoices, "invoice CSV should be present");
     assert.ok(receipts, "receipt CSV should be present");
