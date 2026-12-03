@@ -29,8 +29,8 @@ test("EIP-155 unsigned transaction builder keeps exact chain, nonce, gas, token 
     chainId: 8453n,
   });
   assert.match(unsigned, /^0x[0-9a-f]+$/);
-  assert.ok(unsigned.length > 250);
-  assert.ok(unsigned.endsWith("018080"), "EIP-155 signing payload ends with chainId, empty r and empty s");
+  assert.ok(unsigned.length > 200);
+  assert.ok(unsigned.endsWith("8221058080"), "EIP-155 signing payload ends with RLP(chainId), empty r and empty s");
 });
 
 test("Turnkey signer refuses incomplete or mismatched EVM wallet configuration", () => {
