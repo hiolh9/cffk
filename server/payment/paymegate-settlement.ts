@@ -362,6 +362,7 @@ async function getOrCreatePaymegateAssetAccount(
   network: string,
   networkLabel: string,
   walletAddress: string,
+  tokenContractAddress: string | null,
 ) {
   const db = createDrizzleDb(database);
   const candidates = await db.select().from(acctAccount).where(and(
@@ -371,7 +372,10 @@ async function getOrCreatePaymegateAssetAccount(
     eq(acctAccount.network, network),
     eq(acctAccount.isActive, true),
   ));
-  const existing = candidates.find((item) => item.walletAddress?.toLowerCase() === walletAddress.toLowerCase());
+  const existing = candidates.find((item) =>
+    item.walletAddress?.toLowerCase() === walletAddress.toLowerCase()
+    && (item.tokenContractAddress?.toLowerCase() ?? null) === tokenContractAddress,
+  );
   if (existing) return existing;
   const created = await createDigitalAssetAccount(database, {
     accountName: `Paymegate ${assetSymbol} (${networkLabel})`,
@@ -379,6 +383,7 @@ async function getOrCreatePaymegateAssetAccount(
     assetSymbol,
     network,
     walletAddress,
+    tokenContractAddress,
     notes: "Automatically created for verified Custom EVM payout reconciliation.",
     createdBy: "PAYMEGATE_AUTO_RECONCILIATION",
   });
@@ -520,6 +525,7 @@ export async function reconcilePaymegateEvmSettlements(
         payout.network,
         payout.networkLabel,
         walletAddress,
+        payout.contractAddress,
       );
       await createDigitalAssetEvent(database, {
         eventDate: payout.eventDate,
