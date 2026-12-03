@@ -7,7 +7,8 @@ import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideSh
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING"] as const;
 
 export function canRetryUnattemptedSideShiftFunding(input: { status: string; walletTransferStatus: string; walletTransferHash: string | null; expiresAt: Date | null }, now = new Date()) {
-  return input.status === "WAITING_DEPOSIT" && input.walletTransferStatus === "MANUAL_REQUIRED" && !input.walletTransferHash && (!input.expiresAt || input.expiresAt.getTime() > now.getTime() + 30_000);
+  return input.status === "WAITING_DEPOSIT" && input.walletTransferStatus === "MANUAL_REQUIRED" && !input.walletTransferHash && input.expiresAt !== null
+    && input.expiresAt.getTime() > now.getTime() + 30_000;
 }
 
 function mapStatus(status: string) {
