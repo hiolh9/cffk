@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { test } from "bun:test";
+import { planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+
+const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, minimumUsdtMyrRate: 4.2 };
+const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
+
+test("auto-reload is disabled unless explicitly enabled", () => {
+  assert.deepEqual(planSideShiftAutoReload({ ...base, policy: { ...policy, enabled: false } }), { eligible: false, reason: "DISABLED" });
+});
+
+test("plans only the capped gap to target and rounds USDT up", () => {
+  assert.deepEqual(planSideShiftAutoReload(base), { eligible: true, requestedMyrMinor: 25000, requestedUsdt: "59.53" });
+});
+
+test("daily remaining budget further caps the plan", () => {
+  assert.deepEqual(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 45000 }), { eligible: true, requestedMyrMinor: 5000, requestedUsdt: "11.91" });
+});
+
+test("refuses active claims, cooldown, and balances above threshold", () => {
+  assert.equal(planSideShiftAutoReload({ ...base, hasActiveClaim: true }).reason, "ACTIVE_CLAIM_EXISTS");
+  assert.equal(planSideShiftAutoReload({ ...base, lastClaimAt: base.now - 30 * 60_000 }).reason, "COOLDOWN_ACTIVE");
+  assert.equal(planSideShiftAutoReload({ ...base, currentBalanceMinor: 10000 }).reason, "BALANCE_ABOVE_THRESHOLD");
+});
+
+test("refuses exhausted daily budget and invalid FX floor", () => {
+  assert.equal(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 50000 }).reason, "DAILY_LIMIT_REACHED");
+  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, minimumUsdtMyrRate: null }), /POLICY_INVALID/);
+});
