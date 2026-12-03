@@ -43,7 +43,7 @@ function formatUsdc(micros: bigint) {
 }
 
 function parseUsdcMicros(value: string): bigint | null {
-  const match = /^(\\d{1,18})(?:\\.(\\d{1,6}))?$/.exec(value.trim());
+  const match = /^(\d{1,18})(?:\.(\d{1,6}))?$/.exec(value.trim());
   if (!match) return null;
   return BigInt(match[1]!) * USDC_SCALE + BigInt((match[2] ?? "").padEnd(6, "0") || "0");
 }
