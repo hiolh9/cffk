@@ -10,7 +10,7 @@ import { runOpsHealthAlerts } from "./ops/ops-alert";
 import { runSupplierMaintenance } from "./supplier/maintenance";
 import { syncPreviousMonthBnmRates } from "./accounting/fx";
 import { processPendingSideShiftReloads } from "./supplier/sideshift-reload";
-import { reconcilePaymegateBaseUsdcSettlements } from "./payment/paymegate-settlement";
+import { reconcilePaymegateEvmSettlements } from "./payment/paymegate-settlement";
 
 export const ORDER_PAYMENT_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -26,7 +26,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
   let supplierMaintenance: Awaited<ReturnType<typeof runSupplierMaintenance>> | null = null;
   let fxSync: Awaited<ReturnType<typeof syncPreviousMonthBnmRates>> | null = null;
   let sideShiftReloads: Awaited<ReturnType<typeof processPendingSideShiftReloads>> | null = null;
-  let paymegateBaseUsdc: Awaited<ReturnType<typeof reconcilePaymegateBaseUsdcSettlements>> | null = null;
+  let paymegateEvmSettlements: Awaited<ReturnType<typeof reconcilePaymegateEvmSettlements>> | null = null;
   const failures: string[] = [];
   let attemptedTasks = 0;
   let failedTasks = 0;
@@ -44,12 +44,12 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
 
     attemptedTasks += 1;
     try {
-      paymegateBaseUsdc = await reconcilePaymegateBaseUsdcSettlements(database, runtime, 30, now);
-      if (paymegateBaseUsdc.failed > 0) failures.push(`Paymegate Base USDC 对账失败: ${paymegateBaseUsdc.failed}`);
+      paymegateEvmSettlements = await reconcilePaymegateEvmSettlements(database, runtime, 30, now);
+      if (paymegateEvmSettlements.failed > 0) failures.push(`Paymegate EVM 多链对账失败: ${paymegateEvmSettlements.failed}`);
     } catch (cause) {
       failedTasks += 1;
-      failures.push(`Paymegate Base USDC 对账: ${errorMessage(cause)}`);
-      reportUnexpectedServerError("scheduled-paymegate-base-usdc", cause);
+      failures.push(`Paymegate EVM 多链对账: ${errorMessage(cause)}`);
+      reportUnexpectedServerError("scheduled-paymegate-evm-settlement", cause);
     }
 
     const cutoff = new Date(now.getTime() - ORDER_PAYMENT_TIMEOUT_MS);
@@ -181,7 +181,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     reportUnexpectedServerError("scheduled-ops-health-alerts", cause);
   }
 
-  return { runFiveMinuteMaintenance, reconciliation, paymegateBaseUsdc, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads };
+  return { runFiveMinuteMaintenance, reconciliation, paymegateEvmSettlements, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads };
 }
 
 function errorMessage(cause: unknown) {
