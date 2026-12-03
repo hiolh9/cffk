@@ -27,13 +27,21 @@
       <text x="24" y="29" fill="#fff" font-size="16" font-weight="800" text-anchor="middle">S</text>
       <text x="43" y="25" fill="#ea580c" font-size="13" font-weight="800">ShopeePay</text>
     </svg>
-    <svg v-else-if="methodKey === 'hitpay_card' || methodKey.startsWith('paymegate_')" viewBox="0 0 116 40" focusable="false">
+    <svg v-else-if="methodKey === 'hitpay_card'" viewBox="0 0 88 40" focusable="false">
+      <text x="4" y="26" fill="#1a1f71" font-size="18" font-style="italic" font-weight="900">VISA</text>
+      <circle cx="58" cy="20" r="12" fill="#eb001b" />
+      <circle cx="72" cy="20" r="12" fill="#f79e1b" fill-opacity="0.95" />
+      <path d="M65 10.5a12 12 0 0 1 0 19a12 12 0 0 1 0-19" fill="#ff5f00" />
+    </svg>
+    <svg v-else-if="methodKey.startsWith('paymegate_')" viewBox="0 0 116 40" focusable="false">
       <text x="4" y="26" fill="#1a1f71" font-size="18" font-style="italic" font-weight="900">VISA</text>
       <circle cx="65" cy="20" r="12" fill="#eb001b" />
       <circle cx="80" cy="20" r="12" fill="#f79e1b" fill-opacity="0.95" />
       <path d="M72.5 10.5a12 12 0 0 1 0 19a12 12 0 0 1 0-19" fill="#ff5f00" />
-      <path d="M99 8a12 12 0 1 0 0 24a12 12 0 0 0 0-24" fill="none" stroke="#4285f4" stroke-width="3" />
-      <path d="M99 8v12h12" fill="none" stroke="#34a853" stroke-width="3" />
+      <path d="M101 8a12 12 0 1 0 0 24a12 12 0 0 0 0-24" fill="none" stroke="#4285f4" stroke-width="3" />
+      <path d="M101 8v12h11" fill="none" stroke="#34a853" stroke-width="3" />
+      <path d="M94 11l-4 4" fill="none" stroke="#fbbc05" stroke-width="3" />
+      <path d="M91 25l4 4" fill="none" stroke="#ea4335" stroke-width="3" />
     </svg>
     <svg v-else viewBox="0 0 104 40" focusable="false">
       <rect x="7" y="5" width="34" height="30" rx="7" fill="#e2e8f0" />
