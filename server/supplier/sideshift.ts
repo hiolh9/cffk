@@ -394,6 +394,7 @@ export async function createSideShiftFixedReload(
   // Fixed quotes include SideShift's trading/network fees. Compare only allow-listed USD-pegged
   // assets and pick the route requiring the least source quantity; native gas is checked later.
   const { source, route, quote } = viable[0]!;
+  const depositAmount = Number(quote.depositAmount);
 
   const shift = await request<SideShiftShift>(runtime, "POST", "/api/v2/shifts/fixed", {
     settleAddress: input.settleAddress,
