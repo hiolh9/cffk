@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
-import { reconcileSideShiftEvmWalletTransfer } from "./evm-transfer";
+import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING"] as const;
 
@@ -53,6 +53,7 @@ export async function processPendingSideShiftReloads(
   let updated = 0;
   let failed = 0;
   let transfersConfirmed = 0;
+  let transfersSubmitted = 0;
   let transferFeesRecorded = 0;
   for (const row of rows) {
     if (!row.shiftId) continue;
@@ -72,6 +73,41 @@ export async function processPendingSideShiftReloads(
           errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
         }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
         updated += 1;
+
+        // A reload created while Turnkey was not configured remains MANUAL_REQUIRED.
+        // Once the restricted signer is enabled, safely retry only this never-attempted
+        // state. submitSideShiftEvmDeposit atomically claims MANUAL_REQUIRED and refuses
+        // any row with a transaction hash or a prior signing/broadcast attempt.
+        if (
+          status === "WAITING_DEPOSIT"
+          && row.walletTransferStatus === "MANUAL_REQUIRED"
+          && !row.walletTransferHash
+          && (!row.expiresAt || row.expiresAt.getTime() > now.getTime() + 30_000)
+        ) {
+          const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+          const readiness = await canAutoFundSideShift(runtime, payoutWallet);
+          if (readiness.enabled) {
+            try {
+              await submitSideShiftEvmDeposit(database, runtime, row.reloadId, now);
+              transfersSubmitted += 1;
+            } catch (cause) {
+              failed += 1;
+              console.error("sideshift-wallet-transfer-auto-retry", {
+                reloadId: row.reloadId,
+                error: cause instanceof Error ? cause.message : String(cause),
+              });
+              const [current] = await db.select({ walletTransferStatus: sideShiftSupplierReload.walletTransferStatus })
+                .from(sideShiftSupplierReload)
+                .where(eq(sideShiftSupplierReload.reloadId, row.reloadId)).limit(1);
+              if (current?.walletTransferStatus === "MANUAL_REQUIRED") {
+                await db.update(sideShiftSupplierReload).set({
+                  walletTransferErrorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_AUTO_RETRY_FAILED",
+                  updatedAt: now,
+                }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
+              }
+            }
+          }
+        }
       }
       if (row.walletTransferStatus === "BROADCAST") {
         try {
@@ -101,5 +137,5 @@ export async function processPendingSideShiftReloads(
       }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
     }
   }
-  return { checked: rows.length, updated, failed, transfersConfirmed, transferFeesRecorded, skipped: false as const };
+  return { checked: rows.length, updated, failed, transfersSubmitted, transfersConfirmed, transferFeesRecorded, skipped: false as const };
 }
