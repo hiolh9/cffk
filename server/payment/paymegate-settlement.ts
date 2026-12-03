@@ -42,6 +42,12 @@ function formatUsdc(micros: bigint) {
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
 
+function parseUsdcMicros(value: string): bigint | null {
+  const match = /^(\\d{1,18})(?:\\.(\\d{1,6}))?$/.exec(value.trim());
+  if (!match) return null;
+  return BigInt(match[1]!) * USDC_SCALE + BigInt((match[2] ?? "").padEnd(6, "0") || "0");
+}
+
 /** Extract only native Circle USDC Transfer logs to the exact configured EVM wallet. */
 export function parseBaseUsdcTransferReceipt(receipt: RpcReceipt, walletAddress: string): BaseUsdcTransfer | null {
   if (!isEvmAddress(walletAddress) || receipt.status !== "0x1" || typeof receipt.blockNumber !== "string" || !/^0x[0-9a-fA-F]+$/.test(receipt.blockNumber)) return null;
@@ -231,6 +237,14 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         // EVM networks out of the Base USDC ledger until a supported chain is proven.
         skipped += 1;
         continue;
+      }
+      if (settlement.receivedAmount) {
+        const reportedMicros = parseUsdcMicros(settlement.receivedAmount);
+        const chainMicros = parseUsdcMicros(transfer.quantity);
+        if (reportedMicros === null || reportedMicros !== chainMicros) {
+          skipped += 1;
+          continue;
+        }
       }
 
       // The payout asset is USD-pegged USDC even when the customer order was AUD.
