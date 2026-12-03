@@ -206,7 +206,7 @@ function formatRegionalFormPrices(json: string | null | undefined): Record<Regio
   }
 }
 
-function normalizeRegionalPricesInput(
+export function normalizeRegionalPricesInput(
   regional: Partial<Record<string, string>> | null | undefined,
 ): string | null {
   if (!regional || typeof regional !== "object") return null;
