@@ -218,7 +218,7 @@ function networkOffline(value: string[] | boolean | undefined, network: string) 
 }
 
 function parseDecimalUnits(value: string, decimals: number): bigint | null {
-  const match = /^(\\d{1,24})(?:\\.(\\d+))?$/.exec(String(value ?? "").trim());
+  const match = /^(\d{1,24})(?:\.(\d+))?$/.exec(String(value ?? "").trim());
   if (!match) return null;
   const fraction = match[2] ?? "";
   if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
