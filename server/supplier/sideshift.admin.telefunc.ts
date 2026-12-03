@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
@@ -14,7 +14,7 @@ import { createDigitalAssetAccount, createDigitalAssetEvent } from "@/server/acc
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 
-const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION"] as const;
+const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING"] as const;
 
 function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
   return {
@@ -226,7 +226,21 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   await assertStepUp(database, adminUserId);
   const reloadId = String(input?.reloadId ?? "").trim();
   if (!reloadId || reloadId.length > 128) appError("SIDESHIFT_RELOAD_NOT_FOUND");
-  const [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  let [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (reload?.status === "RECONCILING" && Date.now() - reload.updatedAt.getTime() > 10 * 60_000) {
+    // Recover an abandoned claim after a Worker restart. The journal event is
+    // independently checked below before any retry can post a second entry.
+    await db.update(sideShiftSupplierReload).set({
+      status: "SETTLED_PENDING_CONFIRMATION",
+      errorCode: "SIDESHIFT_RECONCILIATION_STALE_CLAIM_RECOVERED",
+      updatedAt: new Date(),
+    }).where(and(
+      eq(sideShiftSupplierReload.reloadId, reloadId),
+      eq(sideShiftSupplierReload.status, "RECONCILING"),
+      lt(sideShiftSupplierReload.updatedAt, new Date(Date.now() - 10 * 60_000)),
+    ));
+    [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  }
   if (!reload || !reload.shiftId || reload.status !== "SETTLED_PENDING_CONFIRMATION") appError("SIDESHIFT_RELOAD_NOT_READY");
 
   // Claim the reconciliation atomically so two admin clicks / retries cannot
@@ -249,7 +263,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   const after = await adapter.testConnection();
   const beforeMinor = Number(reload.supplierBalanceBeforeMinor ?? 0);
   const creditedMinor = after.balance.amountMinor - beforeMinor;
-  if (!Number.isFinite(creditedMinor) || creditedMinor <= 0) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
+  if (!Number.isFinite(creditedMinor)) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
 
   const [assetAccount] = await db.select({ accountId: acctAccount.accountId })
     .from(acctAccount)
@@ -283,7 +297,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       && existingEvent.externalRef === reload.shiftId
       && existingEvent.txHash === supplierShift.depositHash
       && Boolean(existingEvent.journalEntryId);
-    if (!matches) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
+    if (!matches || Number(existingEvent.outputValueMyr) <= 0) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
     event = {
       eventId: existingEvent.eventId,
       journalEntryId: existingEvent.journalEntryId!,
@@ -295,6 +309,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       alreadyRecorded: true,
     };
   } else {
+    if (creditedMinor <= 0) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
     event = await createDigitalAssetEvent(database, {
       eventDate: new Date(),
       eventType: "SUPPLIER_TOPUP",
@@ -342,10 +357,10 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     action: "SIDESHIFT_MOOGOLD_RELOAD_RECONCILED",
     entityType: "sideShiftSupplierReload",
     entityId: reloadId,
-    after: { eventId: event.eventId, journalEntryId: event.journalEntryId, supplierBalanceBeforeMinor: beforeMinor, supplierBalanceAfterMinor: after.balance.amountMinor, creditedMyr: creditedMinor / 100 },
+    after: { eventId: event.eventId, journalEntryId: event.journalEntryId, supplierBalanceBeforeMinor: beforeMinor, supplierBalanceAfterMinor: after.balance.amountMinor, creditedMyr: event.outputValueMyr, alreadyRecorded: event.alreadyRecorded },
     note: "MooGold balance increase confirmed; digital asset FIFO consumption and supplier prepayment journal posted.",
   });
-  return { reloadId, status: "COMPLETED", creditedMyr: creditedMinor / 100, accountingEventId: event.eventId };
+  return { reloadId, status: "COMPLETED", creditedMyr: event.outputValueMyr, accountingEventId: event.eventId };
   } catch (cause) {
     // Allow a deliberate retry after a transient API/ledger failure. If the
     // journal already posted, its event reference prevents a second posting.
