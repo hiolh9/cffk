@@ -21,8 +21,10 @@ type AppEnv = typeof cloudflareEnv & {
   SIDESHIFT_PRIVATE_KEY?: string;
   /** SideShift account ID used as affiliateId. */
   SIDESHIFT_AFFILIATE_ID?: string;
-  /** Paymegate Base EVM wallet used as SideShift refund destination. */
+  /** Paymegate Custom EVM payout wallet; also used as SideShift refund destination. */
   SIDESHIFT_REFUND_ADDRESS?: string;
+  /** Optional dedicated Base mainnet JSON-RPC URL for verified USDC payout receipts. */
+  BASE_RPC_URL?: string;
 };
 
 export const env = cloudflareEnv as AppEnv;
