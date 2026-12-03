@@ -68,7 +68,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"],
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
-      { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aabcae04b58e8f", decimals: 6 },
+      { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", decimals: 6 },
     ],
     nativeAsset: { symbol: "POL", marketPair: "POLUSDT" },
   },
@@ -316,15 +316,24 @@ async function findEvmPayout(
   return matches.length === 1 ? matches[0]! : null;
 }
 
-function currencyMatches(reportedCurrency: string | undefined, assetSymbol: string) {
+function currencyMatches(reportedCurrency: string | undefined, orderCurrency: string, payout: ParsedEvmPayout) {
   if (!reportedCurrency) return true;
   const currency = reportedCurrency.trim().toUpperCase();
-  if (assetSymbol === "POL") return currency === "POL" || currency === "MATIC";
-  return currency === assetSymbol;
+  // Paymegate may expose the order's fiat receivedCurrency (e.g. AUD/USD) rather
+  // than the merchant's on-chain payout asset. In that case the chain receipt
+  // remains authoritative and the fiat figure must not be compared with tokens.
+  if (currency === orderCurrency.trim().toUpperCase()) return true;
+  const supported = new Set(["USDC", "USDT", "ETH", "BNB", "POL", "MATIC", "AVAX"]);
+  if (!supported.has(currency)) return false;
+  if (payout.assetSymbol === "POL") return currency === "POL" || currency === "MATIC";
+  return currency === payout.assetSymbol;
 }
 
-function reportedAmountMatches(reportedAmount: string | undefined, payout: ParsedEvmPayout) {
-  if (!reportedAmount) return true;
+function reportedAmountMatches(reportedAmount: string | undefined, reportedCurrency: string | undefined, orderCurrency: string, payout: ParsedEvmPayout) {
+  if (!reportedAmount || !reportedCurrency || reportedCurrency.trim().toUpperCase() === orderCurrency.trim().toUpperCase()) return true;
+  const currency = reportedCurrency.trim().toUpperCase();
+  if (payout.assetSymbol === "POL" && currency !== "POL" && currency !== "MATIC") return false;
+  if (payout.assetSymbol !== "POL" && currency !== payout.assetSymbol) return false;
   const config = payout.contractAddress
     ? PAYMEGATE_EVM_CHAINS.flatMap((chain) => chain.stablecoins).find((item) => item.contract === payout.contractAddress)
     : null;
@@ -363,6 +372,7 @@ async function historicalNativeUsdPrice(pair: string, eventDate: Date): Promise<
       clearTimeout(timeout);
     }
   })();
+  if (nativePriceCache.size > 300) nativePriceCache.clear();
   nativePriceCache.set(cacheKey, pending);
   return pending;
 }
@@ -484,7 +494,7 @@ export async function reconcilePaymegateEvmSettlements(
         ? new Date(settlement.paidAt)
         : candidate.paidAt ?? candidate.createdAt;
       const payout = await findEvmPayout(chains, txHash, walletAddress, fallbackDate);
-      if (!payout || !currencyMatches(settlement.receivedCurrency, payout.assetSymbol) || !reportedAmountMatches(settlement.receivedAmount, payout)) {
+      if (!payout || !currencyMatches(settlement.receivedCurrency, candidate.currency, payout) || !reportedAmountMatches(settlement.receivedAmount, settlement.receivedCurrency, candidate.currency, payout)) {
         skipped += 1;
         continue;
       }
