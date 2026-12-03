@@ -903,7 +903,7 @@ test("Paymegate order query confirms only matching provider-settled payments", a
         currency: "AUD",
         status: "PAID",
         forced: false,
-        paidTransactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+        transactionRef: "provider_transaction_reference",
         receivingWallet: "0x1111111111111111111111111111111111111111",
         providerPayoutAddress: "0x1111111111111111111111111111111111111111",
         providerTxOut: "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -987,7 +987,7 @@ test("Paymegate order query confirms only matching provider-settled payments", a
         currency: "AUD",
         status: "PAID",
         forced: false,
-        paidTransactionUUID: "30569045-9e69-41cb-9083-8ac5e3d76a5e",
+        transactionRef: "provider_transaction_reference",
       },
     }), { status: 200, headers: { "content-type": "application/json" } });
     const mismatch = await adapter.query!({
