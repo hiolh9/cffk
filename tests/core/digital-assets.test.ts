@@ -332,3 +332,96 @@ test("confirmed MooGold crypto top-up posts one MYR supplier prepayment GL row a
     close();
   }
 });
+
+
+test("SideShift Base USDC supplier top-up consumes USDC FIFO cost and posts MYR MooGold prepayment", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createDigitalAssetTables(sqlite);
+    sqlite.run(`CREATE TABLE acctGeneralLedger (
+      entryId TEXT PRIMARY KEY NOT NULL,
+      entryDate INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      description TEXT NOT NULL,
+      journalEntryId TEXT,
+      amountMyr REAL NOT NULL,
+      isTaxDeductible INTEGER NOT NULL DEFAULT 0,
+      createdAt INTEGER NOT NULL,
+      createdBy TEXT,
+      updatedAt INTEGER NOT NULL
+    )`);
+    const ownerCurrentId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+    const baseUsdc = await createDigitalAssetAccount(database, {
+      accountName: "Paymegate Base USDC",
+      providerKey: "PAYMEGATE",
+      assetSymbol: "USDC",
+      network: "BASE",
+      walletAddress: "0x1111111111111111111111111111111111111111",
+    });
+    await createDigitalAssetEvent(database, {
+      eventDate: new Date("2026-12-01T01:00:00.000Z"),
+      eventType: "OPENING_BALANCE",
+      destinationAccountId: baseUsdc.accountId,
+      counterAccountId: ownerCurrentId,
+      quantity: "10",
+      outputValueMyr: 40,
+      externalRef: "PAYMEGATE-USDC-OPENING",
+    });
+
+    const result = await createDigitalAssetEvent(database, {
+      eventDate: new Date("2026-12-01T02:00:00.000Z"),
+      eventType: "SUPPLIER_TOPUP",
+      sourceAccountId: baseUsdc.accountId,
+      quantity: "2.5",
+      outputQuantity: "2.45",
+      outputAssetSymbol: "USDT",
+      outputNetwork: "TRON",
+      outputValueMyr: 9.8,
+      supplierKey: "moogold",
+      supplierReference: "MOOGOLD-RELOAD-991",
+      externalRef: "SIDESHIFT-991",
+      txHash: "0xbase-deposit-hash-991",
+      counterpartyAddress: "0x2222222222222222222222222222222222222222",
+      evidenceRef: "tron-settle-hash-991",
+      exchangeRateSource: "MooGold balance before/after reconciliation",
+      notes: "SideShift USDC/Base to USDT/Tron reload",
+    });
+
+    assert.equal(result.inputCostMyr, 10);
+    assert.equal(result.outputValueMyr, 9.8);
+    assert.equal(result.realisedGainLossMyr, -0.2);
+
+    const savedEvent = sqlite.query(
+      "SELECT assetSymbol, network, quantity, outputAssetSymbol, outputNetwork, outputQuantity, supplierReference FROM acctDigitalAssetEvent WHERE eventId = ?",
+    ).get(result.eventId) as Record<string, string>;
+    assert.deepEqual(savedEvent, {
+      assetSymbol: "USDC",
+      network: "BASE",
+      quantity: "2.5",
+      outputAssetSymbol: "USDT",
+      outputNetwork: "TRON",
+      outputQuantity: "2.45",
+      supplierReference: "MOOGOLD-RELOAD-991",
+    });
+
+    const gl = sqlite.query(
+      "SELECT type, amountMyr, description, journalEntryId FROM acctGeneralLedger WHERE type = 'Prepayment'",
+    ).all() as Array<{ type: string; amountMyr: number; description: string; journalEntryId: string }>;
+    assert.equal(gl.length, 1);
+    assert.equal(gl[0]?.amountMyr, -9.8);
+    assert.ok(gl[0]?.description.includes("[supplier:moogold]"));
+    assert.ok(gl[0]?.description.includes("[crypto-topup]"));
+    assert.equal(gl[0]?.journalEntryId, result.journalEntryId);
+
+    const journal = sqlite.query(
+      "SELECT SUM(debitMyr) AS debit, SUM(creditMyr) AS credit FROM acctJournalLine WHERE entryId = ?",
+    ).get(result.journalEntryId) as { debit: number; credit: number };
+    assert.ok(Math.abs(journal.debit - journal.credit) < 0.009);
+
+    const ledger = await (await import("../../server/accounting/digital-assets")).listDigitalAssetLedger(database);
+    const wallet = ledger.accounts.find((account) => account.accountId === baseUsdc.accountId);
+    assert.equal(wallet?.balanceQuantity, "7.5");
+  } finally {
+    close();
+  }
+});
