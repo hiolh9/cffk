@@ -42,7 +42,7 @@ function formatUsdc(micros: bigint) {
 
 /** Extract only native Circle USDC Transfer logs to the exact configured EVM wallet. */
 export function parseBaseUsdcTransferReceipt(receipt: RpcReceipt, walletAddress: string): BaseUsdcTransfer | null {
-  if (!isEvmAddress(walletAddress) || receipt.status !== "0x1" || !isHex(receipt.blockNumber, 32)) return null;
+  if (!isEvmAddress(walletAddress) || receipt.status !== "0x1" || typeof receipt.blockNumber !== "string" || !/^0x[0-9a-fA-F]+$/.test(receipt.blockNumber)) return null;
   const logs = Array.isArray(receipt.logs) ? receipt.logs as RpcLog[] : [];
   const wantedRecipientTopic = `0x${"0".repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
   let total = 0n;
@@ -178,7 +178,7 @@ export async function reconcilePaymegateBaseUsdcSettlements(
         eq(paymentAttempt.orderId, candidate.id),
         eq(paymentAttempt.provider, "PAYMEGATE"),
         eq(paymentAttempt.status, "PAID"),
-      )).orderBy(asc(paymentAttempt.id)).limit(1);
+      )).orderBy(desc(paymentAttempt.id)).limit(1);
       if (!attempt?.paymentOrderNo) {
         skipped += 1;
         continue;
