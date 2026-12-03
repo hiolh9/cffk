@@ -232,7 +232,7 @@ import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigital
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
 import { onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftReloads } from "@/server/supplier/sideshift.admin.telefunc";
 
-type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
+type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
 type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; realisedGainLossMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
