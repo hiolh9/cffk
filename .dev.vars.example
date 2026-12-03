@@ -11,3 +11,6 @@ BETTER_AUTH_SECRET=
 # TURNSTILE_SITE_KEY=
 # 服务端 Secret Key
 # TURNSTILE_SECRET_KEY=
+
+# TronGrid API key for confirmed TRC-20 settlement verification (recommended in production).
+# TRONGRID_API_KEY=
