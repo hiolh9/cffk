@@ -284,6 +284,39 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   }
 });
 
+export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: { reloadId: string; txHash: string }) => {
+  const { database, db, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const reloadId = String(input?.reloadId ?? "").trim();
+  const txHash = String(input?.txHash ?? "").trim();
+  if (!reloadId || !/^0x[0-9a-f]{64}$/i.test(txHash)) appError("SIDESHIFT_WALLET_TRANSFER_TX_HASH_INVALID");
+  const [reload] = await db.select().from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.shiftId || !reload.depositAssetAccountId) appError("SIDESHIFT_RELOAD_NOT_FOUND");
+  if (reload.walletTransferHash || !["MANUAL_REQUIRED", "NOT_SENT", "FAILED"].includes(reload.walletTransferStatus)) {
+    appError("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
+  }
+  await db.update(sideShiftSupplierReload).set({
+    walletTransferHash: txHash,
+    walletTransferStatus: "BROADCAST",
+    walletTransferAttemptedAt: new Date(),
+    walletTransferErrorCode: null,
+    updatedAt: new Date(),
+    notes: "Manual MetaMask transaction hash supplied by admin; awaiting independent on-chain recipient, token and amount verification.",
+  }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SIDESHIFT_EVM_WALLET_TRANSFER_HASH_ATTACHED",
+    entityType: "sideShiftSupplierReload",
+    entityId: reloadId,
+    after: { txHash },
+    note: "Manually supplied EVM transaction hash; not accepted as a payment until the RPC receipt and exact ERC-20 Transfer are verified.",
+  });
+  const [updated] = await db.select().from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  return safeReloadRow(updated!);
+});
+
 export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { reloadId: string }) => {
   const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
@@ -305,6 +338,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     [reload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   }
   if (!reload || !reload.shiftId || reload.status !== "SETTLED_PENDING_CONFIRMATION") appError("SIDESHIFT_RELOAD_NOT_READY");
+  if (reload.walletTransferStatus !== "CONFIRMED" || !reload.walletTransferHash) appError("SIDESHIFT_WALLET_TRANSFER_NOT_CONFIRMED");
 
   // Claim the reconciliation atomically so two admin clicks / retries cannot
   // consume the same USDC FIFO lots or post duplicate supplier prepayments.
@@ -393,7 +427,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       supplierKey: "moogold",
       supplierReference: reload.moogoldOrderId,
       externalRef: reload.shiftId,
-      txHash: reload.walletTransferHash || supplierShift.depositHash,
+      txHash: reload.walletTransferHash,
       counterpartyAddress: reload.depositAddress,
       exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
       evidenceRef: supplierShift.settleHash,
@@ -414,6 +448,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   }).where(eq(supplierAccount.id, account.id));
   await db.update(sideShiftSupplierReload).set({
     status: "COMPLETED",
+    sourceAssetCostMyr: event.inputCostMyr,
     sideShiftStatus: supplierShift.status,
     depositHash: supplierShift.depositHash,
     settleHash: supplierShift.settleHash,
