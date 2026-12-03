@@ -1,7 +1,8 @@
 import { and, asc, desc, eq, gte } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { order, paymentAttempt } from "@/database/drizzle/schema";
-import { acctAccount, acctDigitalAssetEvent, acctSale } from "@/database/drizzle/schema-settlement";
+import { acctAccount, acctSale } from "@/database/drizzle/schema-settlement";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createDigitalAssetEvent } from "@/server/accounting/digital-assets";
 import { ensureGatewayClearingAccount } from "@/server/accounting/accounts";
 import { getEnabledPaymentProvider } from "./config";
