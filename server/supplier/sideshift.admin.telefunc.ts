@@ -14,6 +14,7 @@ import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accoun
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
+import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -86,13 +87,14 @@ export const onCheckSideShiftReadiness = telefuncAction(async () => {
   };
 });
 
-export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string; sourceAssetAccountId: string }) => {
+export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { supplierAccountId: string; amountUsdt: string; sourceAssetAccountId?: string }) => {
   const { database, db, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const supplierAccountId = String(input?.supplierAccountId ?? "").trim();
   const amountUsdt = String(input?.amountUsdt ?? "").trim();
-  const sourceAssetAccountId = String(input?.sourceAssetAccountId ?? "").trim();
-  if (!supplierAccountId || !sourceAssetAccountId || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
+  const sourceAssetAccountId = String(input?.sourceAssetAccountId ?? "AUTO").trim() || "AUTO";
+  const automaticSourceSelection = sourceAssetAccountId === "AUTO";
+  if (!supplierAccountId || (!automaticSourceSelection && !sourceAssetAccountId) || !/^(?:0|[1-9]\d{0,9})(?:\.\d{1,2})?$/.test(amountUsdt) || Number(amountUsdt) <= 0) {
     appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   }
   const runtime = context.env ?? {};
@@ -101,20 +103,38 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   const payoutWalletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   if (!/^0x[0-9a-f]{40}$/i.test(payoutWalletAddress)) appError("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
 
-  const [sourceAssetAccount] = await db.select().from(acctAccount).where(and(
-    eq(acctAccount.accountId, sourceAssetAccountId),
+  const sourceRows = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
     eq(acctAccount.providerKey, "PAYMEGATE"),
-    eq(acctAccount.walletAddress, payoutWalletAddress),
     eq(acctAccount.isActive, true),
-  )).limit(1);
-  if (!sourceAssetAccount || !sourceAssetAccount.assetSymbol || !sourceAssetAccount.network) {
-    appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
-  }
+  ));
+  const sourceAssetAccounts = sourceRows.filter((row) => {
+    if (row.walletAddress?.toLowerCase() !== payoutWalletAddress.toLowerCase()) return false;
+    if (!row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
+    if (!row.network || !row.tokenContractAddress) return false;
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
+    return Boolean(chain?.stablecoins.some((token) =>
+      token.symbol === row.assetSymbol!.toUpperCase()
+      && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase(),
+    ));
+  }).filter((row) => automaticSourceSelection || row.accountId === sourceAssetAccountId);
+
+  if (!sourceAssetAccounts.length) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
 
   const assetLedger = await listDigitalAssetLedger(database);
-  const sourceLedgerAccount = assetLedger.accounts.find((item) => item.accountId === sourceAssetAccount.accountId);
-  if (!sourceLedgerAccount || Number(sourceLedgerAccount.balanceQuantity) <= 0) appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+  const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
+    const ledgerAccount = assetLedger.accounts.find((item) => item.accountId === row.accountId);
+    const available = String(ledgerAccount?.balanceQuantity ?? "0");
+    if (!ledgerAccount || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(available) || !/[1-9]/.test(available)) return [];
+    return [{
+      accountId: row.accountId,
+      assetSymbol: row.assetSymbol!,
+      network: row.network!,
+      tokenContractAddress: row.tokenContractAddress,
+      maxDepositAmount: available,
+    }];
+  });
+  if (!sourceCandidates.length) appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
 
   const [account] = await db.select().from(supplierAccount).where(and(
     eq(supplierAccount.id, supplierAccountId),
@@ -147,19 +167,17 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     // Final accounting uses the actual MooGold balance increase, not this estimate.
   }
 
+  let selectedSourceAssetAccount: typeof acctAccount.$inferSelect | null = null;
   try {
-    const { quote, shift, route } = await createSideShiftFixedReload(runtime, {
+    const { quote, shift, route, sourceAccountId } = await createSideShiftFixedReload(runtime, {
       settleAmount: reload.requestedAmount,
       settleAddress: reload.paymentAddress,
       userIp: context.clientIp,
       externalId: reloadId,
-      source: {
-        assetSymbol: sourceAssetAccount.assetSymbol!,
-        network: sourceAssetAccount.network!,
-        tokenContractAddress: sourceAssetAccount.tokenContractAddress,
-        maxDepositAmount: sourceLedgerAccount.balanceQuantity,
-      },
+      sourceCandidates,
     });
+    selectedSourceAssetAccount = sourceAssetAccounts.find((row) => row.accountId === sourceAccountId) ?? null;
+    if (!selectedSourceAssetAccount) throw new Error("SIDESHIFT_SELECTED_SOURCE_ACCOUNT_MISSING");
     const now = new Date();
     await db.insert(sideShiftSupplierReload).values({
       reloadId,
@@ -168,7 +186,7 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       moogoldPaymentAddress: reload.paymentAddress,
       moogoldAmount: reload.amount,
       walletCurrency: reload.walletCurrency,
-      depositAssetAccountId: sourceAssetAccount.accountId,
+      depositAssetAccountId: selectedSourceAssetAccount.accountId,
       depositCoin: route.depositAssetSymbol,
       depositNetwork: route.depositNetwork,
       depositTokenContractAddress: route.depositTokenContractAddress,
@@ -191,7 +209,7 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       fxRateToMyr,
       createdAt: now,
       updatedAt: now,
-      notes: `Fixed SideShift ${route.depositAssetSymbol}/${route.depositNetwork} → USDT/TRON. The wallet transfer is not yet signed or broadcast.`,
+      notes: `Best funded fixed quote selected from ${sourceCandidates.length} Paymegate EVM stablecoin account(s): ${route.depositAssetSymbol}/${route.depositNetwork} → USDT/TRON.`,
     });
     let transferResult: { status: string; txHash?: string; reason?: string } = { status: "MANUAL_REQUIRED", reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
     try {
@@ -229,6 +247,8 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
         moogoldOrderId: reload.orderId,
         shiftId: shift.id,
         sourceAsset: `${route.depositAssetSymbol}/${route.depositNetwork}`,
+        sourceAccountId: selectedSourceAssetAccount.accountId,
+        sourceSelection: automaticSourceSelection ? "AUTO_LOWEST_FIXED_DEPOSIT" : "MANUAL_ACCOUNT",
         depositAmount: shift.depositAmount,
         depositAddress: shift.depositAddress,
         settleAmount: shift.settleAmount,
@@ -239,13 +259,14 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
         walletTransferHash: transferResult.txHash ?? null,
       },
       note: transferResult.status === "BROADCAST"
-        ? "Created MooGold reload + SideShift fixed shift and broadcast the exact allow-listed EVM token deposit."
-        : `Created MooGold reload + SideShift fixed shift; wallet transfer remains ${transferResult.status}.`,
+        ? "Created MooGold reload + best-funded SideShift fixed route and broadcast the exact allow-listed EVM token deposit."
+        : `Created MooGold reload + best-funded SideShift fixed route; wallet transfer remains ${transferResult.status}.`,
     });
     const [savedReload] = await db.select().from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
     return {
       ...safeReloadRow(savedReload!),
       sourceWalletAddress: payoutWalletAddress,
+      sourceSelection: automaticSourceSelection ? "AUTO_LOWEST_FIXED_DEPOSIT" : "MANUAL_ACCOUNT",
       requiresManualTransfer: transferResult.status !== "BROADCAST",
       transferStatus: transferResult.status,
       transferError: transferResult.reason ?? null,
@@ -266,10 +287,10 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
       fxRateToMyr,
       createdAt: now,
       updatedAt: now,
-      depositAssetAccountId: sourceAssetAccount.accountId,
-      depositCoin: sourceAssetAccount.assetSymbol,
-      depositNetwork: sourceAssetAccount.network,
-      depositTokenContractAddress: sourceAssetAccount.tokenContractAddress,
+      depositAssetAccountId: selectedSourceAssetAccount?.accountId ?? null,
+      depositCoin: selectedSourceAssetAccount?.assetSymbol ?? null,
+      depositNetwork: selectedSourceAssetAccount?.network ?? null,
+      depositTokenContractAddress: selectedSourceAssetAccount?.tokenContractAddress ?? null,
       notes: "MooGold reload request was created, but the SideShift shift could not be created. Do not transfer funds to any address.",
     }).onConflictDoNothing();
     await writeAuditLog(database, {
@@ -283,7 +304,6 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     throw cause;
   }
 });
-
 export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: { reloadId: string; txHash: string }) => {
   const { database, db, adminUserId } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
