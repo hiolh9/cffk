@@ -2,6 +2,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
+import { reconcileSideShiftEvmWalletTransfer } from "./evm-transfer";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING"] as const;
 
@@ -36,6 +37,8 @@ export async function processPendingSideShiftReloads(
     .limit(20);
   let updated = 0;
   let failed = 0;
+  let transfersConfirmed = 0;
+  let transferFeesRecorded = 0;
   for (const row of rows) {
     if (!row.shiftId) continue;
     try {
@@ -53,6 +56,25 @@ export async function processPendingSideShiftReloads(
         errorCode: status === "MANUAL_REVIEW" ? `SIDESHIFT_STATUS_${String(shift.status).toUpperCase()}` : null,
       }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
       updated += 1;
+      if (row.walletTransferStatus === "BROADCAST") {
+        try {
+          const transfer = await reconcileSideShiftEvmWalletTransfer(database, runtime, row.reloadId, now);
+          if (transfer.status === "CONFIRMED") {
+            transfersConfirmed += 1;
+            transferFeesRecorded += 1;
+          }
+        } catch (cause) {
+          failed += 1;
+          console.error("sideshift-wallet-transfer-reconciliation", {
+            reloadId: row.reloadId,
+            error: cause instanceof Error ? cause.message : String(cause),
+          });
+          await db.update(sideShiftSupplierReload).set({
+            walletTransferErrorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_TRANSFER_RECONCILIATION_FAILED",
+            updatedAt: now,
+          }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
+        }
+      }
     } catch (cause) {
       failed += 1;
       await db.update(sideShiftSupplierReload).set({
@@ -62,5 +84,5 @@ export async function processPendingSideShiftReloads(
       }).where(eq(sideShiftSupplierReload.reloadId, row.reloadId));
     }
   }
-  return { checked: rows.length, updated, failed, skipped: false as const };
+  return { checked: rows.length, updated, failed, transfersConfirmed, transferFeesRecorded, skipped: false as const };
 }
