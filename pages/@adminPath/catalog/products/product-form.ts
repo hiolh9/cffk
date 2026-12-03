@@ -39,11 +39,11 @@ export const productFormSchema = z.object({
   seoKeywords: z.string(),
   customSchemaJson: z.string(),
   ratingValue: z.string().trim().max(8),
-  reviewCount: z.number().int().min(0).max(1_000_000),
+  reviewCount: z.coerce.number().int().min(0).max(1_000_000),
   status: z.enum(productStatuses),
   taxCategory: z.enum(["Digital_Goods", "Digital_Service"]),
 
-  sort: z.number().int().min(0),
+  sort: z.coerce.number().int().min(0),
 });
 
 export type ProductForm = z.infer<typeof productFormSchema>;
