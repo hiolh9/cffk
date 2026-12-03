@@ -498,11 +498,11 @@ export async function reconcilePaymegateEvmSettlements(
       }
 
       const settlement = result.settlement;
-      const reportedWallets = [settlement.receivingWallet, settlement.providerPayoutAddress]
-        .filter((value): value is string => Boolean(value));
-      const walletsMatch = reportedWallets.length > 0
-        && reportedWallets.every((value) => isEvmAddress(value) && value.toLowerCase() === walletAddress.toLowerCase());
-      if (!walletsMatch) {
+      // receivingWallet is the merchant destination snapshot. providerPayoutAddress
+      // is provider-side metadata and is not assumed to be the recipient wallet.
+      // The actual Transfer log below must independently prove the same destination.
+      const receivingWallet = String(settlement.receivingWallet ?? "").trim();
+      if (!isEvmAddress(receivingWallet) || receivingWallet.toLowerCase() !== walletAddress.toLowerCase()) {
         skipped += 1;
         continue;
       }
