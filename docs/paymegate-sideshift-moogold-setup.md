@@ -16,6 +16,7 @@ Optional RPC overrides:
 - `PAYMEGATE_EVM_RPC_URLS`: JSON object mapping supported network names (`ETHEREUM`, `BASE`, `ARBITRUM`, `OPTIMISM`, `POLYGON`, `BSC`, `AVALANCHE`) to HTTPS JSON-RPC URLs. Each endpoint is checked against its expected chain ID. All supported chains must be scannable for automatic payout reconciliation.
 - `BASE_RPC_URL`: legacy Base-only RPC override; `PAYMEGATE_EVM_RPC_URLS.BASE` takes precedence.
 - `TRONGRID_API_KEY`: TronGrid API key used for confirmed TRC-20 settlement lookups. A key is required for reliable production use; without it, requests use the public endpoint and may be rate-limited or rejected.
+- `SIDESHIFT_AUTOMATION_USER_IP`: stable public IPv4/IPv6 address sent in SideShift's `x-user-ip` header for scheduled reload creation. Use a real public IP you control (for example, the public IP of your GCP VM); do not use a private/LAN address.
 
 ## 2. First-stage operation: manual wallet transfer
 
@@ -23,9 +24,9 @@ Optional RPC overrides:
 2. Configure the SideShift credentials and affiliate ID above.
 3. Run the administrator SideShift readiness check. It must report that fixed USDT/TRON settlement is available.
 4. Confirm the Paymegate payout wallet has the expected USDC/USDT balance and native gas balance on the same network. The accounting ledger must contain matching digital-asset accounts and balances.
-5. Create a MooGold reload from the administrator page. The system requests an exact fixed SideShift quote and uses MooGold's returned one-time TRON payment address.
-6. If automatic signing is not enabled, send the exact quoted deposit asset, network, amount, and address manually from the configured wallet. Never substitute a different chain or token.
-7. Submit the transaction hash for verification. The service verifies the receipt against the exact SideShift shift details.
+5. Create a MooGold reload from the administrator page. The system requests an exact fixed SideShift quote and uses MooGold's returned one-time TRON payment address. You do not need a personal TRON wallet or TRX; SideShift sends USDT directly to MooGold.
+6. If restricted Turnkey signing is enabled and readiness passes, the Worker submits the exact allow-listed ERC-20 transfer automatically. Otherwise, send the exact quoted deposit asset, network, amount, and address manually from the configured wallet. Never substitute a different chain or token.
+7. For a manual transfer, submit the transaction hash for verification. The service verifies the receipt against the exact SideShift shift details.
 8. Allow the Worker cron to poll SideShift. Once the exact USDT/TRON settlement transfer is independently verified on-chain to the reload's unique MooGold payment address, the system automatically books the supplier-prepayment asset at the settlement-time BNM USD/MYR valuation and records the source asset FIFO cost. This does not wait for the supplier wallet display to update.
 9. Check MooGold account history and wallet balance independently. A chain-confirmed transfer is evidence of payment to the unique address, not proof that MooGold's internal wallet display has posted the credit. The administrator balance-sync confirmation updates the operational reconciliation status only; it does not create a second supplier-prepayment journal.
 
@@ -51,11 +52,11 @@ Additional guard:
 
 ## 4. Cron and reconciliation
 
-The Worker cron is configured in `wrangler.jsonc` to run once per minute. It polls active SideShift shifts, checks wallet-transfer receipts, and verifies the TRON settlement transaction. Keep the cron enabled for status reconciliation.
+The Worker cron is configured in `wrangler.jsonc` to run once per minute. It polls active SideShift shifts, checks wallet-transfer receipts, and verifies the TRON settlement transaction. The opt-in MooGold balance policy is evaluated every five minutes after supplier balance checks. Keep the cron enabled for status reconciliation and automatic replenishment.
 
 Do not treat a balance increase alone as proof of a specific reload. MooGold's current public balance endpoint does not provide a reload-specific receipt; concurrent orders, other top-ups, and manual adjustments can change the balance. The Worker instead verifies SideShift's settlement hash against TronGrid's confirmed TRC-20 history, exact USDT contract, exact amount and unique MooGold address before automatically posting supplier prepayment. The later administrator balance-sync confirmation is separate and cannot post a duplicate journal.
 
-## 5. Production go-live checklist
+## 6. Production go-live checklist
 
 - Apply the repository's D1 migrations before deploying the Worker code.
 - Configure and verify the Paymegate receiving wallet and SideShift credentials.
@@ -66,13 +67,27 @@ Do not treat a balance increase alone as proof of a specific reload. MooGold's c
 - Keep automatic signing disabled until Turnkey policies and all operational limits have been reviewed and tested.
 - Do not merge or deploy this draft pull request as a substitute for production verification.
 
-## Auto-reload policy foundation (not yet operational)
+## 5. Opt-in automatic MooGold replenishment
 
-The D1 migration `0045_sideshift_auto_reload_policy.sql` adds a singleton policy record and idempotent claim records. The pure planner requires an explicit MYR/USDT maximum-rate ceiling, computes the gap to target, caps a single reload and daily budget, and enforces a cooldown. Defaults are disabled and zero-valued caps. These tables do not themselves trigger transfers. Do not create production policy rows or enable automated reload until the admin settings action, atomic daily-claim transaction, scheduler integration, audit trail, and operational tests are completed.
+The admin page now includes a MooGold automatic replenishment policy. It is OFF by default. To enable it, first configure `SIDESHIFT_AUTOMATION_USER_IP`, Turnkey API credentials, the dedicated Turnkey wallet matching the Paymegate EVM payout address, and the restricted Turnkey policy described above. The save action requires step-up authentication and refuses to enable the policy if signing readiness or the current BNM rate check fails.
+
+Configure these limits in Accounting → Digital Assets → MooGold automatic replenishment:
+
+- Minimum MYR balance: trigger threshold.
+- Target MYR balance: desired balance after replenishment.
+- Maximum single reload (MYR): per-reload budget cap.
+- Maximum daily budget (MYR): Malaysia-local daily cap; it must be at least the single-reload cap.
+- Cooldown (minutes): minimum time between claims.
+- MYR / USDT maximum rate: a ceiling above the current BNM USD/MYR rate. The system rounds USDT down against this ceiling, so it may underfill the target rather than exceed the approved MYR cap. If the live BNM rate rises above the ceiling, the scheduler skips the reload.
+
+The scheduler evaluates the policy every five minutes. It will not create a reload if there is an active reload/claim, the cooldown is active, the daily budget is exhausted, the MooGold balance cannot be read in MYR, the EVM source stablecoin/gas reserve is insufficient, SideShift fixed routing is unavailable, or Turnkey is not ready. It atomically claims the daily budget before creating the MooGold dynamic address and fixed SideShift order.
+
+After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal is posted automatically. Because MooGold's public balance API has no reload-specific receipt, the system pauses further automatic replenishment for that account until an administrator checks MooGold account history and confirms the visible MYR balance sync. This is a deliberate duplicate-top-up safety gate, not a second accounting entry.
 
 ## Current limitations
 
-- A persistent auto-reload policy schema and pure safety planner are being introduced, but the admin configuration UI, atomic daily-budget claim integration, cron trigger, and end-to-end tests are not yet wired. The policy defaults to disabled; do not enable or rely on it until those pieces are complete.
+- Automatic replenishment is opt-in and requires the owner to provision Turnkey, its restricted signing policy, and `SIDESHIFT_AUTOMATION_USER_IP`. A MetaMask address by itself cannot sign from the Worker.
+- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. An administrator must confirm the visible wallet balance sync before the next automatic reload can run.
 - MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. The visible wallet balance remains a separate operational reconciliation.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.

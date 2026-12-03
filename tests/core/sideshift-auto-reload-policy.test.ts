@@ -10,7 +10,7 @@ test("auto-reload is disabled unless explicitly enabled", () => {
   assert.deepEqual(planSideShiftAutoReload({ ...base, policy: { ...policy, enabled: false } }), { eligible: false, reason: "DISABLED" });
 });
 
-test("plans only the capped gap to target and rounds USDT up", () => {
+test("plans only the capped gap to target and rounds USDT down", () => {
   assert.deepEqual(planSideShiftAutoReload(base), { eligible: true, requestedMyrMinor: 25000, requestedUsdt: "59.52" });
 });
 
@@ -24,7 +24,13 @@ test("refuses active claims, cooldown, and balances above threshold", () => {
   assert.equal(planSideShiftAutoReload({ ...base, currentBalanceMinor: 10000 }).reason, "BALANCE_ABOVE_THRESHOLD");
 });
 
-test("refuses exhausted daily budget and invalid FX floor", () => {
+test("refuses exhausted daily budget and invalid FX ceiling", () => {
   assert.equal(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 50000 }).reason, "DAILY_LIMIT_REACHED");
-  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, minimumUsdtMyrRate: null }), /POLICY_INVALID/);
+  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, maximumUsdtMyrRate: null }), /POLICY_INVALID/);
+});
+
+
+test("refuses an automatic top-up smaller than one USDT", () => {
+  const tinyPolicy = { ...policy, minimumBalanceMinor: 1, targetBalanceMinor: 2, maxReloadMinor: 1, maxDailyReloadMinor: 1 };
+  assert.equal(planSideShiftAutoReload({ ...base, policy: tinyPolicy, currentBalanceMinor: 0 }).reason, "USDT_AMOUNT_BELOW_MINIMUM");
 });

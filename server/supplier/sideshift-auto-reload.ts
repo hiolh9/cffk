@@ -102,6 +102,40 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   });
   if (!plan.eligible) return { triggered: 0, skipped: plan.reason };
 
+  const walletAssetRows = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.isActive, true),
+    ));
+  const payoutWalletAssetRows = walletAssetRows.filter((row) => row.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
+  const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
+      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
+      if (!row.network || !row.tokenContractAddress) return false;
+      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
+      return Boolean(chain?.stablecoins.some((token) => token.symbol === row.assetSymbol!.toUpperCase()
+        && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase()));
+    });
+  const ledger = await listDigitalAssetLedger(database);
+  const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
+      const sourceLedger = ledger.accounts.find((item) => item.accountId === row.accountId);
+      const sourceQuantity = String(sourceLedger?.balanceQuantity ?? "0");
+      if (!sourceLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(sourceQuantity) || !/[1-9]/.test(sourceQuantity)) return [];
+      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
+      if (!chain?.nativeAsset) return [];
+      const gasAccount = payoutWalletAssetRows.find((item) => item.network?.toUpperCase() === chain.network
+        && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol && item.accountId !== row.accountId);
+      const gasLedger = gasAccount ? ledger.accounts.find((item) => item.accountId === gasAccount.accountId) : null;
+      const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
+      if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) return [];
+      return [{
+        accountId: row.accountId,
+        assetSymbol: row.assetSymbol!,
+        network: row.network!,
+        tokenContractAddress: row.tokenContractAddress,
+        maxDepositAmount: sourceQuantity,
+      }];
+    });
+  if (!sourceCandidates.length) return { triggered: 0, skipped: "SIDESHIFT_NO_FUNDED_STABLECOIN_SOURCE_WITH_GAS" };
+
   const claimId = "SSAR-" + crypto.randomUUID();
   const idempotencyKey = "MOOGOLD:" + account.id + ":" + businessDate + ":" + currentBalanceMinor + ":" + plan.requestedMyrMinor;
   const claim = await database.prepare(`
@@ -133,39 +167,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   let moogoldOrderId: string | null = null;
   let moogoldReload: { orderId: string; paymentAddress: string; amount: string; walletCurrency: string; requestedAmount: string } | null = null;
   try {
-    const walletAssetRows = await db.select().from(acctAccount).where(and(
-      eq(acctAccount.accountType, "DIGITAL_ASSET"),
-      eq(acctAccount.isActive, true),
-    ));
-    const payoutWalletAssetRows = walletAssetRows.filter((row) => row.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
-    const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
-      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
-      if (!row.network || !row.tokenContractAddress) return false;
-      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-      return Boolean(chain?.stablecoins.some((token) => token.symbol === row.assetSymbol!.toUpperCase()
-        && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase()));
-    });
-    const ledger = await listDigitalAssetLedger(database);
-    const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
-      const sourceLedger = ledger.accounts.find((item) => item.accountId === row.accountId);
-      const sourceQuantity = String(sourceLedger?.balanceQuantity ?? "0");
-      if (!sourceLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(sourceQuantity) || !/[1-9]/.test(sourceQuantity)) return [];
-      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-      if (!chain?.nativeAsset) return [];
-      const gasAccount = payoutWalletAssetRows.find((item) => item.network?.toUpperCase() === chain.network
-        && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol && item.accountId !== row.accountId);
-      const gasLedger = gasAccount ? ledger.accounts.find((item) => item.accountId === gasAccount.accountId) : null;
-      const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
-      if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) return [];
-      return [{
-        accountId: row.accountId,
-        assetSymbol: row.assetSymbol!,
-        network: row.network!,
-        tokenContractAddress: row.tokenContractAddress,
-        maxDepositAmount: sourceQuantity,
-      }];
-    });
-    if (!sourceCandidates.length) throw new Error("SIDESHIFT_NO_FUNDED_STABLECOIN_SOURCE_WITH_GAS");
+
 
     moogoldReload = await adapter.reloadBalance(plan.requestedUsdt);
     moogoldOrderId = moogoldReload.orderId;

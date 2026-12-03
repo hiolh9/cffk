@@ -35,9 +35,9 @@ export function validateSideShiftAutoReloadPolicy(policy: SideShiftAutoReloadPol
     || policy.maxDailyReloadMinor < policy.maxReloadMinor
     || !Number.isSafeInteger(policy.cooldownMinutes)
     || policy.cooldownMinutes < 1
-    || policy.minimumUsdtMyrRate === null
-    || !Number.isFinite(policy.minimumUsdtMyrRate)
-    || policy.minimumUsdtMyrRate <= 0) {
+    || policy.maximumUsdtMyrRate === null
+    || !Number.isFinite(policy.maximumUsdtMyrRate)
+    || policy.maximumUsdtMyrRate <= 0) {
     throw new Error("SIDESHIFT_AUTO_RELOAD_POLICY_INVALID");
   }
 }
@@ -63,9 +63,9 @@ export function planSideShiftAutoReload(input: SideShiftAutoReloadPlanInput): Si
     dailyRemaining,
   );
   if (!Number.isSafeInteger(requestedMyrMinor) || requestedMyrMinor <= 0) return { eligible: false, reason: "NO_RELOAD_AMOUNT" };
-  const rate = policy.minimumUsdtMyrRate!;
+  const rate = policy.maximumUsdtMyrRate!;
   // Round DOWN to cents against a configured upper FX bound, so MYR spend cannot exceed the approved cap.
   const usdtCents = Math.floor((requestedMyrMinor / 100 / rate) * 100 + 1e-9);
-  if (!Number.isSafeInteger(usdtCents) || usdtCents <= 0) return { eligible: false, reason: "USDT_AMOUNT_INVALID" };
+  if (!Number.isSafeInteger(usdtCents) || usdtCents < 100) return { eligible: false, reason: "USDT_AMOUNT_BELOW_MINIMUM" };
   return { eligible: true, requestedMyrMinor, requestedUsdt: (usdtCents / 100).toFixed(2) };
 }

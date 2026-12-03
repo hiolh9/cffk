@@ -116,7 +116,7 @@ export const onSaveSideShiftAutoReloadPolicy = telefuncAction(async (input: {
     const runtime = context.env ?? {};
     const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
     const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
-    const ipValid = userIp.includes(":") ? /^[0-9a-f:]+$/i.test(userIp) : userIp.split(".").length === 4 && userIp.split(".").every((part) => /^\\d{1,3}$/.test(part) && Number(part) <= 255);
+    const ipValid = userIp.includes(":") ? /^[0-9a-f:]+$/i.test(userIp) : userIp.split(".").length === 4 && userIp.split(".").every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
     if (!isSideShiftConfigured(runtime) || !/^0x[0-9a-f]{40}$/i.test(payoutWallet) || !ipValid) {
       appError("SIDESHIFT_AUTO_RELOAD_RUNTIME_NOT_READY");
     }

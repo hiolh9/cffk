@@ -68,7 +68,7 @@ export const sideShiftAutoReloadPolicy = sqliteTable("sideShiftAutoReloadPolicy"
   maxReloadMinor: integer("maxReloadMinor").notNull().default(0),
   maxDailyReloadMinor: integer("maxDailyReloadMinor").notNull().default(0),
   cooldownMinutes: integer("cooldownMinutes").notNull().default(1440),
-  maximumUsdtMyrRate: real("minimumUsdtMyrRate"),
+  maximumUsdtMyrRate: real("maximumUsdtMyrRate"),
   updatedBy: text("updatedBy"),
   createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
