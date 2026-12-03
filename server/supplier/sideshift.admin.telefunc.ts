@@ -290,10 +290,14 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   if (!(adapter instanceof MoogoldAdapter)) appError("SUPPLIER_ACCOUNT_INPUT_INVALID");
   const before = await adapter.testConnection();
   const now = new Date();
+  const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
   const [autoPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
     .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
-  const budgetRate = autoPolicy?.enabled ? Number(autoPolicy.maximumUsdtMyrRate) : 1;
-  const reservedMyrMinor = Math.ceil(Number(amountUsdt) * (Number.isFinite(budgetRate) && budgetRate > 0 ? budgetRate : 1) * 100);
+  const configuredCeiling = Number(autoPolicy?.maximumUsdtMyrRate);
+  const budgetRate = autoPolicy?.enabled && Number.isFinite(configuredCeiling) && configuredCeiling > 0
+    ? Math.max(configuredCeiling, fx.rate)
+    : fx.rate;
+  const reservedMyrMinor = Math.ceil(Number(amountUsdt) * budgetRate * 100);
   if (!Number.isSafeInteger(reservedMyrMinor) || reservedMyrMinor <= 0) appError("SIDESHIFT_MANUAL_RELOAD_AMOUNT_INVALID");
   const manualClaimId = "SSMC-" + crypto.randomUUID();
   const manualIdempotencyKey = "MANUAL:" + account.id + ":" + manualClaimId;
@@ -329,15 +333,8 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     throw cause;
   }
   const reloadId = `SSR-${crypto.randomUUID()}`;
-  let fxRateToMyr: number | null = null;
-  let estimatedCreditMyr: number | null = null;
-  try {
-    const fx = await resolveTransactionFxRate(database, "USD", Date.now());
-    fxRateToMyr = fx.rate;
-    estimatedCreditMyr = round2(Number(reload.requestedAmount) * fx.rate);
-  } catch {
-    // Final accounting uses the actual MooGold balance increase, not this estimate.
-  }
+  const fxRateToMyr = fx.rate;
+  const estimatedCreditMyr = round2(Number(reload.requestedAmount) * fx.rate);
 
   let selectedSourceAssetAccount: typeof acctAccount.$inferSelect | null = null;
   try {
