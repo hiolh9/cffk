@@ -17,6 +17,8 @@ type AuthRuntimeEnv = Record<string, unknown> & {
   DB?: D1Database;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
 };
 
 type AuthConfigOptions = {
@@ -40,7 +42,12 @@ function readGoogleCredentials(runtimeEnv?: AuthRuntimeEnv) {
 
 export function getAuthConfig(runtime?: RuntimeAdapter, publicOrigin?: string, options: AuthConfigOptions = {}): BetterAuthOptions {
   const runtimeEnv = (runtime && "env" in runtime ? runtime.env : undefined) as AuthRuntimeEnv | undefined;
-  const turnstile = getTurnstileConfig(env);
+  // Use the request's Cloudflare bindings so the server-side secret and the
+  // public site key endpoint always read the same deployment environment.
+  const turnstile = getTurnstileConfig({
+    TURNSTILE_SITE_KEY: runtimeEnv?.TURNSTILE_SITE_KEY ?? env.TURNSTILE_SITE_KEY,
+    TURNSTILE_SECRET_KEY: runtimeEnv?.TURNSTILE_SECRET_KEY ?? env.TURNSTILE_SECRET_KEY,
+  });
   const google = readGoogleCredentials(runtimeEnv);
 
   const deliverAuthEmail = async (scene: "EMAIL_VERIFICATION" | "PASSWORD_RESET", recipient: string, actionUrl: string) => {

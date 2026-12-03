@@ -80,7 +80,10 @@ function getApp() {
   registerMediaRoutes(app);
   registerSeoRoutes(app);
   app.get("/api/security/turnstile", (context) => {
-    const config = getTurnstileConfig(env);
+    const config = getTurnstileConfig({
+      TURNSTILE_SITE_KEY: context.env.TURNSTILE_SITE_KEY ?? env.TURNSTILE_SITE_KEY,
+      TURNSTILE_SECRET_KEY: context.env.TURNSTILE_SECRET_KEY ?? env.TURNSTILE_SECRET_KEY,
+    });
     return context.json({ enabled: config.enabled, siteKey: config.enabled ? config.siteKey : null });
   });
   app.get("/api/security/auth-providers", (context) => {
