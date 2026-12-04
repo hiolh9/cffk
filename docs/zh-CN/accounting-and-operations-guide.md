@@ -114,7 +114,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 ### 5.1 业主私人银行直接充值 MooGold（不是先从公司转钱给你）
 
-当前供应商钱包充值功能支持 `fundedBy = owner`。录入时选择业主个人垫付（Owner），并填写供应商、充值日期、MYR 金额、供应商发票/交易参考号、付款渠道及手续费（如有）。
+后台入口：Accounting → Wallet（Supplier prepaid wallet）→「2. 记录供应商钱包充值」。当前页面提供「老板个人资金垫付（增加 Owner Advance）」选项。选择后填写供应商、充值日期、MYR 金额、Invoice #、付款渠道及手续费（如有），再保存。
 
 目标会计效果：
 
@@ -147,7 +147,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 - 借：Supplier Prepaid
 - 贷：Owner Clearing
 
-若有支付手续费，另记费用并冲减 Owner Clearing。当前代码有独立的 Owner Clearing transfer 及从 Owner Clearing 充值供应商预付款的处理路径；银行转账参考号及供应商充值参考号应分别保存，避免重复录入。
+若有支付手续费，另记费用并冲减 Owner Clearing。后台入口：Accounting → Wallet（Supplier prepaid wallet）。先在「1. 记录公司转入私人户口」选择公司银行、日期、金额和银行流水参考号，保存后会增加待核销 Owner Clearing 余额；再到「2. 记录供应商钱包充值」选择「公司资金已转入私人户口（使用 Owner Clearing）」并填写供应商充值资料。系统会从 Owner Clearing 核销，不会再增加 Owner Advance。银行转账参考号及供应商充值 Invoice # 应分别保存，避免重复录入。
 
 **不要把自己的私人存款直接支付 MooGold 的情况选成 Owner Clearing。** 那种情况应选 Owner / Owner Advance。
 
