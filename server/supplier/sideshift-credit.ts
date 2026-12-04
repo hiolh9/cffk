@@ -113,7 +113,7 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
     if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
     const [account] = await db.select().from(supplierAccount)
       .where(eq(supplierAccount.id, reload.supplierAccountId)).limit(1);
-    if (!account || account.provider !== "moogold") throw new Error("SUPPLIER_ACCOUNT_NOT_FOUND");
+    if (!account || account.provider !== "moogold" || account.currency !== "MYR") throw new Error("SUPPLIER_ACCOUNT_NOT_FOUND");
     const adapter = await createSupplierAdapterFromAccount(account);
     if (!(adapter instanceof MoogoldAdapter)) throw new Error("SUPPLIER_ACCOUNT_INPUT_INVALID");
     const balance = await adapter.testConnection();
