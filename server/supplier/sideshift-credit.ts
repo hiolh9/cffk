@@ -157,7 +157,6 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
       || (assetAccount.tokenContractAddress?.toLowerCase() ?? null) !== (reload.depositTokenContractAddress?.toLowerCase() ?? null)) {
       throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
     }
-    const shift = await getSideShiftShift({}, reload.shiftId).catch(() => null);
     // The exact SideShift/TRON route was already verified by the preceding
     // payment-confirmation stage; retain stored hashes as the immutable evidence.
     const [existing] = await db.select().from(acctDigitalAssetEvent).where(and(
@@ -226,7 +225,7 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
       updatedAt: now,
       completedAt: now,
       errorCode: null,
-      notes: [reload.notes, `Automatic balance delta confirmed: RM${actualMyr.toFixed(2)}.`, shift ? `SideShift status: ${shift.status}.` : null].filter(Boolean).join(" "),
+      notes: [reload.notes, `Automatic balance delta confirmed: RM${actualMyr.toFixed(2)}.`].filter(Boolean).join(" "),
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now })
       .where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
