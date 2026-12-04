@@ -104,7 +104,7 @@ export function getMooGoldAutoFundingShortfall(input: {
     || !input.policy.updatedBy?.trim()) return null;
 
   const balanceValues = [input.balanceMinor, input.reserveBalanceMinor, input.totalCostMinor];
-  if (balanceValues.some((value) => !/^(0|[1-9]\\d*)$/.test(value))) return null;
+  if (balanceValues.some((value) => !/^(0|[1-9]\d*)$/.test(value))) return null;
   const policyValues = [
     input.policy.minimumBalanceMinor,
     input.policy.targetBalanceMinor,
