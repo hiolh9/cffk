@@ -13,6 +13,8 @@ const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
 
 test("Turnkey EVM automation defaults to Base USDC and only expands to exact configured allow-listed stablecoins", () => {
+  assert.deepEqual(getTurnkeyEvmAutomationAssets({ SIDESHIFT_TURNKEY_EVM_ASSETS: "[]" }), []);
+  assert.deepEqual(getTurnkeyEvmNativeAutomationAssets({ SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: "[]" }), []);
   const defaults = getTurnkeyEvmAutomationAssets({});
   assert.equal(defaults.length, 1);
   assert.equal(defaults[0]?.network, "BASE");
