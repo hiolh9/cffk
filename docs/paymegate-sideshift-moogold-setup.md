@@ -87,6 +87,24 @@ Turnkey secrets:
 ]
 ```
   **Native signing is still disabled by default.** Add an entry only after the corresponding chain-specific native-transfer Turnkey policy has been reviewed and its no-broadcast preflight succeeds. Native transfers require a separate policy limiting wallet, chain ID, maximum `eth.tx.value`, gas and empty calldata, plus the Worker-verified dynamic SideShift recipient boundary. Keep this variable as `[]` until those controls are in place. These seven entries describe the supported registry, not blanket permission to sign.
+### Turnkey policy matrix for the complete registry
+
+If you intend to enable every registry entry, prepare **21 separate constrained signing policies**: one for each of the 14 ERC-20 token/network pairs and one for each of the 7 native-coin/network pairs. For ERC-20, upload the transfer ABI against the exact token contract and create a policy that binds the API-only user, wallet, chain ID, token contract, `transfer` selector and a maximum `amount`. For native coins, create a separate policy bound to the API-only user, wallet, chain ID, maximum `eth.tx.value`, gas ceiling and empty calldata.
+
+| Network | EVM Chain ID | USDC / USDT decimals | Native asset |
+|---|---:|---:|---|
+| Ethereum | 1 | 6 / 6 | ETH |
+| Base | 8453 | 6 / 6 | ETH |
+| Arbitrum One | 42161 | 6 / 6 | ETH |
+| Optimism | 10 | 6 / 6 | ETH |
+| Polygon PoS | 137 | 6 / 6 | POL |
+| BNB Smart Chain | 56 | 18 / 18 | BNB |
+| Avalanche C-Chain | 43114 | 6 / 6 | AVAX |
+
+For a 500-token ERC-20 example cap, the ABI-decoded `amount` condition uses `500000000` for a 6-decimal token, and `500000000000000000000` for an 18-decimal token. These are examples, not recommended business limits; choose a maximum that is no higher than your approved per-reload risk. Native-coin limits are denominated in wei and must be chosen separately for each chain and coin.
+
+Do not make one generic ALLOW policy for every EVM chain or every contract. The Turnkey evaluator checks all applicable policies; remove or narrow any older broad ALLOW policy that could override the restrictions you intend. The Worker allowlist and the Turnkey policies are two independent gates, and both must permit the exact asset before automatic signing can proceed.
+
 - Route selection: SideShift fixed-quote deposit amounts are compared by estimated USD value, not by raw token quantity. USDC/USDT are estimated at USD 1 per unit; native assets use the live Binance spot ticker for their chain's native asset. If a native-asset price cannot be retrieved, that candidate is excluded from automatic selection. This is a route-ranking estimate, not a guarantee of the lowest effective MYR cost.
 
 Before enabling, create a dedicated Turnkey wallet and restricted API identity. Turnkey's current EVM policy parser exposes the transaction sender, recipient, native value, chain ID, gas fields and calldata. When a matching Smart Contract Interface (ABI) is uploaded for an ERC-20 token contract, it also exposes the function name/signature and named arguments such as the transfer recipient and token amount. These are useful independent limits and should be used.
