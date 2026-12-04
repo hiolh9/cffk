@@ -1,7 +1,7 @@
-import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
-import { sideShiftAutoReloadPolicy } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadPolicy, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import {
   order,
   orderDelivery,
@@ -22,6 +22,7 @@ import { isSupplierAccountFailureCode } from "./error";
 import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
 import { getMooGoldAutoFundingShortfall, getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
 import { processSideShiftAutoMooGoldReload } from "./sideshift-auto-reload";
+import { ACTIVE_SUPPLIER_RELOAD_STATUSES } from "./sideshift-auto-reload-policy";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -452,6 +453,35 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     || normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) !== normalizeLegacyProtocolVersion(snapshot.provider, snapshot.protocolVersion)
   ) {
     return failTask(database, db, task.id, "supplier_account_source_mismatch", true);
+  }
+
+  // Do not spend a newly credited MooGold balance until the corresponding
+  // SideShift deposit has been reconciled into Supplier Prepaid. Otherwise a
+  // supplier debit between the before/after balance reads would understate the
+  // reload credit recorded by the ledger.
+  if (account.provider === "moogold" && task.state === "pending" && !task.upstreamOrderId && !task.providerRequestNo) {
+    const [unreconciledReload] = await db.select({
+      reloadId: sideShiftSupplierReload.reloadId,
+      status: sideShiftSupplierReload.status,
+    }).from(sideShiftSupplierReload).where(and(
+      eq(sideShiftSupplierReload.supplierAccountId, account.id),
+      inArray(sideShiftSupplierReload.status, [...ACTIVE_SUPPLIER_RELOAD_STATUSES]),
+    )).limit(1);
+    if (unreconciledReload) {
+      const errorCode = "supplier_prepaid_reload_reconciliation_pending";
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + 60_000),
+        lastErrorCode: errorCode,
+        lastErrorMessage: "Waiting for MooGold reload " + unreconciledReload.reloadId + " to be reconciled before supplier submission.",
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      ));
+      return { status: "pending" as const, errorCode };
+    }
   }
 
   let adapter;
