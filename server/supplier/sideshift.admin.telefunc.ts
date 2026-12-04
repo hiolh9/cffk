@@ -13,7 +13,7 @@ import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
-import { canAutoFundSideShift, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner } from "./evm-transfer";
+import { canAutoFundSideShift, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
@@ -221,6 +221,25 @@ export const onGetSideShiftReloads = telefuncAction(async () => {
     rows: rows.map(safeReloadRow),
   };
 });
+export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { network: string; assetSymbol: string }) => {
+  const { database, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const network = String(input?.network ?? "").trim().toUpperCase();
+  const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
+  const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
+  const testedAt = new Date().toISOString();
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "TURNKEY_EVM_ASSET_SIGNER_PREFLIGHT_SUCCEEDED",
+    entityType: "digitalAssetWallet",
+    entityId: result.walletAddress,
+    after: { network: result.network, chainId: result.chainId, asset: result.asset, tokenContractAddress: result.tokenContractAddress, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
+    note: `Turnkey signed and discarded a zero-amount ${result.network} ${result.asset} self-transfer preflight; no transaction was broadcast.`,
+  });
+  return { ...result, testedAt };
+});
+
 export const onTestTurnkeyBaseUsdcSigner = telefuncAction(async () => {
   const { database, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
