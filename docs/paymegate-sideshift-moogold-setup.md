@@ -108,7 +108,7 @@ Additional guard:
 
 The Worker cron is configured in `wrangler.jsonc` to run once per minute. It polls active SideShift shifts, checks wallet-transfer receipts, and verifies the TRON settlement transaction. The opt-in MooGold balance policy is evaluated every five minutes after supplier balance checks. Keep the cron enabled for status reconciliation and automatic replenishment.
 
-Do not treat a balance increase alone as proof of a specific reload. MooGold's current public balance endpoint does not provide a reload-specific receipt; concurrent orders, other top-ups, and manual adjustments can change the balance. The Worker instead verifies SideShift's settlement hash against TronGrid's confirmed TRC-20 history, exact USDT contract, exact amount and unique MooGold address before automatically posting supplier prepayment. The later administrator balance-sync confirmation is separate and cannot post a duplicate journal.
+Do not treat a balance increase alone as proof of a specific reload. MooGold's current public balance endpoint does not provide a reload-specific receipt; concurrent orders, other top-ups, and manual adjustments can change the balance. The Worker verifies SideShift's settlement hash against TronGrid's confirmed TRC-20 history, exact USDT contract, exact amount and unique MooGold address, then moves the reload to `SETTLED_PENDING_CONFIRMATION`. An administrator must preview the live MooGold MYR balance and confirm the exact post-reload balance; only then is the Supplier Prepaid journal posted. New MooGold supplier submissions remain blocked until that reconciliation completes, preventing an order debit from understating the before/after credit measurement.
 
 ## 5. Opt-in automatic MooGold replenishment
 
@@ -160,6 +160,6 @@ The order-triggered planner may top up to the configured target balance, not jus
 ## Current limitations
 
 - Automatic replenishment is opt-in and requires the owner to provision Turnkey, matching restricted policies for each enabled EVM network/token pair and native network, the `SIDESHIFT_TURNKEY_EVM_ASSETS` and `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS` allowlists, `SIDESHIFT_AUTOMATION_USER_IP`, and a positive `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR`. A MetaMask address by itself cannot sign from the Worker.
-- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. An administrator must confirm the visible wallet balance sync before the next automatic reload can run.
+- MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and moves the reload to a pending reconciliation state; it does not itself post Supplier Prepaid. An administrator must confirm the visible MYR balance increase before the journal is posted and pending supplier orders are released.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.
