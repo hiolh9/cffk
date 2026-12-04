@@ -82,3 +82,17 @@ test("required-shortfall reload still obeys claims, cooldown, single and daily c
   assert.equal(planSideShiftAutoReloadForRequiredShortfall(current, 0).reason, "ORDER_SHORTFALL_INVALID");
 });
 
+test("order-triggered reload pads tiny shortfalls to the one-USDT minimum", () => {
+  const tinyGap = planSideShiftAutoReloadForRequiredShortfall(
+    { ...base, currentBalanceMinor: 15000 },
+    100,
+  );
+  assert.equal(tinyGap.eligible, true);
+  if (tinyGap.eligible) assert.ok(tinyGap.requestedMyrMinor >= 420);
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({
+    ...base,
+    currentBalanceMinor: 15000,
+    policy: { ...policy, maxReloadMinor: 400 },
+  }, 100).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
+});
+
