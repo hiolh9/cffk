@@ -6,7 +6,8 @@ import { sideShiftAutoReloadClaim, sideShiftAutoReloadPolicy, sideShiftSupplierR
 import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { writeAuditLog } from "@/server/accounting/audit";
-import { BASE_USDC_CONTRACT, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { isTurnkeyEvmAssetAllowed } from "./evm-transfer";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
@@ -119,14 +120,15 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   const payoutWalletAssetRows = walletAssetRows.filter((row) => row.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
   const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
       if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !row.network || !row.tokenContractAddress) return false;
-      // The current Turnkey policy permits exactly Base USDC. Keep automatic
-      // route discovery aligned so other assets/chains are never selected.
-      if (row.network.toUpperCase() !== "BASE"
-        || row.assetSymbol.toUpperCase() !== "USDC"
-        || row.tokenContractAddress.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()) return false;
-      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-      return Boolean(chain?.stablecoins.some((token) => token.symbol === row.assetSymbol!.toUpperCase()
-        && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase()));
+      const network = row.network.toUpperCase();
+      const assetSymbol = row.assetSymbol.toUpperCase();
+      const contract = row.tokenContractAddress.toLowerCase();
+      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+      const token = chain?.stablecoins.find((item) => item.symbol === assetSymbol
+        && item.contract.toLowerCase() === contract);
+      // Discover only stablecoins that are explicitly mirrored in the Worker
+      // allowlist and the corresponding Turnkey policy.
+      return Boolean(token && isTurnkeyEvmAssetAllowed(runtime, network, assetSymbol, contract));
     });
   const ledger = await listDigitalAssetLedger(database);
   const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
