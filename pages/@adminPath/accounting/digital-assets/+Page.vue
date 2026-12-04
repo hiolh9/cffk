@@ -183,13 +183,13 @@
         <div class="grid gap-1">
           <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
           <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
-            <option value="AUTO">自动选择最佳固定报价路线</option>
+            <option value="AUTO">自动选择固定报价路线（自动签名仅限 Base USDC）</option>
             <option value="">选择已到账资产</option>
             <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
               {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
             </option>
           </select>
-          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较 USDC / USDT 的实时固定报价和可用余额，优先选择所需来源数量最低的路线。</p>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较可用的 USDC / USDT 固定报价路线；自动签名仅限 Base USDC，其他路线须手动转账。</p>
           <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
         </div>
         <div class="grid gap-1">
