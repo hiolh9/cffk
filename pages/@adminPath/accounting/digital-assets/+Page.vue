@@ -548,7 +548,7 @@ function sideShiftCreditStatusLabel(status: string) {
   return ({
     PENDING: "等待 TRON 链上付款核验",
     VERIFYING: "正在核验 TRON 交易并记账",
-    PAYMENT_CONFIRMED: "链上已付款，预付款已自动入账；待余额同步",
+    PAYMENT_CONFIRMED: "链上付款已确认，等待 MooGold 余额自动核对",
     BALANCE_CONFIRMED: "供应商余额已核对",
   } as Record<string, string>)[status] || status;
 }
