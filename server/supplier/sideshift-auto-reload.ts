@@ -11,9 +11,8 @@ import { canAutoFundSideShift, getNativeEvmFundingCapacity, isTurnkeyEvmAssetAll
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
-import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
 
-const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
 function businessDateMyr(now: Date) {
@@ -92,7 +91,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   const activeClaim = claimsToday.some((claim) => ACTIVE_CLAIM_STATUSES.includes(claim.status as typeof ACTIVE_CLAIM_STATUSES[number]));
   const [activeReload] = await db.select({ reloadId: sideShiftSupplierReload.reloadId }).from(sideShiftSupplierReload).where(and(
     eq(sideShiftSupplierReload.supplierAccountId, account.id),
-    inArray(sideShiftSupplierReload.status, [...ACTIVE_RELOAD_STATUSES]),
+    inArray(sideShiftSupplierReload.status, [...ACTIVE_SUPPLIER_RELOAD_STATUSES]),
   )).limit(1);
   const planInput = {
     policy: {
