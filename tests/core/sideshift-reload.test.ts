@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { canRetryUnattemptedSideShiftFunding } from "../../server/supplier/sideshift-reload";
+import { isMooGoldReloadBalanceDeltaAcceptable } from "../../server/supplier/sideshift-credit";
 
 const now = new Date("2026-12-03T14:00:00.000Z");
 
@@ -35,8 +36,6 @@ test("SideShift never auto-retries a transfer that may already have been signed,
   assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() - 1) }, now), false);
 });
 
-
-import { isMooGoldReloadBalanceDeltaAcceptable } from "../../server/supplier/sideshift-credit";
 
 test("MooGold automatic credit reconciliation accepts only a positive delta within a conservative quote tolerance", () => {
   assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 398), true);
