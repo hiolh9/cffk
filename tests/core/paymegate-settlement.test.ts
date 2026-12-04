@@ -137,3 +137,8 @@ test("EVM payout accounting waits for the configured chain confirmation depth", 
   assert.equal(hasSufficientEvmConfirmations("invalid", "0x6f", 12), false);
   assert.equal(hasSufficientEvmConfirmations("0x64", "0x6f", Number.MAX_SAFE_INTEGER + 1), false);
 });
+
+test("supported EVM networks use explicit conservative confirmation thresholds", () => {
+  const expected: Record<string, number> = { ETHEREUM: 12, BASE: 20, ARBITRUM: 20, OPTIMISM: 20, POLYGON: 128, BSC: 15, AVALANCHE: 12 };
+  for (const chain of PAYMEGATE_EVM_CHAINS) assert.equal(chain.minimumConfirmations, expected[chain.network]);
+});
