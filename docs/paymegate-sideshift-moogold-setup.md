@@ -4,7 +4,7 @@ This integration is deliberately fail-closed. Creating a reload does not mean fu
 
 ## 1. Required runtime secrets
 
-Configure these as Cloudflare Worker secrets/vars for the production environment:
+Configure these as Cloudflare Worker secrets/vars for the production environment: `.dev.vars.example` is only a local template and is not uploaded automatically. Add production values through the Worker Settings → Variables and Secrets page, or with Wrangler's secret commands. Note that `wrangler secret put` creates and deploys a new Worker version immediately; coordinate secret changes with the approved release window.
 
 - `PAYMEGATE_EVM_PAYOUT_ADDRESS`: the exact EVM receiving wallet configured in Paymegate Custom payout. The same address must be represented by the matching digital-asset ledger accounts.
 - `SIDESHIFT_AFFILIATE_ID`: SideShift affiliate ID.
