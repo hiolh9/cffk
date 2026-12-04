@@ -11,9 +11,8 @@ import { canAutoFundSideShift, getNativeEvmFundingCapacity, isTurnkeyEvmAssetAll
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
-import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
 
-const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
 function businessDateMyr(now: Date) {
@@ -27,7 +26,7 @@ function parseMinor(value: unknown) {
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-export async function processSideShiftAutoMooGoldReload(database: D1Database, runtime: Record<string, unknown>, now = new Date()): Promise<AutoReloadResult> {
+export async function processSideShiftAutoMooGoldReload(database: D1Database, runtime: Record<string, unknown>, now = new Date(), requiredBalanceMinor?: number): Promise<AutoReloadResult> {
   const db = createDrizzleDb(database);
   const [policy] = await db.select().from(sideShiftAutoReloadPolicy)
     .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
@@ -92,9 +91,9 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   const activeClaim = claimsToday.some((claim) => ACTIVE_CLAIM_STATUSES.includes(claim.status as typeof ACTIVE_CLAIM_STATUSES[number]));
   const [activeReload] = await db.select({ reloadId: sideShiftSupplierReload.reloadId }).from(sideShiftSupplierReload).where(and(
     eq(sideShiftSupplierReload.supplierAccountId, account.id),
-    inArray(sideShiftSupplierReload.status, [...ACTIVE_RELOAD_STATUSES]),
+    inArray(sideShiftSupplierReload.status, [...ACTIVE_SUPPLIER_RELOAD_STATUSES]),
   )).limit(1);
-  const plan = planSideShiftAutoReload({
+  const planInput = {
     policy: {
       enabled: Boolean(policy.enabled),
       minimumBalanceMinor: policy.minimumBalanceMinor,
@@ -109,7 +108,18 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     lastClaimAt: lastActivityAt,
     now: now.getTime(),
     hasActiveClaim: activeClaim || Boolean(activeReload),
-  });
+  };
+  let plan: SideShiftAutoReloadPlan;
+  if (requiredBalanceMinor !== undefined) {
+    if (!Number.isSafeInteger(requiredBalanceMinor) || requiredBalanceMinor <= 0) {
+      return { triggered: 0, skipped: "ORDER_REQUIRED_BALANCE_INVALID" };
+    }
+    const requiredShortfall = Math.max(0, requiredBalanceMinor - currentBalanceMinor);
+    if (requiredShortfall === 0) return { triggered: 0, skipped: "ORDER_FUNDING_ALREADY_COVERED" };
+    plan = planSideShiftAutoReloadForRequiredShortfall(planInput, requiredShortfall);
+  } else {
+    plan = planSideShiftAutoReload(planInput);
+  }
   if (!plan.eligible) return { triggered: 0, skipped: plan.reason };
 
   const walletAssetRows = await db.select().from(acctAccount).where(and(

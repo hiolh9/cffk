@@ -1,4 +1,5 @@
 export const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "SUPPLIER_SUBMISSION_UNKNOWN", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+export const ACTIVE_SUPPLIER_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
 export type SideShiftAutoReloadPolicy = {
   enabled: boolean;
@@ -71,6 +72,56 @@ export function planSideShiftAutoReload(input: SideShiftAutoReloadPlanInput): Si
   const usdtCents = Math.floor((requestedMyrMinor / 100 / rate) * 100 + 1e-9);
   if (!Number.isSafeInteger(usdtCents) || usdtCents < 100) return { eligible: false, reason: "USDT_AMOUNT_BELOW_MINIMUM" };
   return { eligible: true, requestedMyrMinor, requestedUsdt: (usdtCents / 100).toFixed(2) };
+}
+
+
+
+/**
+ * Plans a supplier top-up for a paid order even when the normal balance
+ * threshold has not been crossed. The normal policy caps, active-claim lock,
+ * cooldown and FX ceiling still apply. Partial funding is refused.
+ */
+export function planSideShiftAutoReloadForRequiredShortfall(
+  input: SideShiftAutoReloadPlanInput,
+  requiredTopupMinor: number,
+): SideShiftAutoReloadPlan {
+  if (!validMinor(requiredTopupMinor) || requiredTopupMinor <= 0
+    || !validMinor(input.currentBalanceMinor)) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+  try { validateSideShiftAutoReloadPolicy(input.policy); } catch {
+    return { eligible: false, reason: "POLICY_INVALID" };
+  }
+  const minimumTransferMyrMinor = Math.ceil(input.policy.maximumUsdtMyrRate! * 100);
+  if (!Number.isSafeInteger(minimumTransferMyrMinor) || minimumTransferMyrMinor <= 0) {
+    return { eligible: false, reason: "POLICY_INVALID" };
+  }
+  const requiredPlanTopupMinor = Math.max(requiredTopupMinor, minimumTransferMyrMinor);
+  const requiredTargetBig = BigInt(input.currentBalanceMinor) + BigInt(requiredPlanTopupMinor);
+  if (requiredTargetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+  if (input.policy.maxReloadMinor < requiredPlanTopupMinor
+    || !validMinor(input.dailyCommittedMinor)
+    || input.policy.maxDailyReloadMinor - input.dailyCommittedMinor < requiredPlanTopupMinor) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP" };
+  }
+
+  const forcedMinimum = Math.max(input.policy.minimumBalanceMinor, input.currentBalanceMinor + 1);
+  const forcedTarget = Math.max(input.policy.targetBalanceMinor, Number(requiredTargetBig));
+  const plan = planSideShiftAutoReload({
+    ...input,
+    policy: {
+      ...input.policy,
+      minimumBalanceMinor: forcedMinimum,
+      targetBalanceMinor: forcedTarget,
+    },
+  });
+  if (!plan.eligible) return plan;
+  if (plan.requestedMyrMinor < requiredPlanTopupMinor) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP" };
+  }
+  return plan;
 }
 
 export function isPublicIpAddress(value: string) {

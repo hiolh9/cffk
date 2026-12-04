@@ -10,7 +10,7 @@
 
 1. Paymegate EVM 到账：由链上扫描器核验交易、收款地址、网络、Token 合约及确认数后入账。
 2. SideShift：使用固定报价，把 EVM 稳定币换成 USDT（TRON），并发送到 MooGold 为该次 reload 生成的一次性地址。
-3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址。核验通过后自动记录供应商预付款。
+3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址，随后进入 `SETTLED_PENDING_CONFIRMATION`。管理员确认 MooGold 内部 MYR 余额增加后，才记录供应商预付款。
 4. MooGold 内部余额：链上转账成功不等于 MooGold 内部 MYR 钱包已入账。管理员仍须检查 MooGold 订单/充值历史和余额，并确认余额同步；确认前系统会阻止下一次自动补款。
 5. Turnkey 自动签名及 MooGold 自动补款默认关闭。必须由账户持有人自行配置凭证、独立限制签名权限并完成低金额实测；不得把 MetaMask 助记词或私钥放进 Cloudflare。
 
@@ -72,7 +72,7 @@ Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解�
 
 ### 链上付款与预付款入账
 
-当系统核验 EVM 付款、SideShift shift 状态及 TRON USDT 精确到账后，才会创建 SUPPLIER_TOPUP 记账事件。概念分录：
+当系统核验 EVM 付款、SideShift shift 状态及 TRON USDT 精确到账后，reload 先进入 `SETTLED_PENDING_CONFIRMATION`，此时**尚未创建 SUPPLIER_TOPUP 记账事件**。管理员核对 MooGold 内部余额并确认准确的充值后余额后，系统才会创建 SUPPLIER_TOPUP 事件及对应 Supplier Prepaid 分录。概念分录：
 
 - 借：Supplier Prepaid（以结算时 USDT 数量 × BNM 月度 USD/MYR 参考汇率估值）
 - 贷：来源 Digital Asset（按 FIFO 账面成本冲减）
@@ -93,6 +93,22 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 后台 Accounting → Digital Assets → MooGold automatic replenishment 可配置最低余额、目标余额、单笔上限、每日上限、冷却时间及 MYR/USDT 汇率上限。此功能默认 OFF。保存政策前必须完成 Turnkey、SideShift、Gas、来源钱包和 IP 配置，并通过后台 step-up 验证。
 
 即使启用，以下情况都会阻止补款：余额读取失败、供应商账户不是 MYR、启用的 MooGold 账户不唯一、已有 reload/claim、冷却时间未结束、日预算不足、固定报价不可用、没有已加入 Worker/Turnkey 双重白名单的 USDC/USDT 或原生币来源、来源币或对应网络 Gas 不足、汇率超过上限、Turnkey 未就绪，或上一笔充值尚未确认 MooGold 余额同步。原生币来源的报价上限会先扣除保守 Gas 预留，发送前还会再次核对实时链上余额与账本余额。
+\n
+### 顾客付款后触发的 MooGold 缺额补款
+
+当前订单流程新增了一个受限模式：只有 MooGold 的供应商账户及实时余额均为 MYR、管理员已保存并启用自动补款政策，而且该政策的目标余额、单笔额度、每日额度足以覆盖订单成本与供应商 reserve 时，结账才允许把单纯的余额不足延后处理。库存不足、商品停用、币种不符、报价无效、SKU 成本上限或供应商账户单笔成本上限仍然会拦截下单；其他供应商不会绕过余额检查。
+
+顾客真实付款成功后，系统才会尝试供应商订单。如果 MooGold 余额仍不足，订单会留在已付款／供应商待处理状态，触发 SideShift 补款。SideShift/TRON 确认到账后，充值会进入 `SETTLED_PENDING_CONFIRMATION`，**不会立即允许供应商订单扣款**。管理员必须先在后台 Preview 并核对 MooGold 账户历史中的 MYR 余额增额，再确认当时的准确余额；系统随后才会记录数字资产 FIFO 消耗及 Supplier Prepaid 分录，并把 reload 标记为 `COMPLETED`。未完成这项核对之前，新的 MooGold supplier API 提交会保持待处理，防止订单扣款先发生，导致充值增额被少记。对账完成后，待处理任务会重新尝试，重新检查实时余额、库存、报价和成本，通过后才提交 MooGold create_order；收到供应商成功结果／交付回调后，订单才会完成交付。**零金额订单不会授权系统自动花费 EVM 资产补款。**
+
+需要特别注意：
+
+- 结账时只检查已保存政策的单笔能力，不会替尚未付款的订单预留当天剩余预算。付款时仍会重新检查每日剩余额度、冷却时间、现有 claim/reload 锁、汇率、最小 1 USDT 转账额及全部链上条件。
+- 多个顾客同时下单时，共用的供应商 claim/reload 锁会防止重复创建补款，但不能保证每个订单都能立即获得资金；如果日预算已用完或另一个补款正在处理中，已付款订单可能继续等待。
+- 为满足 SideShift 最低 1 USDT 金额，极小缺额可能按至少 1 USDT 对应的 MYR 金额规划；实际补款也可能按政策目标余额多于订单的精确缺额，但仍受单笔及每日额度约束。
+- MooGold 没有可供本集成使用的单笔内部余额入账回执。系统会核对 SideShift 固定报价及 TRON 实际到账，并在后续重新读取 MooGold 余额；在实时余额、报价通过之前，不会提交供应商订单。
+- 如果没有 EVM 钱包资金、同网络 Gas、有效 Turnkey 授权、可用固定报价或供应商服务，订单不会自动完成；它会保持待处理，须由管理员监控、处理或退款。
+
+**零 MooGold 预存不等于零启动资金。** 专用 EVM 钱包仍需提前持有符合白名单的 USDC/USDT 或原生币，以及对应网络的 Gas。HitPay / FPX 收到的 MYR 不会因为这项功能而自动变成 USDC；除非另有实际兑换及结算流程，不能把银行到账金额当成可用于链上补款的资金。
 
 ### 不确定提交（必须谨慎）
 

@@ -1,6 +1,7 @@
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { describe, expect, test } from "bun:test";
 import {
+  getMooGoldAutoFundingShortfall,
   getSupplierPurchaseCoverageFailure,
   resolveSupplierPurchaseCost,
 } from "../../server/supplier/purchase-coverage";
@@ -66,3 +67,42 @@ describe("supplier balance coverage before payment", () => {
     })).toBe("SUPPLIER_ACCOUNT_COST_LIMIT");
   });
 });
+
+test("allows a MooGold zero-balance checkout only when the saved auto-funding policy covers the exact shortfall", () => {
+  const policy = {
+    enabled: true,
+    updatedBy: "admin-user",
+    minimumBalanceMinor: 10000,
+    targetBalanceMinor: 50000,
+    maxReloadMinor: 40000,
+    maxDailyReloadMinor: 80000,
+    maximumUsdtMyrRate: 4.2,
+  };
+  const common = {
+    provider: "moogold",
+    coverageFailure: "SUPPLIER_BALANCE_INSUFFICIENT" as const,
+    balanceMinor: "0",
+    reserveBalanceMinor: "1000",
+    totalCostMinor: "2000",
+    accountCurrency: "MYR",
+    balanceCurrency: "MYR",
+    policy,
+  };
+  expect(getMooGoldAutoFundingShortfall(common)).toBe("3000");
+  expect(getMooGoldAutoFundingShortfall({ ...common, provider: "acg" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, accountCurrency: "USD" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, balanceCurrency: "USD" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, coverageFailure: "SUPPLIER_COST_LIMIT_EXCEEDED" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, enabled: false } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, updatedBy: null } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, targetBalanceMinor: 2999 } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, maxReloadMinor: 2999 } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, maxDailyReloadMinor: 2999 } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({
+    ...common,
+    totalCostMinor: "100",
+    reserveBalanceMinor: "0",
+    policy: { ...policy, targetBalanceMinor: 30000, maxReloadMinor: 400, maxDailyReloadMinor: 400 },
+  })).toBeNull();
+});
+

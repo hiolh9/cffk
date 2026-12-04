@@ -1,6 +1,7 @@
-import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
+import { sideShiftAutoReloadPolicy, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import {
   order,
   orderDelivery,
@@ -19,7 +20,9 @@ import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
 import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
-import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
+import { getMooGoldAutoFundingShortfall, getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
+import { processSideShiftAutoMooGoldReload } from "./sideshift-auto-reload";
+import { ACTIVE_SUPPLIER_RELOAD_STATUSES } from "./sideshift-auto-reload-policy";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -358,6 +361,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     // Preserve the existing fail-open behavior if the ops kill-switch cannot be read.
   }
 
+  let customerPaidAmountMinor: number | null = null;
   if (task.orderId != null) {
     const [paidOrder] = await db
       .select({ paymentStatus: order.paymentStatus, status: order.status, amount: order.amount, orderNo: order.orderNo })
@@ -367,6 +371,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     if (!paidOrder || paidOrder.paymentStatus !== "PAID") {
       return failTask(database, db, task.id, "order_not_paid", true);
     }
+    customerPaidAmountMinor = Number(paidOrder.amount ?? 0);
     try {
       const { getReviewOrderAmountCents } = await import("@/server/ops/risk-limits");
       const reviewCents = await getReviewOrderAmountCents(database);
@@ -448,6 +453,35 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     || normalizeLegacyProtocolVersion(account.provider, account.protocolVersion) !== normalizeLegacyProtocolVersion(snapshot.provider, snapshot.protocolVersion)
   ) {
     return failTask(database, db, task.id, "supplier_account_source_mismatch", true);
+  }
+
+  // Do not spend a newly credited MooGold balance until the corresponding
+  // SideShift deposit has been reconciled into Supplier Prepaid. Otherwise a
+  // supplier debit between the before/after balance reads would understate the
+  // reload credit recorded by the ledger.
+  if (account.provider === "moogold" && task.state === "pending" && !task.upstreamOrderId && !task.providerRequestNo) {
+    const [unreconciledReload] = await db.select({
+      reloadId: sideShiftSupplierReload.reloadId,
+      status: sideShiftSupplierReload.status,
+    }).from(sideShiftSupplierReload).where(and(
+      eq(sideShiftSupplierReload.supplierAccountId, account.id),
+      inArray(sideShiftSupplierReload.status, [...ACTIVE_SUPPLIER_RELOAD_STATUSES]),
+    )).limit(1);
+    if (unreconciledReload) {
+      const errorCode = "supplier_prepaid_reload_reconciliation_pending";
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + 60_000),
+        lastErrorCode: errorCode,
+        lastErrorMessage: "Waiting for MooGold reload " + unreconciledReload.reloadId + " to be reconciled before supplier submission.",
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      ));
+      return { status: "pending" as const, errorCode };
+    }
   }
 
   let adapter;
@@ -544,6 +578,7 @@ try {
   }
 
   let submitRequestStarted = false;
+  let autoFundingRequiredBalanceMinor: number | null = null;
   try {
     let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
     let purchaseContext = fallbackPurchaseContext;
@@ -617,7 +652,29 @@ try {
         bindingMaxCostMinor: sourceBinding.maxCostMinor,
         accountMaxOrderCostMinor: account.maxOrderCostMinor,
       });
-      if (coverageFailure) throw new Error(coverageFailure.toLowerCase());
+      if (coverageFailure) {
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold" && customerPaidAmountMinor !== null && customerPaidAmountMinor > 0) {
+          const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
+            .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+          const shortfall = getMooGoldAutoFundingShortfall({
+            provider: account.provider,
+            coverageFailure,
+            balanceMinor: connection.balance.amountMinor,
+            reserveBalanceMinor: account.reserveBalanceMinor,
+            totalCostMinor,
+            accountCurrency: account.currency,
+            balanceCurrency: connection.balance.currency,
+            policy: autoReloadPolicy ?? null,
+          });
+          if (shortfall) {
+            const requiredBalance = BigInt(totalCostMinor) + BigInt(account.reserveBalanceMinor);
+            if (requiredBalance <= BigInt(Number.MAX_SAFE_INTEGER)) {
+              autoFundingRequiredBalanceMinor = Number(requiredBalance);
+            }
+          }
+        }
+        throw new Error(coverageFailure.toLowerCase());
+      }
 
       totalCostForCogs = totalCostMinor;
       currencyForCogs = account.currency;
@@ -726,6 +783,37 @@ try {
     }
     if (submitRequestStarted || task.upstreamOrderId) {
       return failTask(database, db, task.id, code, false);
+    }
+    if (code === "supplier_balance_insufficient"
+      && account.provider === "moogold"
+      && autoFundingRequiredBalanceMinor !== null
+      && task.state === "pending") {
+      let reloadOutcome = "not-attempted";
+      try {
+        const reload = await processSideShiftAutoMooGoldReload(
+          database,
+          runtime,
+          new Date(),
+          autoFundingRequiredBalanceMinor,
+        );
+        reloadOutcome = reload.triggered > 0
+          ? "triggered:" + (reload.transferStatus ?? "unknown")
+          : "skipped:" + (reload.skipped ?? "unknown");
+      } catch (reloadCause) {
+        reloadOutcome = "error:" + errorCode(reloadCause);
+      }
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + 60_000),
+        lastErrorCode: "supplier_balance_insufficient_auto_funding_pending",
+        lastErrorMessage: reloadOutcome.slice(0, 500),
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      ));
+      return { status: "pending" as const, errorCode: "supplier_balance_insufficient_auto_funding_pending" };
     }
     if (isBusinessQuoteFailure(code)) {
       return failTask(database, db, task.id, code, true);

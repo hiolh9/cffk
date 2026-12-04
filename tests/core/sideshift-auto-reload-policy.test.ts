@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
 
 const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
@@ -57,4 +57,49 @@ test("an uncertain MooGold supplier submission remains an active reload lock", (
   assert.ok(ACTIVE_CLAIM_STATUSES.includes("SUPPLIER_SUBMISSION_UNKNOWN"));
   assert.ok(ACTIVE_CLAIM_STATUSES.includes("MANUAL_CREATING"));
   assert.ok(ACTIVE_CLAIM_STATUSES.includes("BROADCAST_UNKNOWN"));
+});
+
+test("plans a specific supplier-order shortfall even before the normal balance threshold is reached", () => {
+  const current = { ...base, currentBalanceMinor: 15000 };
+  assert.deepEqual(planSideShiftAutoReload(current), { eligible: false, reason: "BALANCE_ABOVE_THRESHOLD" });
+  const plan = planSideShiftAutoReloadForRequiredShortfall(current, 5000);
+  assert.equal(plan.eligible, true);
+  if (plan.eligible) assert.ok(plan.requestedMyrMinor >= 5000);
+});
+
+test("required-shortfall reload still obeys claims, cooldown, single and daily caps", () => {
+  const current = { ...base, currentBalanceMinor: 15000 };
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({ ...current, hasActiveClaim: true }, 5000).reason, "ACTIVE_CLAIM_EXISTS");
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({ ...current, lastClaimAt: base.now - 30 * 60_000 }, 5000).reason, "COOLDOWN_ACTIVE");
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({
+    ...current,
+    policy: { ...policy, maxReloadMinor: 4000, maxDailyReloadMinor: 50000 },
+  }, 5000).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({
+    ...current,
+    dailyCommittedMinor: 46000,
+  }, 5000).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall(current, 0).reason, "ORDER_SHORTFALL_INVALID");
+});
+
+test("order-triggered reload pads tiny shortfalls to the one-USDT minimum", () => {
+  const tinyGap = planSideShiftAutoReloadForRequiredShortfall(
+    { ...base, currentBalanceMinor: 15000 },
+    100,
+  );
+  assert.equal(tinyGap.eligible, true);
+  if (tinyGap.eligible) assert.ok(tinyGap.requestedMyrMinor >= 420);
+  assert.equal(planSideShiftAutoReloadForRequiredShortfall({
+    ...base,
+    currentBalanceMinor: 15000,
+    policy: { ...policy, maxReloadMinor: 400 },
+  }, 100).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
+});
+
+test("supplier orders remain blocked until MooGold reload credit is reconciled", () => {
+  assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("SETTLED_PENDING_CONFIRMATION"));
+  assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("RECONCILING"));
+  const pendingStatuses: readonly string[] = ACTIVE_SUPPLIER_RELOAD_STATUSES;
+  assert.equal(pendingStatuses.includes("COMPLETED"), false);
+  assert.equal(pendingStatuses.includes("FAILED"), false);
 });
