@@ -150,14 +150,21 @@ export async function recordPrepaymentTopup(
       ledgerDescription: string;
       isTaxDeductible: number;
     }) => {
-      const [journal] = await db.select({ entryId: acctJournalEntry.entryId })
+      const [ledgerRow] = await db.select({
+        journalEntryId: acctGeneralLedger.journalEntryId,
+      }).from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, args.ledgerEntryId)).limit(1);
+      const [journalBySource] = await db.select({ entryId: acctJournalEntry.entryId })
         .from(acctJournalEntry)
         .where(and(
           eq(acctJournalEntry.sourceType, args.sourceType),
           eq(acctJournalEntry.sourceId, args.sourceId),
         )).limit(1);
-      let journalEntryId = journal?.entryId ?? `JRN-${crypto.randomUUID()}`;
-      if (!journal) {
+      // Prefer an existing GL link: historical rows may already have been
+      // converted by migration 0046 under a *_LEGACY journal source type.
+      const journalEntryId = ledgerRow?.journalEntryId
+        ?? journalBySource?.entryId
+        ?? `JRN-${crypto.randomUUID()}`;
+      if (!ledgerRow?.journalEntryId && !journalBySource) {
         await database.batch([
           database.prepare(
             "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -169,6 +176,14 @@ export async function recordPrepaymentTopup(
             "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
           ).bind(journalEntryId, args.creditAccountId, args.creditAmount, args.description),
         ]);
+      } else if (ledgerRow?.journalEntryId && !journalBySource) {
+        const [linkedJournal] = await db.select({ entryId: acctJournalEntry.entryId })
+          .from(acctJournalEntry).where(eq(acctJournalEntry.entryId, journalEntryId)).limit(1);
+        if (!linkedJournal) {
+          await database.prepare(
+            "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ).bind(journalEntryId, input.entryDate.getTime(), args.sourceType, args.sourceId, args.description, now.getTime(), input.createdBy ?? null).run();
+        }
       }
       const lines = await db.select().from(acctJournalLine)
         .where(eq(acctJournalLine.entryId, journalEntryId));
@@ -183,9 +198,6 @@ export async function recordPrepaymentTopup(
         Number(credit.debitMyr) !== 0
       ) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_JOURNAL_CONFLICT");
 
-      const [ledgerRow] = await db.select({
-        journalEntryId: acctGeneralLedger.journalEntryId,
-      }).from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, args.ledgerEntryId)).limit(1);
       if (ledgerRow && ledgerRow.journalEntryId && ledgerRow.journalEntryId !== journalEntryId) {
         throw new Error("SUPPLIER_PREPAYMENT_TOPUP_JOURNAL_LINK_CONFLICT");
       }
