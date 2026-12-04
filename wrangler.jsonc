@@ -11,10 +11,11 @@
     "SIDESHIFT_AUTOMATION_USER_IP": "2600:1900:4040:11ff:0:0:0:0",
     "TURNKEY_ORGANIZATION_ID": "215b2d62-6da4-47c8-84d0-2d6748c8ac8f",
     "TURNKEY_SIGN_WITH": "0x708Ace035dC55e2558AfF6C99f49BA68FF235747",
- 
     "SIDESHIFT_AFFILIATE_ID": "c2EN8pfZ9",
-    "TURNKEY_API_PUBLIC_KEY": "0283a0332a0cdc7d8fbc797e6bde041a921f665b96d3ec3cb27d50930f9a53b4b7"
-
+    "TURNKEY_API_PUBLIC_KEY": "0283a0332a0cdc7d8fbc797e6bde041a921f665b96d3ec3cb27d50930f9a53b4b7",
+    "SIDESHIFT_TURNKEY_EVM_ASSETS": "[{\"network\":\"ETHEREUM\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48\"},{\"network\":\"ETHEREUM\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0xdac17f958d2ee523a2206206994597c13d831ec7\"},{\"network\":\"BASE\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913\"},{\"network\":\"BASE\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0xfde4c96c8593536e31f229ea8f37b2ada2699bb2\"},{\"network\":\"ARBITRUM\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0xaf88d065e77c8cc2239327c5edb3a432268e5831\"},{\"network\":\"ARBITRUM\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9\"},{\"network\":\"OPTIMISM\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0x0b2c639c533813f4aa9d7837caf62653d097ff85\"},{\"network\":\"OPTIMISM\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0x94b008aa00579c1307b0ef2c499ad98a8ce58e58\"},{\"network\":\"POLYGON\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0x3c499c542cef5e3811e1192ce70d8cc03d5c3359\"},{\"network\":\"POLYGON\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0xc2132d05d31c914a87c6611c10748aeb04b58e8f\"},{\"network\":\"BSC\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d\"},{\"network\":\"BSC\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0x55d398326f99059ff775485246999027b3197955\"},{\"network\":\"AVALANCHE\",\"assetSymbol\":\"USDC\",\"tokenContractAddress\":\"0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e\"},{\"network\":\"AVALANCHE\",\"assetSymbol\":\"USDT\",\"tokenContractAddress\":\"0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7\"}]",
+    "SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS": "[{\"network\":\"ETHEREUM\",\"assetSymbol\":\"ETH\"},{\"network\":\"BASE\",\"assetSymbol\":\"ETH\"},{\"network\":\"ARBITRUM\",\"assetSymbol\":\"ETH\"},{\"network\":\"OPTIMISM\",\"assetSymbol\":\"ETH\"},{\"network\":\"POLYGON\",\"assetSymbol\":\"POL\"},{\"network\":\"BSC\",\"assetSymbol\":\"BNB\"},{\"network\":\"AVALANCHE\",\"assetSymbol\":\"AVAX\"}]",
+    "SIDESHIFT_AUTO_TRANSFER_ENABLED": "false"
   },
   "send_email": [
     {
@@ -40,7 +41,9 @@
     "global_fetch_strictly_public"
   ],
   "triggers": {
-    "crons": ["* * * * *"]
+    "crons": [
+      "* * * * *"
+    ]
   },
   "observability": {
     "enabled": true,
