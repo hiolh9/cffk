@@ -21,6 +21,10 @@ type AppEnv = typeof cloudflareEnv & {
   SIDESHIFT_PRIVATE_KEY?: string;
   /** SideShift account ID used as affiliateId. */
   SIDESHIFT_AFFILIATE_ID?: string;
+  /** Stable public IP sent in SideShift x-user-ip for scheduled reload creation. */
+  SIDESHIFT_AUTOMATION_USER_IP?: string;
+  /** TronGrid API key for confirmed TRC-20 settlement lookups. */
+  TRONGRID_API_KEY?: string;
   /** Public EVM payout address configured in Paymegate (e.g. the merchant MetaMask address). No private key. */
   PAYMEGATE_EVM_PAYOUT_ADDRESS?: string;
   /** Optional JSON map of EVM network keys to HTTPS JSON-RPC URLs, e.g. {"ETHEREUM":"https://...","BASE":"https://..."}. */
