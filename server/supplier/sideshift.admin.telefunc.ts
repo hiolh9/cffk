@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { appError } from "@/lib/app-error";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
@@ -70,17 +70,57 @@ export const onGetSideShiftAutoReloadPolicy = telefuncAction(async () => {
   const { db } = requireAdmin();
   const [policy] = await db.select().from(sideShiftAutoReloadPolicy)
     .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
-  return policy ?? {
-    policyId: "moogold",
-    enabled: false,
-    minimumBalanceMinor: 0,
-    targetBalanceMinor: 0,
-    maxReloadMinor: 0,
-    maxDailyReloadMinor: 0,
-    cooldownMinutes: 1440,
-    maximumUsdtMyrRate: null,
-    updatedBy: null,
+  const pendingSupplierSubmissions = await db.select({
+    claimId: sideShiftAutoReloadClaim.claimId,
+    requestedMyrMinor: sideShiftAutoReloadClaim.requestedMyrMinor,
+    requestedUsdt: sideShiftAutoReloadClaim.requestedUsdt,
+    createdAt: sideShiftAutoReloadClaim.createdAt,
+    errorCode: sideShiftAutoReloadClaim.errorCode,
+  }).from(sideShiftAutoReloadClaim).where(eq(sideShiftAutoReloadClaim.status, "SUPPLIER_SUBMISSION_UNKNOWN"))
+    .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(10);
+  return {
+    ...(policy ?? {
+      policyId: "moogold",
+      enabled: false,
+      minimumBalanceMinor: 0,
+      targetBalanceMinor: 0,
+      maxReloadMinor: 0,
+      maxDailyReloadMinor: 0,
+      cooldownMinutes: 1440,
+      maximumUsdtMyrRate: null,
+      updatedBy: null,
+    }),
+    pendingSupplierSubmissions: pendingSupplierSubmissions.map((claim) => ({
+      ...claim,
+      createdAt: claim.createdAt.toISOString(),
+    })),
   };
+});
+
+export const onResolveUnknownMooGoldReloadSubmission = telefuncAction(async (input: { claimId: string; confirmation: string; reason: string }) => {
+  const { database, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const claimId = String(input?.claimId ?? "").trim();
+  const confirmation = String(input?.confirmation ?? "").trim();
+  const reason = String(input?.reason ?? "").trim();
+  if (!/^(?:SSAR|SSMC)-[A-Za-z0-9-]{8,80}$/.test(claimId)
+    || confirmation !== "MOO_GOLD_ORDER_NOT_FOUND"
+    || reason.length < 12 || reason.length > 500) appError("SIDESHIFT_UNKNOWN_SUBMISSION_RESOLUTION_INVALID");
+  const now = new Date();
+  const cutoff = new Date(now.getTime() - 10 * 60_000);
+  const result = await database.prepare(
+    "UPDATE sideShiftAutoReloadClaim SET status = ?, errorCode = ?, updatedAt = ? WHERE claimId = ? AND status = ? AND reloadId IS NULL AND createdAt <= ?"
+  ).bind("FAILED", "ADMIN_VERIFIED_NO_MOOGOLD_ORDER", now.getTime(), claimId, "SUPPLIER_SUBMISSION_UNKNOWN", cutoff.getTime()).run();
+  if ((result.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_UNKNOWN_SUBMISSION_NOT_RESOLVABLE");
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SIDESHIFT_MOOGOLD_UNKNOWN_SUBMISSION_RESOLVED_NO_ORDER",
+    entityType: "sideShiftAutoReloadClaim",
+    entityId: claimId,
+    after: { status: "FAILED", reason },
+    note: "Admin explicitly confirmed MooGold order history contains no matching order before releasing the uncertain supplier submission lock.",
+  });
+  return { resolved: true, claimId };
 });
 
 export const onSaveSideShiftAutoReloadPolicy = telefuncAction(async (input: {
