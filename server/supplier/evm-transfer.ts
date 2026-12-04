@@ -625,29 +625,37 @@ export async function reconcileSideShiftEvmWalletTransfer(
   ]);
   const expected = decimalUnits(String(reload.depositAmount), reload.depositAssetDecimals);
   const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  const normalizedAsset = String(reload.depositCoin ?? "").toUpperCase();
   let transferMatches = false;
   if (expected !== null && reload.depositTokenContractAddress) {
-    transferMatches = parseReceiptTransfer(
+    const supportedToken = resolved.chain.stablecoins.find((item) =>
+      item.symbol === normalizedAsset
+      && item.contract.toLowerCase() === reload.depositTokenContractAddress!.toLowerCase()
+      && item.decimals === reload.depositAssetDecimals,
+    );
+    transferMatches = Boolean(supportedToken && parseReceiptTransfer(
       receipt,
       walletAddress,
       reload.depositAddress,
       reload.depositTokenContractAddress,
       reload.depositAssetDecimals,
       expected,
-    );
+    ));
   } else if (expected !== null && !reload.depositTokenContractAddress) {
-    // Native-coin sends have no ERC-20 Transfer log. Verify the exact transaction
-    // sender, recipient, value and empty calldata instead.
+    // Native-coin sends have no ERC-20 Transfer log. Verify chain asset, exact
+    // sender, recipient, value and an explicitly empty calldata field.
     let actualValue: bigint | null = null;
     try { actualValue = parseHexQuantity(transaction?.value); } catch { actualValue = null; }
     transferMatches = Boolean(
-      transaction
+      resolved.chain.nativeAsset?.symbol === normalizedAsset
+      && reload.depositAssetDecimals === 18
+      && transaction
       && typeof transaction.from === "string"
       && transaction.from.toLowerCase() === walletAddress.toLowerCase()
       && typeof transaction.to === "string"
       && transaction.to.toLowerCase() === reload.depositAddress.toLowerCase()
       && actualValue === expected
-      && (transaction.input === "0x" || transaction.input === "0x0" || transaction.input === undefined),
+      && transaction.input === "0x",
     );
   }
   if (!transferMatches) {
