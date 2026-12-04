@@ -88,9 +88,22 @@ export function planSideShiftAutoReloadForRequiredShortfall(
     || !validMinor(input.currentBalanceMinor)) {
     return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
   }
-  const requiredTargetBig = BigInt(input.currentBalanceMinor) + BigInt(requiredTopupMinor);
+  try { validateSideShiftAutoReloadPolicy(input.policy); } catch {
+    return { eligible: false, reason: "POLICY_INVALID" };
+  }
+  const minimumTransferMyrMinor = Math.ceil(input.policy.maximumUsdtMyrRate! * 100);
+  if (!Number.isSafeInteger(minimumTransferMyrMinor) || minimumTransferMyrMinor <= 0) {
+    return { eligible: false, reason: "POLICY_INVALID" };
+  }
+  const requiredPlanTopupMinor = Math.max(requiredTopupMinor, minimumTransferMyrMinor);
+  const requiredTargetBig = BigInt(input.currentBalanceMinor) + BigInt(requiredPlanTopupMinor);
   if (requiredTargetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
     return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+  if (input.policy.maxReloadMinor < requiredPlanTopupMinor
+    || !validMinor(input.dailyCommittedMinor)
+    || input.policy.maxDailyReloadMinor - input.dailyCommittedMinor < requiredPlanTopupMinor) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP" };
   }
 
   const forcedMinimum = Math.max(input.policy.minimumBalanceMinor, input.currentBalanceMinor + 1);
@@ -104,7 +117,7 @@ export function planSideShiftAutoReloadForRequiredShortfall(
     },
   });
   if (!plan.eligible) return plan;
-  if (plan.requestedMyrMinor < requiredTopupMinor) {
+  if (plan.requestedMyrMinor < requiredPlanTopupMinor) {
     return { eligible: false, reason: "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP" };
   }
   return plan;
