@@ -48,12 +48,12 @@ Turnkey secrets:
 - `TURNKEY_SIGN_WITH`: exact wallet address to sign with; it must equal `PAYMEGATE_EVM_PAYOUT_ADDRESS`.
 - `TURNKEY_API_URL`: optional HTTPS API origin; defaults to `https://api.turnkey.com`.
 
-Before enabling, create a dedicated Turnkey wallet and restricted API identity. Independently configure and verify Turnkey policies to restrict the wallet, supported chains, allow-listed stablecoin contracts, ERC-20 transfer method, transfer amount and gas. SideShift deposit recipients are dynamic per order, so a static Turnkey recipient allowlist cannot cover future shifts. The Worker validates the exact recipient returned by SideShift before signing; the acknowledgement flag explicitly accepts this Worker-level trust boundary and does not create, inspect, or enforce Turnkey policies. If you require Turnkey itself to independently whitelist every destination, keep automatic signing disabled and use manual MetaMask transfer. Never place a MetaMask seed phrase or private key in Worker secrets.
+Before enabling, create a dedicated Turnkey wallet and restricted API identity. Configure Turnkey policies to restrict the API user, wallet account, chain, token contract and ERC-20 transfer selector. For the current Sparkpay policy, that means Base mainnet (chain ID 8453), the Base USDC contract, and the ERC-20 `transfer` method only. Turnkey's policy language does not expose the ERC-20 recipient or transfer quantity as first-class decoded fields, so it cannot independently enforce a per-transfer token amount or a dynamic recipient allowlist. The Worker therefore verifies the exact recipient and amount against the live SideShift fixed-shift details, and separately enforces the configured single/daily MYR reload budgets and gas ceiling before signing. The acknowledgement flag explicitly accepts this Worker-level trust boundary and does not create, inspect, or enforce Turnkey policies. If you require Turnkey itself to independently whitelist every destination, keep automatic signing disabled and use manual wallet transfer. Never place a MetaMask seed phrase or private key in Worker secrets.
 
 Additional guard:
 
 - `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` must be configured to a conservative positive MYR ceiling. The implementation rejects an estimated/actual gas fee above this limit.
-- Automatic signing supports allow-listed USDC/USDT ERC-20 transfers only. Native-coin source transfers remain manual.
+- Automatic signing is restricted to Base USDC ERC-20 transfers only, matching the current Turnkey policy. Other networks/tokens and native-coin source transfers remain manual.
 - Do not enable signing until Turnkey policy tests and a low-value end-to-end test have passed. If signing times out or the broadcast result is unknown, inspect the wallet and Turnkey activity before any retry.
 
 ## 4. Cron and reconciliation
@@ -84,8 +84,8 @@ After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal
 - Apply the repository's D1 migrations before deploying the Worker code. From the repository root, run `bun run db:migrate:remote`, then `bun run build`, then `bunx wrangler deploy`. Do not run the remote seed script just to deploy this feature; migration 0045 does not require seeding.
 - Configure and verify the Paymegate receiving wallet and SideShift credentials.
 - Confirm the correct supplier account is enabled and is a MooGold account with MYR wallet currency.
-- Confirm digital-asset ledger balances for the selected stablecoin and its native gas asset.
-- Run readiness and a small manual transfer first; verify the EVM receipt, SideShift shift, TRON settlement, MooGold account history, and accounting journals independently.
+- Confirm the Base USDC ledger balance and the Base ETH gas reserve belong to the configured payout wallet.
+- Run readiness, then a low-value manual Base USDC transfer first; verify the EVM receipt, SideShift shift, TRON settlement, MooGold account history, and accounting journals independently. Do not treat the Turnkey policy approval event as proof that a live signature and broadcast test passed.
 - Review gateway settlement statements and reconcile the automatically posted Paymegate deduction. The journal uses one consolidated, unclassified settlement-fee/variance amount; it does not claim to split platform, provider, network and conversion components. Reclassify it if the provider statement shows a different treatment.
 - Keep automatic signing disabled until Turnkey policies and all operational limits have been reviewed and tested.
 - Do not merge or deploy this draft pull request as a substitute for production verification.
