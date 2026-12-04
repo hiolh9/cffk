@@ -2,7 +2,7 @@
 # 后台管理入口的随机路径段；生产环境请使用不可预测的值，它只用于减少扫描，不替代 root 权限校验。 / Random path segment for the admin entry; use an unpredictable production value. It reduces scanning only and does not replace root authorization.
 ADMIN_PATH=
 
-# Deploy to Cloudflare 会将此文件中的变量作为 Secret 收集。/ Deploy to Cloudflare collects variables in this file as Secrets.
+# 此文件仅供本地配置参考，不会被 Cloudflare 自动上传。生产环境请使用 wrangler secret put 或 Cloudflare Dashboard 设置。/ Template only; Cloudflare does not upload this file automatically. Set production secrets with wrangler secret put or the dashboard.
 # Better Auth 会话签名密钥；请用 openssl rand -base64 32 生成随机值。/ Better Auth session signing secret; generate one with openssl rand -base64 32.
 BETTER_AUTH_SECRET=
 
@@ -11,3 +11,37 @@ BETTER_AUTH_SECRET=
 # TURNSTILE_SITE_KEY=
 # 服务端 Secret Key
 # TURNSTILE_SECRET_KEY=
+
+
+# Paymegate Custom EVM payout wallet (public address only).
+PAYMEGATE_EVM_PAYOUT_ADDRESS=
+# Optional refund address; defaults to PAYMEGATE_EVM_PAYOUT_ADDRESS.
+SIDESHIFT_REFUND_ADDRESS=
+
+# SideShift affiliate and authentication: configure ACCOUNT_SECRET OR PUBLIC_KEY + PRIVATE_KEY.
+SIDESHIFT_AFFILIATE_ID=
+SIDESHIFT_ACCOUNT_SECRET=
+SIDESHIFT_PUBLIC_KEY=
+SIDESHIFT_PRIVATE_KEY=
+
+# Optional EVM JSON-RPC overrides; keep blank to use the built-in public endpoints.
+PAYMEGATE_EVM_RPC_URLS=
+BASE_RPC_URL=
+
+# Dedicated Turnkey API identity and the exact wallet address to sign with.
+TURNKEY_API_PUBLIC_KEY=
+TURNKEY_API_PRIVATE_KEY=
+TURNKEY_ORGANIZATION_ID=
+TURNKEY_SIGN_WITH=
+TURNKEY_API_URL=
+
+# Automatic EVM transfers are disabled by default. Do not enable before policy and low-value transaction tests.
+SIDESHIFT_AUTO_TRANSFER_ENABLED=false
+# Only set to SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK after reviewing the dynamic-recipient trust boundary.
+SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=
+SIDESHIFT_AUTO_MAX_GAS_FEE_MYR=
+
+# Required for reliable production TRON settlement verification.
+TRONGRID_API_KEY=
+# Stable public IP used as SideShift x-user-ip for scheduled reload creation.
+SIDESHIFT_AUTOMATION_USER_IP=

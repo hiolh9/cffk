@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/accounting-ledger-completeness
+      - payments/sideshift-moogold-topup
   pull_request:
     branches:
       - main

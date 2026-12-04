@@ -321,8 +321,14 @@ export class PaymentFlowService {
       const adapter = definition.createAdapter(JSON.parse(provider.configJson) as Record<string, unknown>);
       if (!adapter.query) return queriedOrder;
       const attempt = await paymentRepository(this.database).latestAttempt(record.id);
-      const result = await adapter.query({ orderNo, paymentOrderNo: attempt?.paymentOrderNo ?? undefined, amount: record.amount });
-      if (result.verified && result.status === "PAID" && result.amount === record.amount) {
+      const result = await adapter.query({
+        orderNo,
+        paymentOrderNo: attempt?.paymentOrderNo ?? undefined,
+        amount: record.amount,
+        currency: record.currency,
+      });
+      const currencyMatches = !result.currency || result.currency.toUpperCase() === record.currency.toUpperCase();
+      if (result.verified && result.status === "PAID" && result.amount === record.amount && currencyMatches) {
         await this.confirm(orderNo, "QUERY", result.amount, attempt?.id);
         return (await import("@/server/order/service")).getOrderForQuery(this.database, orderNo, ownerUserId, email);
       }

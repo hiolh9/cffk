@@ -1,0 +1,475 @@
+import { and, eq } from "drizzle-orm";
+import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
+import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
+import { createDrizzleDb } from "@/database/drizzle";
+import { acctAccount } from "@/database/drizzle/schema-settlement";
+import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { resolveTransactionFxRate } from "@/server/accounting/fx";
+import { getSideShiftShift } from "./sideshift";
+import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
+
+type RpcReceipt = {
+  status?: unknown;
+  blockNumber?: unknown;
+  gasUsed?: unknown;
+  effectiveGasPrice?: unknown;
+};
+type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; input?: unknown };
+type JsonRpcError = { code?: number; message?: string };
+
+function isHex(value: unknown, bytes?: number): value is string {
+  return typeof value === "string" && (bytes === undefined
+    ? /^0x(?:[0-9a-f]{2})+$/i.test(value)
+    : new RegExp(`^0x[0-9a-f]{${bytes * 2}}$`, "i").test(value));
+}
+
+function isEvmAddress(value: unknown): value is string {
+  return typeof value === "string" && /^0x[0-9a-f]{40}$/i.test(value);
+}
+
+function decimalUnits(value: string, decimals: number): bigint | null {
+  const match = /^(\d{1,24})(?:\.(\d+))?$/.exec(String(value ?? "").trim());
+  if (!match) return null;
+  const fraction = match[2] ?? "";
+  if (fraction.length > decimals && /[1-9]/.test(fraction.slice(decimals))) return null;
+  return BigInt(match[1]!) * (10n ** BigInt(decimals))
+    + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
+}
+
+function formatUnits(value: bigint, decimals: number) {
+  const scale = 10n ** BigInt(decimals);
+  const whole = value / scale;
+  const fraction = (value % scale).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+function hexQuantity(value: bigint) {
+  if (value < 0n) throw new Error("SIDESHIFT_EVM_NEGATIVE_QUANTITY");
+  return `0x${value.toString(16)}`;
+}
+
+function parseHexQuantity(value: unknown) {
+  if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) throw new Error("SIDESHIFT_EVM_RPC_QUANTITY_INVALID");
+  return BigInt(value);
+}
+
+function parseRpcOverrides(runtime: Record<string, unknown>) {
+  const raw = String(runtime.PAYMEGATE_EVM_RPC_URLS ?? "").trim();
+  if (!raw) return {} as Record<string, string>;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID_JSON"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    const network = key.trim().toUpperCase();
+    if (typeof value !== "string") throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) throw new Error("PAYMEGATE_EVM_RPC_URLS_INVALID");
+    result[network] = url.toString();
+  }
+  return result;
+}
+
+async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      redirect: "error",
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`SIDESHIFT_EVM_RPC_HTTP_${response.status}`);
+    const payload = await response.json() as { result?: T; error?: JsonRpcError };
+    if (payload.error) throw new Error(`SIDESHIFT_EVM_RPC_${payload.error.code ?? "ERROR"}`);
+    if (!Object.prototype.hasOwnProperty.call(payload, "result")) throw new Error("SIDESHIFT_EVM_RPC_RESULT_MISSING");
+    return payload.result as T;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function resolveRpc(runtime: Record<string, unknown>, network: string) {
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
+  const overrides = parseRpcOverrides(runtime);
+  const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
+  if (network === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  const urls = [
+    ...(overrides[network] ? [overrides[network]!] : []),
+    ...chain.rpcUrls.filter((value) => value !== overrides[network]),
+  ];
+  for (const url of urls) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) continue;
+      const chainId = await rpc<string>(url, "eth_chainId", []);
+      if (chainId.toLowerCase() === chain.chainId.toLowerCase()) return { chain, rpcUrl: url };
+    } catch {
+      // Try the next chain-specific public endpoint.
+    }
+  }
+  throw new Error(`SIDESHIFT_EVM_RPC_UNAVAILABLE_${network}`);
+}
+
+async function binanceNativeUsdPrice(pair: string) {
+  const url = new URL("https://data-api.binance.vision/api/v3/ticker/price");
+  url.searchParams.set("symbol", pair);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "error", signal: controller.signal });
+    if (!response.ok) throw new Error("SIDESHIFT_GAS_PRICE_UNAVAILABLE");
+    const result = await response.json() as { price?: unknown };
+    const price = Number(result.price);
+    if (!Number.isFinite(price) || price <= 0) throw new Error("SIDESHIFT_GAS_PRICE_UNAVAILABLE");
+    return price;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function isAcknowledged(runtime: Record<string, unknown>) {
+  // SideShift deposit recipients are per-order dynamic addresses. This explicit acknowledgement records that the Worker validates the dynamic recipient; Turnkey can independently constrain token contract, method, chain and amount, but not a static recipient allowlist for every future shift.
+  return String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").toLowerCase() === "true"
+    && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK";
+}
+
+export async function canAutoFundSideShift(runtime: Record<string, unknown>, payoutWallet: string) {
+  if (!isAcknowledged(runtime)) return { enabled: false, reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
+  const config = getTurnkeyEvmConfig(runtime, payoutWallet);
+  if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
+  const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
+  return { enabled: true, reason: null };
+}
+
+/**
+ * Send only an allow-listed USDC/USDT ERC-20 transfer from the Paymegate EVM wallet
+ * to the unique SideShift deposit address. Native-asset source transfers stay manual.
+ */
+export async function submitSideShiftEvmDeposit(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  reloadId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [reload] = await db.select().from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
+  if (reload.walletTransferHash || ["BROADCAST", "CONFIRMED", "BROADCAST_UNKNOWN", "SIGNING"].includes(reload.walletTransferStatus)) {
+    throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
+  }
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  if (!isEvmAddress(walletAddress)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+  const turnkey = getTurnkeyEvmConfig(runtime, walletAddress);
+  if (!isAcknowledged(runtime) || !turnkey) throw new Error("SIDESHIFT_AUTO_TRANSFER_NOT_CONFIGURED");
+  if (!reload.depositAddress || !isEvmAddress(reload.depositAddress)) throw new Error("SIDESHIFT_EVM_DEPOSIT_ADDRESS_INVALID");
+  if (!reload.depositTokenContractAddress || !isEvmAddress(reload.depositTokenContractAddress)) {
+    throw new Error("SIDESHIFT_AUTO_NATIVE_TRANSFER_NOT_SUPPORTED");
+  }
+  if (!["USDC", "USDT"].includes(String(reload.depositCoin).toUpperCase())) {
+    throw new Error("SIDESHIFT_AUTO_ASSET_NOT_SUPPORTED");
+  }
+  if (!reload.depositAssetDecimals || reload.depositAssetDecimals < 0 || reload.depositAssetDecimals > 36) {
+    throw new Error("SIDESHIFT_DEPOSIT_DECIMALS_INVALID");
+  }
+
+  const [assetAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, reload.depositAssetAccountId),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!assetAccount || assetAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
+    throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
+  }
+  if (
+    assetAccount.assetSymbol !== reload.depositCoin
+    || assetAccount.network.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
+    || assetAccount.tokenContractAddress?.toLowerCase() !== reload.depositTokenContractAddress.toLowerCase()
+  ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
+
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === reload.depositNetwork);
+  const supportedToken = chain?.stablecoins.find((item) =>
+    item.symbol === reload.depositCoin && item.contract.toLowerCase() === reload.depositTokenContractAddress!.toLowerCase(),
+  );
+  if (!chain || !supportedToken || supportedToken.decimals !== reload.depositAssetDecimals) {
+    throw new Error("SIDESHIFT_SOURCE_TOKEN_NOT_ALLOWLISTED");
+  }
+
+  const liveShift = await getSideShiftShift(runtime, reload.shiftId);
+  if (
+    liveShift.status !== "waiting"
+    || liveShift.depositAddress?.toLowerCase() !== reload.depositAddress.toLowerCase()
+    || liveShift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
+    || liveShift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
+    || liveShift.settleCoin?.toUpperCase() !== "USDT"
+    || liveShift.settleNetwork?.toLowerCase() !== "tron"
+    || liveShift.settleAddress !== reload.moogoldPaymentAddress
+    || String(liveShift.depositAmount) !== String(reload.depositAmount)
+    || String(liveShift.settleAmount) !== String(reload.settleAmount)
+  ) throw new Error("SIDESHIFT_LIVE_SHIFT_DETAILS_MISMATCH");
+  if (reload.expiresAt && reload.expiresAt.getTime() <= now.getTime() + 30_000) {
+    throw new Error("SIDESHIFT_QUOTE_EXPIRED_OR_TOO_CLOSE");
+  }
+
+  const quantity = decimalUnits(String(reload.depositAmount), supportedToken.decimals);
+  if (quantity === null || quantity <= 0n) throw new Error("SIDESHIFT_DEPOSIT_AMOUNT_INVALID");
+  const ledger = await listDigitalAssetLedger(database);
+  const sourceLedger = ledger.accounts.find((item) => item.accountId === assetAccount.accountId);
+  const availableUnits = decimalUnits(sourceLedger?.balanceQuantity ?? "0", supportedToken.decimals);
+  if (availableUnits === null || availableUnits < quantity) throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
+
+  const { rpcUrl } = await resolveRpc(runtime, reload.depositNetwork);
+  const chainId = BigInt(chain.chainId);
+  const tokenAddress = reload.depositTokenContractAddress;
+  const transferData = encodeErc20TransferCalldata(reload.depositAddress, quantity);
+  const tokenBalanceData = `0x70a08231${walletAddress.slice(2).toLowerCase().padStart(64, "0")}`;
+  const tokenBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_call", [{ to: tokenAddress, data: tokenBalanceData }, "latest"]));
+  if (tokenBalance < quantity) throw new Error("SIDESHIFT_ONCHAIN_TOKEN_BALANCE_INSUFFICIENT");
+
+  const native = chain.nativeAsset;
+  if (!native) throw new Error("SIDESHIFT_CHAIN_GAS_ASSET_UNKNOWN");
+  const gasAccounts = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.assetSymbol, native.symbol),
+    eq(acctAccount.network, chain.network),
+    eq(acctAccount.isActive, true),
+  ));
+  // Gas may have been funded manually from another wallet; accept a separately
+  // opened ledger account only when it represents this exact payout wallet.
+  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === walletAddress.toLowerCase());
+  if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+  const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
+  const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
+  const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
+  const nonce = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getTransactionCount", [walletAddress, "pending"]));
+  const gasPrice = parseHexQuantity(await rpc<string>(rpcUrl, "eth_gasPrice", []));
+  const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
+    from: walletAddress,
+    to: tokenAddress,
+    value: "0x0",
+    data: transferData,
+  }]));
+  const gasLimit = (estimate * 125n + 99n) / 100n;
+  const maximumGasWei = gasLimit * gasPrice;
+  const ledgerMaximumGas = gasLedgerUnits ?? 0n;
+  if (ledgerMaximumGas < maximumGasWei || nativeBalance < maximumGasWei) {
+    throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
+  }
+
+  const maxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  if (!Number.isFinite(maxGasMyr) || maxGasMyr <= 0) throw new Error("SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED");
+  const nativeUsd = await binanceNativeUsdPrice(native.marketPair);
+  const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
+  const maximumGasMyrEstimate = Number(maximumGasWei) / 1e18 * nativeUsd * fx.rate;
+  if (!Number.isFinite(maximumGasMyrEstimate) || maximumGasMyrEstimate > maxGasMyr) {
+    throw new Error("SIDESHIFT_GAS_FEE_LIMIT_EXCEEDED");
+  }
+
+  const unsignedTransaction = encodeUnsignedEip155Transaction({
+    nonce,
+    gasPrice,
+    gasLimit,
+    to: tokenAddress,
+    value: 0n,
+    data: transferData,
+    chainId,
+  });
+
+  // Claim before calling the remote signer. A timeout must never trigger an automatic second signature.
+  const claim = await database.prepare(
+    "UPDATE sideShiftSupplierReload SET walletTransferStatus = 'SIGNING', walletTransferAttemptedAt = ?, walletTransferErrorCode = NULL, updatedAt = ? WHERE reloadId = ? AND walletTransferStatus IN ('NOT_SENT', 'MANUAL_REQUIRED') AND walletTransferHash IS NULL",
+  ).bind(now.getTime(), now.getTime(), reloadId).run();
+  if ((claim.meta?.changes ?? 0) !== 1) throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
+
+  try {
+    const signed = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
+    let txHash: string;
+    try {
+      txHash = await rpc<string>(rpcUrl, "eth_sendRawTransaction", [signed]);
+    } catch (cause) {
+      await db.update(sideShiftSupplierReload).set({
+        walletTransferStatus: "BROADCAST_UNKNOWN",
+        walletTransferErrorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_BROADCAST_UNKNOWN",
+        updatedAt: new Date(),
+      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      throw new Error("SIDESHIFT_BROADCAST_OUTCOME_UNKNOWN");
+    }
+    if (!isHex(txHash, 32)) throw new Error("SIDESHIFT_BROADCAST_HASH_INVALID");
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferHash: txHash,
+      walletTransferStatus: "BROADCAST",
+      walletTransferErrorCode: null,
+      updatedAt: new Date(),
+      notes: `Signed and broadcast allow-listed ${reload.depositCoin}/${reload.depositNetwork} ERC-20 transfer to the exact SideShift fixed-shift deposit address.`,
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    return { status: "BROADCAST", txHash, network: reload.depositNetwork, asset: reload.depositCoin, quantity: reload.depositAmount };
+  } catch (cause) {
+    if (cause instanceof Error && cause.message === "SIDESHIFT_BROADCAST_OUTCOME_UNKNOWN") throw cause;
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const outcomeUnknown = message === "TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN" || message.startsWith("TURNKEY_EVM_API_");
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferStatus: outcomeUnknown ? "BROADCAST_UNKNOWN" : "FAILED",
+      walletTransferErrorCode: message.slice(0, 240),
+      updatedAt: new Date(),
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    throw cause;
+  }
+}
+
+
+function parseReceiptTransfer(
+  receipt: RpcReceipt & { logs?: unknown },
+  walletAddress: string,
+  depositAddress: string,
+  tokenAddress: string,
+  decimals: number,
+  expectedAmount: bigint,
+) {
+  if (receipt.status !== "0x1") return false;
+  const logs = Array.isArray(receipt.logs) ? receipt.logs as Array<{ address?: unknown; topics?: unknown; data?: unknown }> : [];
+  const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const topic = (address: string) => `0x${"0".repeat(24)}${address.slice(2).toLowerCase()}`;
+  const matches = logs.filter((log) =>
+    typeof log.address === "string"
+    && log.address.toLowerCase() === tokenAddress.toLowerCase()
+    && Array.isArray(log.topics)
+    && String(log.topics[0]).toLowerCase() === transferTopic
+    && String(log.topics[1]).toLowerCase() === topic(walletAddress)
+    && String(log.topics[2]).toLowerCase() === topic(depositAddress)
+    && isHex(log.data, 32)
+    && BigInt(String(log.data)) === expectedAmount,
+  );
+  return matches.length === 1;
+}
+
+/** Confirms the exact ERC-20 transfer and posts actual native gas consumption to the FIFO ledger. */
+export async function reconcileSideShiftEvmWalletTransfer(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  reloadId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [reload] = await db.select().from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+  if (!reload || !reload.walletTransferHash || !reload.depositNetwork || !reload.depositAssetAccountId) {
+    return { status: "NOT_READY" as const };
+  }
+  if (reload.walletTransferStatus === "CONFIRMED") return { status: "CONFIRMED" as const };
+  if (reload.walletTransferStatus !== "BROADCAST") return { status: reload.walletTransferStatus as string };
+  const resolved = await resolveRpc(runtime, reload.depositNetwork);
+  const txHash = reload.walletTransferHash;
+  const receipt = await rpc<RpcReceipt & { logs?: unknown } | null>(resolved.rpcUrl, "eth_getTransactionReceipt", [txHash]);
+  if (!receipt) return { status: "PENDING" as const };
+  // Wait for the configured depth before treating either success or failure as final.
+  // This prevents a shallow failed receipt from permanently blocking a re-included tx.
+  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations)) {
+    return { status: "PENDING" as const };
+  }
+  if (receipt.status !== "0x1") {
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferStatus: "REVERTED",
+      walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_REVERTED",
+      updatedAt: now,
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    return { status: "REVERTED" as const };
+  }
+  if (
+    !reload.depositTokenContractAddress
+    || !reload.depositAssetDecimals
+    || !reload.depositAddress
+  ) throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  const expected = decimalUnits(String(reload.depositAmount), reload.depositAssetDecimals);
+  if (expected === null || !parseReceiptTransfer(
+    receipt,
+    String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? ""),
+    reload.depositAddress,
+    reload.depositTokenContractAddress,
+    reload.depositAssetDecimals,
+    expected,
+  )) {
+    await db.update(sideShiftSupplierReload).set({
+      walletTransferStatus: "BROADCAST_UNKNOWN",
+      walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_RECEIPT_MISMATCH",
+      updatedAt: now,
+    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    return { status: "BROADCAST_UNKNOWN" as const };
+  }
+
+  const [transaction] = await Promise.all([
+    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
+  ]);
+  const gasUsed = parseHexQuantity(receipt.gasUsed);
+  const effectiveGasPrice = receipt.effectiveGasPrice
+    ? parseHexQuantity(receipt.effectiveGasPrice)
+    : parseHexQuantity(transaction?.gasPrice);
+  const feeWei = gasUsed * effectiveGasPrice;
+  const native = resolved.chain.nativeAsset;
+  if (!native || feeWei <= 0n) throw new Error("SIDESHIFT_ACTUAL_GAS_FEE_INVALID");
+
+  const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  const gasAccounts = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.assetSymbol, native.symbol),
+    eq(acctAccount.network, resolved.chain.network),
+    eq(acctAccount.isActive, true),
+  ));
+  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
+  if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+
+  let eventDate = now;
+  if (typeof receipt.blockNumber === "string") {
+    try {
+      const block = await rpc<{ timestamp?: unknown } | null>(resolved.rpcUrl, "eth_getBlockByNumber", [receipt.blockNumber, false]);
+      if (typeof block?.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)) {
+        eventDate = new Date(Number(BigInt(block.timestamp)) * 1000);
+      }
+    } catch {
+      // Use confirmation time if block lookup is temporarily unavailable.
+    }
+  }
+  const externalRef = `SIDESHIFT-GAS:${reloadId}`;
+  const [existingFee] = await db.select({ eventId: acctDigitalAssetEvent.eventId, outputValueMyr: acctDigitalAssetEvent.outputValueMyr })
+    .from(acctDigitalAssetEvent).where(eq(acctDigitalAssetEvent.externalRef, externalRef)).limit(1);
+  const feeQuantity = formatUnits(feeWei, 18);
+  let feeMyr = Number(existingFee?.outputValueMyr ?? 0);
+  if (!existingFee) {
+    const nativeUsd = await historicalNativeUsdPrice(native.marketPair, eventDate);
+    if (!nativeUsd) throw new Error("SIDESHIFT_GAS_HISTORICAL_PRICE_UNAVAILABLE");
+    const fx = await resolveTransactionFxRate(database, "USD", eventDate.getTime());
+    feeMyr = Math.round(Number(feeQuantity) * nativeUsd * fx.rate * 100) / 100;
+    if (!Number.isFinite(feeMyr) || feeMyr <= 0) throw new Error("SIDESHIFT_GAS_FEE_VALUE_INVALID");
+    await createDigitalAssetEvent(database, {
+      eventDate,
+      eventType: "FEE",
+      sourceAccountId: gasAccount.accountId,
+      quantity: feeQuantity,
+      outputValueMyr: feeMyr,
+      externalRef,
+      txHash,
+      counterpartyAddress: reload.depositAddress,
+      exchangeRateSource: `${native.symbol}/USDT Binance 1-minute close ${nativeUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
+      evidenceRef: reload.shiftId ?? reloadId,
+      notes: `Actual network gas for SideShift ${reload.depositCoin}/${reload.depositNetwork} funding transaction; receipt gasUsed × effectiveGasPrice.`,
+      createdBy: "SIDESHIFT_AUTO_TRANSFER_GAS",
+    });
+  }
+
+  await db.update(sideShiftSupplierReload).set({
+    walletTransferStatus: "CONFIRMED",
+    walletTransferFeeQuantity: feeQuantity,
+    walletTransferFeeAsset: native.symbol,
+    walletTransferFeeMyr: feeMyr,
+    walletTransferErrorCode: null,
+    updatedAt: now,
+  }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  return { status: "CONFIRMED" as const, feeQuantity, feeAsset: native.symbol };
+}

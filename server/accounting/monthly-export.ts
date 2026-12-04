@@ -70,6 +70,8 @@ export async function buildMonthlyExportPack(
   if (!/^\d{4}-\d{2}$/.test(yearMonth)) throw new Error("YEAR_MONTH_INVALID");
   const db = createDrizzleDb(database);
   const { from, to } = monthBounds(yearMonth);
+  // Invoice and receipt timestamps are stored as UTC, but their reporting month is Malaysia-local.
+  const documentBounds = malaysiaMonthBounds(yearMonth);
   const prefix = `Sparkpay-${yearMonth}`;
   const files: MonthlyExportFile[] = [];
 

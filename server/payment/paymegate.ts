@@ -191,5 +191,120 @@ export function createPaymegateAdapter(config: PaymegateConfig): PaymentAdapter 
         message: "PAYMEGATE_WEBHOOK",
       });
     },
+
+    query: async ({ orderNo, paymentOrderNo, amount, currency }) => {
+      const expectedCurrency = String(currency ?? "").toUpperCase();
+      if (
+        !paymentOrderNo ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(paymentOrderNo) ||
+        !expectedCurrency ||
+        !config.currencies.includes(expectedCurrency as PaymegateCurrency)
+      ) {
+        return paymentResult({ verified: false, status: "PENDING", message: "PAYMEGATE_QUERY_INPUT_INVALID" });
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      let response: Response;
+      let responseText: string;
+      try {
+        response = await fetch(`${API_ORIGIN}/v1/orders/${encodeURIComponent(paymentOrderNo)}`, {
+          method: "GET",
+          headers: {
+            "X-API-Key": config.apiKey,
+            Accept: "application/json",
+          },
+          redirect: "manual",
+          signal: controller.signal,
+        });
+        responseText = await response.text();
+      } finally {
+        clearTimeout(timeout);
+      }
+      let envelope: {
+        success?: unknown;
+        data?: {
+          orderUUID?: unknown;
+          externalId?: unknown;
+          amount?: unknown;
+          currency?: unknown;
+          status?: unknown;
+          forced?: unknown;
+          transactionRef?: unknown;
+          transactionUUID?: unknown;
+          transactionId?: unknown;
+          paidTransactionUUID?: unknown;
+          receivingWallet?: unknown;
+          providerPayoutAddress?: unknown;
+          providerTxIn?: unknown;
+          providerTxOut?: unknown;
+          receivedAmount?: unknown;
+          receivedCurrency?: unknown;
+          platformFeeAmount?: unknown;
+          netAmount?: unknown;
+          feeCollectionStatus?: unknown;
+          paidAt?: unknown;
+        };
+      };
+      try {
+        envelope = JSON.parse(responseText) as typeof envelope;
+      } catch {
+        throw new Error("PAYMEGATE_QUERY_INVALID_RESPONSE");
+      }
+      if (!response.ok || envelope.success !== true || !envelope.data) {
+        throw new Error(`PAYMEGATE_QUERY_API_${response.status || "FAILED"}`);
+      }
+
+      const data = envelope.data;
+      const actualCurrency = typeof data.currency === "string" ? data.currency.toUpperCase() : "";
+      const actualAmount = decimalToMinorAmount(data.amount);
+      // Current Paymegate Order schema exposes transactionRef for verified provider
+      // settlements. Older/alternate responses may use transaction UUID aliases.
+      const transactionReference = [
+        data.transactionRef,
+        data.transactionUUID,
+        data.transactionId,
+        data.paidTransactionUUID,
+      ].find((value) => typeof value === "string" && value.trim().length > 0);
+      const matchesOrder = data.orderUUID === paymentOrderNo && data.externalId === orderNo;
+      const matchesPayment = actualAmount === amount && actualCurrency === expectedCurrency;
+      const providerSettled = data.status === "PAID" && data.forced !== true && Boolean(transactionReference);
+
+      if (!matchesOrder || !matchesPayment || !config.currencies.includes(actualCurrency as PaymegateCurrency)) {
+        return paymentResult({ verified: false, status: "PENDING", message: "PAYMEGATE_QUERY_ORDER_MISMATCH" });
+      }
+      if (!providerSettled) {
+        return paymentResult({
+          verified: false,
+          status: data.status === "FAILED" || data.status === "EXPIRED" || data.status === "CANCELLED" ? "FAILED" : "PENDING",
+          message: data.forced === true ? "PAYMEGATE_QUERY_FORCED_PAYMENT_NOT_PROVIDER_SETTLED" : "PAYMEGATE_QUERY_NOT_PROVIDER_SETTLED",
+        });
+      }
+
+      const settlement = {
+        ...(typeof data.receivingWallet === "string" ? { receivingWallet: data.receivingWallet } : {}),
+        ...(typeof data.providerPayoutAddress === "string" ? { providerPayoutAddress: data.providerPayoutAddress } : {}),
+        ...(typeof data.providerTxIn === "string" ? { providerTxIn: data.providerTxIn } : {}),
+        ...(typeof data.providerTxOut === "string" ? { providerTxOut: data.providerTxOut } : {}),
+        ...(typeof data.receivedAmount === "string" ? { receivedAmount: data.receivedAmount } : {}),
+        ...(typeof data.receivedCurrency === "string" ? { receivedCurrency: data.receivedCurrency.toUpperCase() } : {}),
+        ...(typeof data.platformFeeAmount === "string" ? { platformFeeAmount: data.platformFeeAmount } : {}),
+        ...(typeof data.netAmount === "string" ? { netAmount: data.netAmount } : {}),
+        ...(typeof data.feeCollectionStatus === "string" ? { feeCollectionStatus: data.feeCollectionStatus } : {}),
+        ...(typeof data.paidAt === "string" ? { paidAt: data.paidAt } : {}),
+        ...(typeof data.forced === "boolean" ? { forced: data.forced } : {}),
+      };
+
+      return paymentResult({
+        verified: true,
+        orderNo,
+        paymentOrderNo,
+        amount: actualAmount,
+        currency: actualCurrency,
+        status: "PAID",
+        message: "PAYMEGATE_API_ORDER_QUERY",
+        settlement,
+      });
+    },
   };
 }

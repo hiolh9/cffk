@@ -58,6 +58,20 @@ export type PaymentQueryResult = PaymentNotifyResult & {
   provider: PaymentProviderKind;
 };
 
+export type PaymentSettlementDetails = {
+  receivingWallet?: string;
+  providerPayoutAddress?: string;
+  providerTxIn?: string;
+  providerTxOut?: string;
+  receivedAmount?: string;
+  receivedCurrency?: string;
+  platformFeeAmount?: string;
+  netAmount?: string;
+  feeCollectionStatus?: string;
+  paidAt?: string;
+  forced?: boolean;
+};
+
 export type PaymentNotifyResult = {
   provider: PaymentProviderKind;
   orderNo?: string;
@@ -68,6 +82,8 @@ export type PaymentNotifyResult = {
   verified: boolean;
   message: string;
   eventId?: string;
+  /** Provider-reported payout metadata; only use after independent settlement verification. */
+  settlement?: PaymentSettlementDetails;
 };
 
 export type PaymentAdapter = {
@@ -91,5 +107,6 @@ export type PaymentAdapter = {
     orderNo: string;
     paymentOrderNo?: string;
     amount: number;
+    currency?: string;
   }): Promise<PaymentQueryResult>;
 };

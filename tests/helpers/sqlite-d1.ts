@@ -92,6 +92,11 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
     "0037_product_tax_category.sql",
     "0038_product_sku_buyer_form.sql",
     "0039_tax_center_tables.sql",
+    ...(options.fullAccountingSchema ? [
+      "0040_sideshift_supplier_reload.sql",
+      "0041_multi_asset_sideshift.sql",
+      "0042_sideshift_wallet_transfer_state.sql",
+    ] : []),
   ];
   for (const migrationName of migrationNames) {
     const migrationPath = fileURLToPath(new URL(`../../database/migrations/${migrationName}`, import.meta.url));

@@ -3,7 +3,7 @@
     <AdminPageHeader />
     <div class="rounded-lg border bg-card p-4 text-sm">
       <p class="font-semibold">用途与记账边界</p>
-      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会连接钱包私钥，也不会替你签名或广播链上交易。请先核对平台/链上凭证，再登记流水。</p>
+      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会读取 MetaMask 私钥或助记词；只有管理员明确启用受限 Turnkey 签名器后，系统才会请求其签署白名单固定报价 ERC-20 转账，否则必须手动从 MetaMask 转账。</p>
     </div>
 
     <section class="rounded-xl border bg-card p-4 space-y-4">
@@ -119,8 +119,152 @@
       </div>
     </section>
 
+    <section class="rounded-xl border bg-card p-4 space-y-4">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已由 Paymegate 入账的白名单 USDC/USDT 资产、SideShift 实时报价与账面余额，自动选择来源数量最低的可用固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。也可手动指定来源资产。</p>
+        </div>
+        <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
+      </div>
+      <div v-if="!sideShiftConfigured" class="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+        SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
+      </div>
+      <div class="rounded-lg bg-muted/30 p-3 text-xs">
+        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT。若创建订单时尚未配置，订单会先保留为待人工处理；之后完成签名器配置，系统会定时重试仍在有效期内、且从未签名或广播的订单。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
+        <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
+        <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
+      </div>
+      <div class="rounded-lg border p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p class="text-sm font-semibold">MooGold 自动补充余额策略（默认关闭）</p>
+            <p class="text-xs text-muted-foreground">每 5 分钟检查一次实时 MYR 余额。仅当恰好有一个启用的 MooGold 供应商账户时运行；低于最低余额时按目标余额计算 USDT，单笔上限、每日上限和冷却时间均在服务器端强制执行。</p>
+          </div>
+          <label class="flex items-center gap-2 text-sm font-medium">
+            <input v-model="autoReloadPolicy.enabled" type="checkbox" />
+            启用自动补充
+          </label>
+        </div>
+        <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div class="grid gap-1"><label class="text-xs font-medium">最低余额触发值 (MYR)</label><Input v-model.number="autoReloadPolicy.minimumBalanceMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">目标余额 (MYR)</label><Input v-model.number="autoReloadPolicy.targetBalanceMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">单笔最高补充 (MYR)</label><Input v-model.number="autoReloadPolicy.maxReloadMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">每日最高预算 (MYR)</label><Input v-model.number="autoReloadPolicy.maxDailyReloadMyr" type="number" min="0" step="0.01" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
+          <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
+        </div>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址由 Worker 校验而非 Turnkey 静态白名单独立限制；缺少任一条件、存在多个启用的 MooGold 账户或没有足够 EVM 稳定币/Gas 时不会自动创建充值订单。</p>
+        <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
+        <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+          <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
+          <div v-for="claim in unknownSupplierSubmissions" :key="claim.claimId" class="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+            <div><p class="font-medium">{{ claim.claimId }} · MYR 预算 RM{{ money(claim.requestedMyrMinor / 100) }} · {{ claim.requestedUsdt || "USDT 未知" }}</p><p class="text-muted-foreground">{{ claim.createdAt }} · {{ claim.errorCode || "需要核对 MooGold 订单历史" }}</p></div>
+            <Button size="sm" variant="outline" @click="resolveUnknownSupplierSubmission(claim.claimId)">核对无订单后解除锁</Button>
+          </div>
+          <p class="text-xs text-muted-foreground">仅在确认 MooGold 没有创建该订单后才能解除。若订单存在或无法确定，请保留锁并联系技术人员恢复，切勿再次充值。</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button size="sm" :disabled="sideShiftPolicySaving" @click="saveSideShiftAutoReloadPolicy">{{ sideShiftPolicySaving ? "保存中..." : "保存自动补充策略" }}</Button>
+          <span class="text-xs text-muted-foreground">策略修改会写入管理员审计记录；默认关闭，不会因部署而自动启用。</span>
+        </div>
+      </div>
+      <div class="grid gap-3 md:grid-cols-4">
+        <div class="grid gap-1">
+          <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
+          <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="AUTO">自动选择最佳固定报价路线</option>
+            <option value="">选择已到账资产</option>
+            <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
+              {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
+            </option>
+          </select>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较 USDC / USDT 的实时固定报价和可用余额，优先选择所需来源数量最低的路线。</p>
+          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
+        </div>
+        <div class="grid gap-1">
+          <label class="text-xs font-medium">MooGold 供应商账户</label>
+          <select v-model="sideShiftForm.supplierAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="">选择账户</option>
+            <option v-for="s in moogoldAccounts" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select>
+        </div>
+        <div class="grid gap-1">
+          <label class="text-xs font-medium">目标充值金额（USDT-TRC20）</label>
+          <Input v-model="sideShiftForm.amountUsdt" inputmode="decimal" placeholder="例如 100.00" />
+        </div>
+        <div class="flex items-end">
+          <Button :disabled="!sideShiftConfigured || sideShiftCreating || !sideShiftForm.supplierAccountId || !paymegateEvmAssetAccounts.length || !sideShiftForm.amountUsdt.trim()" @click="createSideShiftReload">
+            {{ sideShiftCreating ? "创建中..." : "创建跨链充值订单" }}
+          </Button>
+        </div>
+      </div>
+      <div v-if="sideShiftRows.length" class="overflow-x-auto">
+        <table class="w-full min-w-[900px] text-xs">
+          <thead class="text-left text-muted-foreground">
+            <tr><th class="py-2">创建时间</th><th>MooGold 订单</th><th>SideShift 状态</th><th>来源资产 → SideShift</th><th>目标 USDT (TRON)</th><th>交易凭证</th><th>操作</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in sideShiftRows" :key="r.reloadId" class="border-t align-top">
+              <td class="py-2 whitespace-nowrap">{{ new Date(r.createdAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</td>
+              <td class="font-mono">{{ r.moogoldOrderId }}</td>
+              <td>
+                <div class="font-medium">{{ r.status === "SETTLED_PENDING_CONFIRMATION" && r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "TRON 付款已核验，预付款已自动入账" : sideShiftStatusLabel(r.status) }}</div>
+                <div class="text-muted-foreground">{{ r.sideShiftStatus || "—" }}</div>
+                <div v-if="r.supplierCreditStatus" class="text-muted-foreground">MooGold 预付款：{{ sideShiftCreditStatusLabel(r.supplierCreditStatus) }}</div>
+                <div v-if="r.errorCode" class="max-w-[220px] break-words text-destructive">{{ r.errorCode }}</div>
+              </td>
+              <td>
+                <div class="font-semibold">{{ r.depositAmount || "—" }} {{ r.depositCoin || "—" }} / {{ r.depositNetwork || "—" }}</div>
+                <div v-if="r.depositTokenContractAddress" class="max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositTokenContractAddress }}</div>
+                <div v-if="r.walletTransferStatus" class="text-muted-foreground">钱包转账：{{ sideShiftTransferStatusLabel(r.walletTransferStatus) }}</div>
+                <div v-if="r.walletTransferHash" class="break-all font-mono">钱包 Tx: {{ r.walletTransferHash }}</div>
+                <div v-if="r.walletTransferFeeQuantity" class="text-muted-foreground">实际 Gas：{{ r.walletTransferFeeQuantity }} {{ r.walletTransferFeeAsset }} · {{ money(r.walletTransferFeeMyr || 0) }} MYR</div>
+                <div v-if="r.walletTransferErrorCode" class="max-w-[220px] break-all text-destructive">{{ r.walletTransferErrorCode }}</div>
+                <div class="mt-1 max-w-[220px] break-all font-mono text-muted-foreground">{{ r.depositAddress || "地址未返回" }}</div>
+                <Button v-if="r.depositAddress" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAddress)">复制 SideShift 存款地址</Button>
+                <Button v-if="r.depositAmount" size="sm" variant="ghost" class="mt-1 h-7 px-2" @click="copy(r.depositAmount)">复制精确金额</Button>
+                <div v-if="r.expiresAt" class="mt-1 text-muted-foreground">到期：{{ new Date(r.expiresAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</div>
+              </td>
+              <td>
+                <div class="font-semibold">{{ r.settleAmount || r.moogoldAmount }} USDT</div>
+                <div class="max-w-[220px] break-all font-mono text-muted-foreground">{{ r.moogoldPaymentAddress }}</div>
+              </td>
+              <td>
+                <div v-if="r.walletTransferHash">钱包转账: <span class="font-mono">{{ r.walletTransferHash }}</span></div>
+                <div v-if="r.depositHash">SideShift sweep: <span class="font-mono">{{ r.depositHash }}</span></div>
+                <div v-if="r.settleHash">TRON: <span class="font-mono">{{ r.settleHash }}</span></div>
+                <span v-if="!r.depositHash && !r.settleHash">—</span>
+              </td>
+              <td>
+                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED','BROADCAST_UNKNOWN'].includes(r.walletTransferStatus) && !r.walletTransferHash && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
+                  附加 MetaMask 交易 Hash
+                </Button>
+                <template v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'">
+                  <Button size="sm" variant="outline" :disabled="sideShiftConfirmingId === r.reloadId" @click="previewSideShiftCredit(r.reloadId)">
+                    {{ sideShiftConfirmingId === r.reloadId ? "读取中..." : r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "确认 MooGold 余额已同步" : "读取 MooGold 实时余额" }}
+                  </Button>
+                  <div v-if="sideShiftBalancePreviews[r.reloadId]" class="mt-2 space-y-1 rounded border p-2">
+                    <div>充值前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.beforeMinor / 100) }}</div>
+                    <div>当前余额：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.afterMinor / 100) }}</div>
+                    <div class="font-semibold">余额净增加：RM {{ money(sideShiftBalancePreviews[r.reloadId]!.creditedMinor / 100) }}</div>
+                    <p class="max-w-[260px] text-muted-foreground">注意：MooGold API 只返回当前 MYR 钱包余额，不提供单笔 Reload 回执。链上 TRON USDT 到账已独立核验时，供应商预付款已按到账时 BNM 汇率自动入账；此处只用于核对 MooGold 钱包余额是否同步。若链上付款尚未核验，余额净变化仍可能受期间采购、其他充值或人工调整影响，必须先核对供应商账户记录。</p>
+                    <Button size="sm" :disabled="sideShiftConfirmingId === r.reloadId" @click="confirmSideShiftCredit(r.reloadId)">{{ r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "确认余额同步（不会重复入账）" : "确认已核对的余额变化并记账" }}</Button>
+                  </div>
+                </template>
+                <span v-else-if="r.status === 'COMPLETED'" class="text-muted-foreground">已完成入账</span>
+                <span v-else-if="['EXPIRED','REFUNDED','REFUNDING','FAILED','MANUAL_REVIEW'].includes(r.status)" class="text-destructive">请检查 / 重新创建</span>
+                <span v-else class="text-muted-foreground">等待链上处理</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="text-xs text-muted-foreground">还没有 SideShift 充值记录。</p>
+    </section>
+
     <section class="rounded-xl border bg-card p-4 space-y-3">
-      <div class="flex flex-wrap items-end justify-between gap-2"><div><h2 class="text-base font-semibold">4. 流水历史</h2><p class="text-xs text-muted-foreground">最多显示最近 300 笔。完整历史可按日期导出 CSV。</p></div>
+      <div class="flex flex-wrap items-end justify-between gap-2"><div><h2 class="text-base font-semibold">5. 流水历史</h2><p class="text-xs text-muted-foreground">最多显示最近 300 笔。完整历史可按日期导出 CSV。</p></div>
         <div class="flex flex-wrap items-end gap-2"><div class="grid gap-1"><label class="text-xs">开始</label><Input v-model="exportStart" type="date" /></div><div class="grid gap-1"><label class="text-xs">结束</label><Input v-model="exportEnd" type="date" /></div><Button size="sm" variant="outline" :disabled="exporting" @click="exportCsv">{{ exporting ? "导出中..." : "导出 CSV" }}</Button></div>
       </div>
       <div class="overflow-x-auto">
@@ -152,8 +296,9 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy } from "@/server/supplier/sideshift.admin.telefunc";
 
-type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; balanceQuantity: string; balanceMyr: number };
+type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
 type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; realisedGainLossMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
@@ -172,6 +317,26 @@ const eventForm = reactive({
   txHash: "", counterpartyAddress: "", exchangeRateSource: "", evidenceRef: "", notes: "",
 });
 const reloadForm = reactive({ supplierAccountId: "", amountUsdt: "" });
+type SideShiftReloadRow = { reloadId:string; supplierAccountId:string; moogoldOrderId:string; moogoldPaymentAddress:string; moogoldAmount:string; walletCurrency:string; depositAssetAccountId:string|null; depositCoin:string|null; depositNetwork:string|null; depositTokenContractAddress:string|null; depositAssetDecimals:number|null; walletTransferHash:string|null; walletTransferStatus:string; walletTransferAttemptedAt:string|null; walletTransferErrorCode:string|null; walletTransferFeeQuantity:string|null; walletTransferFeeAsset:string|null; walletTransferFeeMyr:number|null; sourceAssetCostMyr:number|null; supplierCreditStatus:string; supplierCreditAttemptedAt:string|null; supplierCreditConfirmedAt:string|null; supplierCreditTxHash:string|null; shiftId:string|null; status:string; sideShiftStatus:string|null; depositAddress:string|null; depositAmount:string|null; settleAmount:string|null; rate:string|null; expiresAt:string|null; depositHash:string|null; settleHash:string|null; errorCode:string|null; createdAt:string; };
+const sideShiftRows = ref<SideShiftReloadRow[]>([]);
+const sideShiftConfigured = ref(false);
+const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
+const sideShiftConfirmingId = ref("");
+const sideShiftPolicySaving = ref(false);
+const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
+type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; requestedUsdt: string; createdAt: string; errorCode: string | null };
+const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
+const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
+const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
+const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
+  account.providerKey === "PAYMEGATE"
+  && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
+  && ["USDC", "USDT"].includes(account.assetSymbol.toUpperCase())
+  && account.network
+  && account.tokenContractAddress
+  && Number(account.balanceQuantity) > 0
+  && ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())
+));
 const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
 
@@ -200,8 +365,187 @@ async function load() {
     contraAccounts.value = (accountResult.items || []).filter((a: ContraAccount) => a.isActive !== false && a.accountType !== "DIGITAL_ASSET").map((a: ContraAccount) => ({ accountId: a.accountId, accountName: a.accountName, accountType: a.accountType }));
     moogoldAccounts.value = (suppliers.items || []).filter((a: { id: string; name: string; provider: string; enabled: boolean }) => a.provider === "moogold" && a.enabled).map((a: { id: string; name: string }) => ({ id: a.id, name: a.name }));
     if (!reloadForm.supplierAccountId && moogoldAccounts.value.length) reloadForm.supplierAccountId = moogoldAccounts.value[0]!.id;
+    if (!sideShiftForm.supplierAccountId && moogoldAccounts.value.length) sideShiftForm.supplierAccountId = moogoldAccounts.value[0]!.id;
+    if (!paymegateEvmAssetAccounts.value.length) sideShiftForm.sourceAssetAccountId = "";
+    else if (!sideShiftForm.sourceAssetAccountId || (sideShiftForm.sourceAssetAccountId !== "AUTO" && !paymegateEvmAssetAccounts.value.some((a) => a.accountId === sideShiftForm.sourceAssetAccountId))) sideShiftForm.sourceAssetAccountId = "AUTO";
+    await loadSideShiftReloads();
   } catch (e) { toast.error(userErrorMessage(e, "读取数字资产账本失败")); }
   finally { loading.value = false; }
+}
+
+async function loadSideShiftReloads() {
+  sideShiftLoading.value = true;
+  try {
+    const [result, policy] = await Promise.all([
+      runTelefunc(() => onGetSideShiftReloads()),
+      runTelefunc(() => onGetSideShiftAutoReloadPolicy()),
+    ]);
+    sideShiftConfigured.value = Boolean(result.configured);
+    sideShiftRows.value = (result.rows || []) as SideShiftReloadRow[];
+    autoReloadPolicy.enabled = Boolean(policy.enabled);
+    autoReloadPolicy.minimumBalanceMyr = Number(policy.minimumBalanceMinor || 0) / 100;
+    autoReloadPolicy.targetBalanceMyr = Number(policy.targetBalanceMinor || 0) / 100;
+    autoReloadPolicy.maxReloadMyr = Number(policy.maxReloadMinor || 0) / 100;
+    autoReloadPolicy.maxDailyReloadMyr = Number(policy.maxDailyReloadMinor || 0) / 100;
+    autoReloadPolicy.cooldownMinutes = Number(policy.cooldownMinutes || 1440);
+    autoReloadPolicy.maximumUsdtMyrRate = Number(policy.maximumUsdtMyrRate || 0);
+    unknownSupplierSubmissions.value = (policy.pendingSupplierSubmissions || []) as UnknownSupplierSubmission[];
+  } catch (e) {
+    toast.error(userErrorMessage(e, "读取 SideShift 充值记录失败"));
+  } finally {
+    sideShiftLoading.value = false;
+  }
+}
+
+async function resolveUnknownSupplierSubmission(claimId: string) {
+  const accepted = window.confirm("只有在你已登录 MooGold 后台，按订单时间和金额核对，确认没有创建对应充值订单时，才能释放此锁。若找得到订单，请不要继续。");
+  if (!accepted) return;
+  const confirmation = window.prompt("请输入 MOO_GOLD_ORDER_NOT_FOUND 以确认已核对 MooGold 订单历史：") || "";
+  const reason = window.prompt("请记录核对依据（至少 12 个字符，例如检查时间范围、订单列表及金额）：") || "";
+  try {
+    await runTelefunc(() => onResolveUnknownMooGoldReloadSubmission({ claimId, confirmation, reason }));
+    toast.success("已记录核对结果并解除该笔不确定请求锁");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "解除不确定充值锁失败"));
+  }
+}
+
+async function saveSideShiftAutoReloadPolicy() {
+  sideShiftPolicySaving.value = true;
+  try {
+    await runTelefunc(() => onSaveSideShiftAutoReloadPolicy({
+      enabled: autoReloadPolicy.enabled,
+      minimumBalanceMinor: Math.round(autoReloadPolicy.minimumBalanceMyr * 100),
+      targetBalanceMinor: Math.round(autoReloadPolicy.targetBalanceMyr * 100),
+      maxReloadMinor: Math.round(autoReloadPolicy.maxReloadMyr * 100),
+      maxDailyReloadMinor: Math.round(autoReloadPolicy.maxDailyReloadMyr * 100),
+      cooldownMinutes: Math.round(autoReloadPolicy.cooldownMinutes),
+      maximumUsdtMyrRate: autoReloadPolicy.maximumUsdtMyrRate,
+    }));
+    toast.success(autoReloadPolicy.enabled ? "自动补充策略已保存；Worker 将按 5 分钟周期检查" : "自动补充策略已关闭");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "保存自动补充策略失败"));
+  } finally {
+    sideShiftPolicySaving.value = false;
+  }
+}
+
+function sideShiftStatusLabel(status: string) {
+  return ({
+    WAITING_DEPOSIT: "等待存入",
+    PENDING: "待处理",
+    PROCESSING: "兑换处理中",
+    REVIEW: "人工审核",
+    SETTLING: "正在发送 USDT",
+    SETTLED_PENDING_CONFIRMATION: "兑换完成，待核对供应商余额",
+    RECONCILING: "正在记账核对",
+    COMPLETED: "供应商到账并已记账",
+    REFUNDING: "退款处理中",
+    REFUNDED: "已退款",
+    EXPIRED: "已过期",
+    FAILED: "创建失败",
+    MANUAL_REVIEW: "需要人工检查",
+  } as Record<string,string>)[status] || status;
+}
+
+async function createSideShiftReload() {
+  if (!sideShiftForm.supplierAccountId || !sideShiftForm.sourceAssetAccountId || !sideShiftForm.amountUsdt.trim()) {
+    toast.error("请选择 MooGold 账户、EVM 来源资产并填写目标 USDT 金额");
+    return;
+  }
+  sideShiftCreating.value = true;
+  try {
+    await runTelefunc(() => onCreateSideShiftMooGoldReload({ ...sideShiftForm }));
+    toast.success("SideShift 固定兑换订单已创建；系统已按实时固定报价选择来源资产路线");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "创建 SideShift 充值订单失败"));
+  } finally {
+    sideShiftCreating.value = false;
+  }
+}
+
+function sideShiftCreditStatusLabel(status: string) {
+  return ({
+    PENDING: "等待 TRON 链上付款核验",
+    VERIFYING: "正在核验 TRON 交易并记账",
+    PAYMENT_CONFIRMED: "链上已付款，预付款已自动入账；待余额同步",
+    BALANCE_CONFIRMED: "供应商余额已核对",
+  } as Record<string, string>)[status] || status;
+}
+
+function sideShiftTransferStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    NOT_SENT: "尚未发送",
+    MANUAL_REQUIRED: "需要 MetaMask 手动转账",
+    SIGNING: "Turnkey 正在签名",
+    BROADCAST: "已广播，等待链上确认",
+    CONFIRMED: "链上确认并已记 Gas",
+    FAILED: "自动签名失败，可手动发送",
+    REVERTED: "链上交易失败",
+    BROADCAST_UNKNOWN: "广播结果不确定，禁止重复发送",
+  };
+  return labels[status] || status;
+}
+
+async function attachSideShiftWalletTx(reloadId: string) {
+  const row = sideShiftRows.value.find((item) => item.reloadId === reloadId);
+  if (!row) return;
+  const txHash = window.prompt(
+    row.walletTransferStatus === "BROADCAST_UNKNOWN"
+      ? `不要再次发送资金。请先检查 MetaMask 活动记录或区块浏览器，找出这笔 ${row.depositAmount} ${row.depositCoin} 转账是否已经广播，再粘贴现有交易 Hash。系统会验证收款地址、合约和金额。`
+      : `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
+  );
+  if (!txHash) return;
+  try {
+    await runTelefunc(() => onAttachSideShiftWalletTransferHash({ reloadId, txHash: txHash.trim() }));
+    toast.success("已收到交易 Hash，正在独立核实链上转账和 Gas");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "附加交易 Hash 失败"));
+  }
+}
+
+async function previewSideShiftCredit(reloadId: string) {
+  sideShiftConfirmingId.value = reloadId;
+  try {
+    const result = await runTelefunc(() => onPreviewSideShiftSupplierCredit({ reloadId }));
+    sideShiftBalancePreviews.value = {
+      ...sideShiftBalancePreviews.value,
+      [reloadId]: { beforeMinor: result.beforeMinor, afterMinor: result.afterMinor, creditedMinor: result.creditedMinor, checkedAt: result.checkedAt },
+    };
+    toast.success(`已读取 MooGold 余额，净增加 RM ${money(result.creditedMyr)}`);
+  } catch (e) {
+    delete sideShiftBalancePreviews.value[reloadId];
+    toast.error(userErrorMessage(e, "读取 MooGold 实时余额失败"));
+  } finally { sideShiftConfirmingId.value = ""; }
+}
+
+async function confirmSideShiftCredit(reloadId: string) {
+  const preview = sideShiftBalancePreviews.value[reloadId];
+  if (!preview) { toast.error("请先读取 MooGold 实时余额"); return; }
+  const paymentAlreadyBooked = sideShiftRows.value.find((row) => row.reloadId === reloadId)?.supplierCreditStatus === "PAYMENT_CONFIRMED";
+  const confirmationText = paymentAlreadyBooked
+    ? "链上 TRON 付款和供应商预付款已自动核验入账。现在只确认 MooGold 钱包余额已同步，不会重复记账。"
+    : "系统会再次读取 MooGold 余额；核对净变化和供应商记录后，才会创建供应商预付款分录。";
+  if (!window.confirm(`确认 MooGold 余额由 RM ${money(preview.beforeMinor / 100)} 变为 RM ${money(preview.afterMinor / 100)}，净增加 RM ${money(preview.creditedMinor / 100)}？${confirmationText}`)) return;
+  sideShiftConfirmingId.value = reloadId;
+  try {
+    const result = await runTelefunc(() => onConfirmSideShiftSupplierCredit({ reloadId, expectedBalanceAfterMinor: preview.afterMinor }));
+    delete sideShiftBalancePreviews.value[reloadId];
+    toast.success(paymentAlreadyBooked
+      ? `已确认 MooGold 余额同步，预付款此前已自动入账（RM ${money(result.creditedMyr)}），不会重复记账`
+      : `MooGold 实际余额增加 RM ${money(result.creditedMyr)}，数字资产与供应商预付款已记账`);
+    await load();
+  } catch (e) {
+    delete sideShiftBalancePreviews.value[reloadId];
+    toast.error(userErrorMessage(e, "余额已变化或核对失败，请重新读取后再确认"));
+  } finally {
+    sideShiftConfirmingId.value = "";
+    await loadSideShiftReloads();
+  }
 }
 
 async function saveAccount() {

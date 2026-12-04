@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { test } from "bun:test";
+import { canRetryUnattemptedSideShiftFunding } from "../../server/supplier/sideshift-reload";
+
+const now = new Date("2026-12-03T14:00:00.000Z");
+
+test("SideShift retries only an unattempted MANUAL_REQUIRED transfer while the fixed quote is still valid", () => {
+  assert.equal(canRetryUnattemptedSideShiftFunding({
+    status: "WAITING_DEPOSIT",
+    walletTransferStatus: "MANUAL_REQUIRED",
+    walletTransferHash: null,
+    expiresAt: new Date(now.getTime() + 60_000),
+  }, now), true);
+  assert.equal(canRetryUnattemptedSideShiftFunding({
+    status: "WAITING_DEPOSIT",
+    walletTransferStatus: "MANUAL_REQUIRED",
+    walletTransferHash: null,
+    expiresAt: null,
+  }, now), false);
+});
+
+test("SideShift never auto-retries a transfer that may already have been signed, broadcast, or expired", () => {
+  const base = {
+    status: "WAITING_DEPOSIT",
+    walletTransferStatus: "MANUAL_REQUIRED",
+    walletTransferHash: null,
+    expiresAt: new Date(now.getTime() + 60_000),
+  };
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, walletTransferStatus: "BROADCAST_UNKNOWN" }, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, walletTransferStatus: "SIGNING" }, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, walletTransferHash: "0x" + "1".repeat(64) }, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, status: "SETTLED_PENDING_CONFIRMATION" }, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() + 30_000) }, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() - 1) }, now), false);
+});

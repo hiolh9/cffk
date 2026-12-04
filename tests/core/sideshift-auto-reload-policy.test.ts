@@ -1,0 +1,60 @@
+import assert from "node:assert/strict";
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { test } from "bun:test";
+import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+
+const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
+const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
+
+test("auto-reload is disabled unless explicitly enabled", () => {
+  assert.deepEqual(planSideShiftAutoReload({ ...base, policy: { ...policy, enabled: false } }), { eligible: false, reason: "DISABLED" });
+});
+
+test("plans only the capped gap to target and rounds USDT down", () => {
+  assert.deepEqual(planSideShiftAutoReload(base), { eligible: true, requestedMyrMinor: 25000, requestedUsdt: "59.52" });
+});
+
+test("daily remaining budget further caps the plan", () => {
+  assert.deepEqual(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 45000 }), { eligible: true, requestedMyrMinor: 5000, requestedUsdt: "11.90" });
+});
+
+test("refuses active claims, cooldown, and balances above threshold", () => {
+  assert.equal(planSideShiftAutoReload({ ...base, hasActiveClaim: true }).reason, "ACTIVE_CLAIM_EXISTS");
+  assert.equal(planSideShiftAutoReload({ ...base, lastClaimAt: base.now - 30 * 60_000 }).reason, "COOLDOWN_ACTIVE");
+  assert.equal(planSideShiftAutoReload({ ...base, currentBalanceMinor: 10000 }).reason, "BALANCE_ABOVE_THRESHOLD");
+});
+
+test("refuses exhausted daily budget and invalid FX ceiling", () => {
+  assert.equal(planSideShiftAutoReload({ ...base, dailyCommittedMinor: 50000 }).reason, "DAILY_LIMIT_REACHED");
+  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, maximumUsdtMyrRate: null }), /POLICY_INVALID/);
+});
+
+
+test("refuses an automatic top-up smaller than one USDT", () => {
+  const tinyPolicy = { ...policy, minimumBalanceMinor: 1, targetBalanceMinor: 2, maxReloadMinor: 1, maxDailyReloadMinor: 1 };
+  assert.equal(planSideShiftAutoReload({ ...base, policy: tinyPolicy, currentBalanceMinor: 0 }).reason, "USDT_AMOUNT_BELOW_MINIMUM");
+});
+
+
+test("requires a positive minimum balance threshold when enabled", () => {
+  assert.throws(() => validateSideShiftAutoReloadPolicy({ ...policy, minimumBalanceMinor: 0 }), /POLICY_INVALID/);
+});
+
+test("refuses an automatic top-up smaller than one USDT", () => {
+  const tinyPolicy = { ...policy, minimumBalanceMinor: 1, targetBalanceMinor: 2, maxReloadMinor: 1, maxDailyReloadMinor: 1 };
+  assert.equal(planSideShiftAutoReload({ ...base, policy: tinyPolicy, currentBalanceMinor: 0 }).reason, "USDT_AMOUNT_BELOW_MINIMUM");
+});
+
+test("accepts only public IPv4 and global-unicast IPv6 addresses for scheduled SideShift user IP", () => {
+  assert.equal(isPublicIpAddress("2600:1900:4040:11ff::"), true);
+  assert.equal(isPublicIpAddress("8.8.8.8"), true);
+  assert.equal(isPublicIpAddress("192.168.1.10"), false);
+  assert.equal(isPublicIpAddress("127.0.0.1"), false);
+  assert.equal(isPublicIpAddress("fe80::1"), false);
+});
+
+test("an uncertain MooGold supplier submission remains an active reload lock", () => {
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("SUPPLIER_SUBMISSION_UNKNOWN"));
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("MANUAL_CREATING"));
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("BROADCAST_UNKNOWN"));
+});

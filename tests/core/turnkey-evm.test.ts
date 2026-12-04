@@ -1,0 +1,105 @@
+import assert from "node:assert/strict";
+// @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
+import { test } from "bun:test";
+import {
+  encodeErc20TransferCalldata,
+  encodeUnsignedEip155Transaction,
+  getTurnkeyEvmConfig,
+  signEvmTransactionWithTurnkey,
+} from "../../server/supplier/turnkey-evm";
+
+const wallet = "0x1111111111111111111111111111111111111111";
+const recipient = "0x2222222222222222222222222222222222222222";
+
+test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
+  assert.equal(
+    encodeErc20TransferCalldata(recipient, 1_234_567n),
+    `0xa9059cbb${recipient.slice(2).toLowerCase().padStart(64, "0")}${"0".repeat(64 - "12d687".length)}12d687`,
+  );
+});
+
+test("EIP-155 unsigned transaction builder keeps exact chain, nonce, gas, token contract and calldata", () => {
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce: 3n,
+    gasPrice: 2_000_000_000n,
+    gasLimit: 75_000n,
+    to: "0x3333333333333333333333333333333333333333",
+    value: 0n,
+    data: encodeErc20TransferCalldata(recipient, 1_000_000n),
+    chainId: 8453n,
+  });
+  assert.match(unsigned, /^0x[0-9a-f]+$/);
+  assert.ok(unsigned.length > 200);
+  assert.ok(unsigned.endsWith("8221058080"), "EIP-155 signing payload ends with RLP(chainId), empty r and empty s");
+});
+
+test("Turnkey signer refuses incomplete or mismatched EVM wallet configuration", () => {
+  assert.equal(getTurnkeyEvmConfig({}, wallet), null);
+  assert.throws(() => getTurnkeyEvmConfig({
+    TURNKEY_API_PUBLIC_KEY: "02".padEnd(66, "0"),
+    TURNKEY_API_PRIVATE_KEY: "1".padStart(64, "0"),
+    TURNKEY_ORGANIZATION_ID: "org-1",
+    TURNKEY_SIGN_WITH: recipient,
+  }, wallet), /TURNKEY_EVM_CONFIGURATION_INVALID/);
+  assert.throws(() => getTurnkeyEvmConfig({
+    TURNKEY_API_PUBLIC_KEY: "02".padEnd(66, "0"),
+    TURNKEY_API_PRIVATE_KEY: "1".padStart(64, "0"),
+    TURNKEY_ORGANIZATION_ID: "org-1",
+    TURNKEY_SIGN_WITH: wallet,
+    TURNKEY_API_URL: "http://localhost",
+  }, wallet), /TURNKEY_EVM_API_URL_INVALID/);
+});
+
+function base64UrlToHex(value: string) {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+  return [...atob(padded)].map((char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+}
+
+test("Turnkey API key stamps and signs using an isolated ECDSA API key, then returns the completed signed transaction", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  assert.equal(publicKey.length, 65);
+  const prefix = (publicKey[64]! & 1) === 1 ? "03" : "02";
+  const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const privateHex = base64UrlToHex(privateJwk.d!);
+  const config = getTurnkeyEvmConfig({
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: privateHex,
+    TURNKEY_ORGANIZATION_ID: "org-test",
+    TURNKEY_SIGN_WITH: wallet,
+  }, wallet)!;
+
+  let requestBody: Record<string, unknown> | null = null;
+  let stampHeader = "";
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    requestBody = JSON.parse(String(init?.body));
+    stampHeader = new Headers(init?.headers).get("x-stamp") || "";
+    return new Response(JSON.stringify({
+      activity: {
+        id: "activity-1",
+        status: "ACTIVITY_STATUS_COMPLETED",
+        result: { signTransactionResult: { signedTransaction: "f86c018504a817c800825208943333333333333333333333333333333333333333808025a0" + "1".repeat(64) + "a0" + "2".repeat(64) } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const signed = await signEvmTransactionWithTurnkey(config, "ec808080808080018080");
+    assert.ok(signed.startsWith("0xf86c"));
+    assert.equal(requestBody?.type, "ACTIVITY_TYPE_SIGN_TRANSACTION_V2");
+    assert.equal(requestBody?.organizationId, "org-test");
+    assert.equal((requestBody?.parameters as Record<string, unknown>).signWith, wallet);
+    assert.equal((requestBody?.parameters as Record<string, unknown>).unsignedTransaction, "ec808080808080018080");
+    assert.ok(stampHeader.length > 40);
+    const stamp = JSON.parse(atob(stampHeader.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((stampHeader.length + 3) % 4))) as { publicKey: string; scheme: string; signature: string };
+    assert.equal(stamp.publicKey, compressed);
+    assert.equal(stamp.scheme, "SIGNATURE_SCHEME_TK_API_P256");
+    assert.match(stamp.signature, /^[0-9a-f]+$/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

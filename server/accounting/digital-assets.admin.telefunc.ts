@@ -39,6 +39,7 @@ export const onCreateDigitalAssetAccount = telefuncAction(async (input: {
   assetSymbol: string;
   network: string;
   walletAddress?: string;
+  tokenContractAddress?: string;
   notes?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
@@ -50,6 +51,7 @@ export const onCreateDigitalAssetAccount = telefuncAction(async (input: {
       assetSymbol: String(input?.assetSymbol ?? ""),
       network: String(input?.network ?? ""),
       walletAddress: input?.walletAddress,
+      tokenContractAddress: input?.tokenContractAddress,
       notes: input?.notes,
       createdBy: adminUserId,
     });
@@ -74,6 +76,8 @@ export const onCreateDigitalAssetEvent = telefuncAction(async (input: {
   counterAccountId?: string | null;
   quantity: string;
   outputQuantity?: string | null;
+  outputAssetSymbol?: string | null;
+  outputNetwork?: string | null;
   outputValueMyr?: number;
   counterValueMyr?: number;
   assetSymbol?: string;
@@ -100,6 +104,8 @@ export const onCreateDigitalAssetEvent = telefuncAction(async (input: {
     counterAccountId: input.counterAccountId ?? null,
     quantity: String(input.quantity ?? ""),
     outputQuantity: input.outputQuantity ?? null,
+    outputAssetSymbol: input.outputAssetSymbol ?? null,
+    outputNetwork: input.outputNetwork ?? null,
     outputValueMyr: Number(input.outputValueMyr ?? 0),
     counterValueMyr: Number(input.counterValueMyr ?? 0),
     assetSymbol: input.assetSymbol,
