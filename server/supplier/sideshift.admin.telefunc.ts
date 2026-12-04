@@ -373,11 +373,20 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     reload = await adapter.reloadBalance(amountUsdt);
   } catch (cause) {
+    const errorCode = cause instanceof Error ? cause.message.slice(0, 240) : "MOOGOLD_RELOAD_CREATE_RESULT_UNKNOWN";
     await db.update(sideShiftAutoReloadClaim).set({
       status: "SUPPLIER_SUBMISSION_UNKNOWN",
-      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "MOOGOLD_RELOAD_CREATE_RESULT_UNKNOWN",
+      errorCode,
       updatedAt: new Date(),
     }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "SIDESHIFT_MOOGOLD_RELOAD_SUBMISSION_UNKNOWN",
+      entityType: "sideShiftAutoReloadClaim",
+      entityId: manualClaimId,
+      after: { status: "SUPPLIER_SUBMISSION_UNKNOWN", errorCode },
+      note: "MooGold reload API outcome is uncertain. Claim remains locked until an administrator checks supplier order history.",
+    });
     throw cause;
   }
   const reloadId = `SSR-${crypto.randomUUID()}`;
