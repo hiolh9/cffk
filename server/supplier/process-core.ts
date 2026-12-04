@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createDrizzleDb } from "@/database/drizzle";
+import { sideShiftAutoReloadPolicy } from "@/database/drizzle/schema-sideshift";
 import {
   order,
   orderDelivery,
@@ -19,7 +20,8 @@ import { applySupplierCostToOrder } from "@/server/order/cogs";
 import { getSiteSettings } from "@/server/site/public-settings";
 import { isSupplierAccountFailureCode } from "./error";
 import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
-import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
+import { getMooGoldAutoFundingShortfall, getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
+import { processSideShiftAutoMooGoldReload } from "./sideshift-auto-reload";
 
 const RETRY_DELAY_MS = 5 * 60 * 1000;
 const DEFAULT_MAX_AUTOMATIC_ATTEMPTS = 5;
@@ -544,6 +546,7 @@ try {
   }
 
   let submitRequestStarted = false;
+  let autoFundingRequiredBalanceMinor: number | null = null;
   try {
     let result: Awaited<ReturnType<typeof adapter.submitOrder>>;
     let purchaseContext = fallbackPurchaseContext;
@@ -617,7 +620,29 @@ try {
         bindingMaxCostMinor: sourceBinding.maxCostMinor,
         accountMaxOrderCostMinor: account.maxOrderCostMinor,
       });
-      if (coverageFailure) throw new Error(coverageFailure.toLowerCase());
+      if (coverageFailure) {
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold") {
+          const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
+            .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+          const shortfall = getMooGoldAutoFundingShortfall({
+            provider: account.provider,
+            coverageFailure,
+            balanceMinor: connection.balance.amountMinor,
+            reserveBalanceMinor: account.reserveBalanceMinor,
+            totalCostMinor,
+            accountCurrency: account.currency,
+            balanceCurrency: connection.balance.currency,
+            policy: autoReloadPolicy ?? null,
+          });
+          if (shortfall) {
+            const requiredBalance = BigInt(totalCostMinor) + BigInt(account.reserveBalanceMinor);
+            if (requiredBalance <= BigInt(Number.MAX_SAFE_INTEGER)) {
+              autoFundingRequiredBalanceMinor = Number(requiredBalance);
+            }
+          }
+        }
+        throw new Error(coverageFailure.toLowerCase());
+      }
 
       totalCostForCogs = totalCostMinor;
       currencyForCogs = account.currency;
@@ -726,6 +751,37 @@ try {
     }
     if (submitRequestStarted || task.upstreamOrderId) {
       return failTask(database, db, task.id, code, false);
+    }
+    if (code === "supplier_balance_insufficient"
+      && account.provider === "moogold"
+      && autoFundingRequiredBalanceMinor !== null
+      && task.state === "pending") {
+      let reloadOutcome = "not-attempted";
+      try {
+        const reload = await processSideShiftAutoMooGoldReload(
+          database,
+          runtime,
+          new Date(),
+          autoFundingRequiredBalanceMinor,
+        );
+        reloadOutcome = reload.triggered > 0
+          ? "triggered:" + (reload.transferStatus ?? "unknown")
+          : "skipped:" + (reload.skipped ?? "unknown");
+      } catch (reloadCause) {
+        reloadOutcome = "error:" + errorCode(reloadCause);
+      }
+      await db.update(supplierOrder).set({
+        state: "pending",
+        nextRetryAt: new Date(Date.now() + 60_000),
+        lastErrorCode: "supplier_balance_insufficient_auto_funding_pending",
+        lastErrorMessage: reloadOutcome.slice(0, 500),
+        updatedAt: new Date(),
+      }).where(and(
+        eq(supplierOrder.id, task.id),
+        eq(supplierOrder.state, "pending"),
+        isNull(supplierOrder.upstreamOrderId),
+      ));
+      return { status: "pending" as const, errorCode: "supplier_balance_insufficient_auto_funding_pending" };
     }
     if (isBusinessQuoteFailure(code)) {
       return failTask(database, db, task.id, code, true);
