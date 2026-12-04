@@ -3,7 +3,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
-import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
+import { reconcileSideShiftMooGoldBalanceDelta, reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
@@ -55,7 +55,7 @@ export async function processPendingSideShiftReloads(
         inArray(sideShiftSupplierReload.status, [...POLLABLE]),
         or(
           ne(sideShiftSupplierReload.status, "SETTLED_PENDING_CONFIRMATION"),
-          inArray(sideShiftSupplierReload.supplierCreditStatus, ["PENDING", "VERIFYING"]),
+          inArray(sideShiftSupplierReload.supplierCreditStatus, ["PENDING", "VERIFYING", "PAYMENT_CONFIRMED"]),
         ),
       ),
       eq(sideShiftSupplierReload.walletTransferStatus, "BROADCAST"),
@@ -94,10 +94,13 @@ export async function processPendingSideShiftReloads(
             .where(eq(sideShiftAutoReloadClaim.reloadId, row.reloadId));
         }
 
-        if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING"].includes(row.supplierCreditStatus)) {
+        if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING", "PAYMENT_CONFIRMED"].includes(row.supplierCreditStatus)) {
           try {
             const credit = await reconcileSideShiftMooGoldOnchainCredit(database, runtime, row.reloadId, now);
             if (credit.status === "PAYMENT_CONFIRMED" && !("alreadyConfirmed" in credit && credit.alreadyConfirmed)) supplierPaymentsConfirmed += 1;
+            if (credit.status === "PAYMENT_CONFIRMED" || row.supplierCreditStatus === "PAYMENT_CONFIRMED") {
+              await reconcileSideShiftMooGoldBalanceDelta(database, row.reloadId, now);
+            }
           } catch (cause) {
             failed += 1;
             console.error("sideshift-moogold-onchain-credit-reconciliation", {
