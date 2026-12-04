@@ -123,11 +123,12 @@ test("SideShift ranks stablecoin and native coin routes by estimated USD value, 
       { coin: "USDT", networks: ["tron"], settleVariableOnly: false, settleOffline: false },
     ]);
     if (url.pathname === "/api/v2/quotes") {
-      const isBnb = body.depositNetwork === "bsc";
+      const depositNetwork = body?.depositNetwork ?? "";
+      const isBnb = depositNetwork === "bsc";
       return jsonResponse({
         id: isBnb ? "quote-bnb" : "quote-usdc",
         depositCoin: isBnb ? "BNB" : "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-        depositNetwork: body.depositNetwork,
+        depositNetwork,
         settleCoin: "USDT",
         settleNetwork: "tron",
         depositAmount: isBnb ? "0.2" : "110",
