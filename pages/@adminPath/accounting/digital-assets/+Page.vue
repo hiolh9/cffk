@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账的白名单 USDC/USDT 资产与 SideShift 固定报价。Turnkey 自动签名仅支持 Base USDC；若选中其他网络或 USDT，订单会保留为 MetaMask 手动转账。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账、且已加入 Worker/Turnkey 双重白名单的 USDC/USDT 资产与 SideShift 固定报价。默认只有 Base USDC 可自动签名；其他网络/代币须先配置对应 Turnkey 策略及 Worker 白名单。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -169,7 +169,7 @@
           <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
-        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动签名仅限 Base USDC；启用自动补充前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有足够 Base USDC / Base ETH 时不会创建自动充值。</p>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动补充会从已配置 Turnkey 策略的白名单 USDC/USDT 来源中选择；每条来源链都必须有对应原生 Gas。启用前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有可用白名单资产/Gas 时不会创建自动充值。</p>
         <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
         <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
           <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
@@ -188,13 +188,13 @@
         <div class="grid gap-1">
           <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
           <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
-            <option value="AUTO">自动选择固定报价路线（自动签名仅限 Base USDC）</option>
+            <option value="AUTO">自动选择已配置白名单的固定报价路线</option>
             <option value="">选择已到账资产</option>
             <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
               {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
             </option>
           </select>
-          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较可用的 USDC / USDT 固定报价路线；自动签名仅限 Base USDC，其他路线须手动转账。</p>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较当前已入账 USDC / USDT 的固定报价路线；只有 Worker 白名单与 Turnkey 策略均允许的来源才能自动签名。</p>
           <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
         </div>
         <div class="grid gap-1">
