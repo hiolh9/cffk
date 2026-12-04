@@ -67,7 +67,34 @@ Turnkey secrets:
 
 Before enabling, create a dedicated Turnkey wallet and restricted API identity. Turnkey's current EVM policy parser exposes the transaction sender, recipient, native value, chain ID, gas fields and calldata. When a matching Smart Contract Interface (ABI) is uploaded for an ERC-20 token contract, it also exposes the function name/signature and named arguments such as the transfer recipient and token amount. These are useful independent limits and should be used.
 
-For every stablecoin contract you intend to automate, add a Smart Contract Interface in Turnkey → Security → Smart Contract Interfaces for that exact token contract on that chain. A minimal ERC-20 `transfer(address to,uint256 amount)` ABI is sufficient for decoding the method and its two arguments. Then create a matching allow policy restricted to the signing API identity, exact wallet, chain ID, token contract, `transfer` function/signature, and a conservative maximum token amount. The policy can also compare the decoded `to` argument to a fixed recipient or static recipient allowlist. For native transfers, use a separate policy restricted to the wallet, chain ID, a maximum `eth.tx.value`, an acceptable gas ceiling, and empty calldata (`eth.tx.data == '0x'`).
+For every stablecoin contract you intend to automate, add a Smart Contract Interface in Turnkey → Security → Smart Contract Interfaces for that exact token contract on that chain. The interface can use this minimal ERC-20 ABI (the input names become the names referenced in policy conditions):
+```json
+[
+  {
+    "type": "function",
+    "name": "transfer",
+    "inputs": [
+      { "name": "to", "type": "address" },
+      { "name": "amount", "type": "uint256" }
+    ],
+    "outputs": [{ "name": "", "type": "bool" }],
+    "stateMutability": "nonpayable"
+  }
+]
+```
+Create a policy for the exact API identity, signing wallet, EVM chain ID and token contract, and require the ERC-20 `transfer` function/signature plus a conservative maximum `amount`. Example only: if the uploaded interface above is used for Base USDC, a policy condition could be:
+```text
+activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' &&
+eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' &&
+eth.tx.chain_id == 8453 &&
+eth.tx.to == '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' &&
+eth.tx.function_name == 'transfer' &&
+eth.tx.function_signature == '0xa9059cbb' &&
+eth.tx.contract_call_args['amount'] <= 500000000
+```
+The example caps the token amount at 500 USDC (6 decimals); choose a lower operational cap if appropriate and use the correct base-unit cap for each token's decimals. The policy can also compare `eth.tx.contract_call_args['to']` to a fixed recipient or static recipient allowlist. For native transfers, use a separate policy restricted to the wallet, chain ID, a maximum `eth.tx.value`, an acceptable gas ceiling, and empty calldata (`eth.tx.data == '0x'`).
+
+Turnkey evaluates all applicable policies: any applicable DENY wins, and otherwise at least one applicable ALLOW is required. Review the two existing Active policies in the Sparkpay organization to ensure that neither is a broader signing ALLOW that would bypass the intended contract/chain/amount restrictions. Do not assume that adding one constrained ALLOW makes a previously broad ALLOW restrictive.
 
 Important limitation for this integration: SideShift generates a new, per-reload deposit address, so a static Turnkey policy cannot know the next exact recipient before the quote exists. The current Worker therefore verifies the exact dynamic destination and quoted amount against the live fixed-shift details before signing. Turnkey can still independently enforce the token contract/chain/function and maximum amount (after ABI upload), or the native chain/maximum value/empty calldata. The acknowledgement flag accepts only the remaining dynamic-recipient trust boundary; it does not create, inspect, or enforce Turnkey policies. The Worker allowlists do not create or inspect Smart Contract Interfaces or policies, and adding an asset to a Worker allowlist without its matching Turnkey policy is insufficient. If you need Turnkey to independently pin every exact destination with no Worker-level dynamic-recipient trust, automatic signing must remain disabled unless a separately approved per-quote policy workflow is deployed. Never place a MetaMask seed phrase or private key in Worker secrets.
 
