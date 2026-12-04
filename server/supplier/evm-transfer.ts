@@ -207,10 +207,30 @@ export function isTurnkeyEvmAssetAllowed(
 }
 
 
+/** Complete stablecoin signing universe currently known to the Paymegate EVM registry.
+ * This is configuration guidance only; these assets are NOT enabled by default.
+ */
+export function getSupportedTurnkeyEvmAutomationAssets(): TurnkeyEvmAutomationAsset[] {
+  return PAYMEGATE_EVM_CHAINS.flatMap((chain) => chain.stablecoins.map((token) => ({
+    network: chain.network,
+    assetSymbol: token.symbol,
+    tokenContractAddress: token.contract.toLowerCase(),
+  })));
+}
+
 export type TurnkeyEvmNativeAutomationAsset = {
   network: string;
   assetSymbol: string;
 };
+
+/** Complete native-coin signing universe currently known to the Paymegate EVM registry.
+ * This is configuration guidance only; native-coin signing remains disabled by default.
+ */
+export function getSupportedTurnkeyEvmNativeAutomationAssets(): TurnkeyEvmNativeAutomationAsset[] {
+  return PAYMEGATE_EVM_CHAINS.flatMap((chain) =>
+    chain.nativeAsset ? [{ network: chain.network, assetSymbol: chain.nativeAsset.symbol }] : [],
+  );
+}
 
 /** Native-coin signing is separately allow-listed and disabled by default. */
 export function getTurnkeyEvmNativeAutomationAssets(runtime: Record<string, unknown>): TurnkeyEvmNativeAutomationAsset[] {
@@ -418,6 +438,7 @@ export async function submitSideShiftEvmDeposit(
     eq(acctAccount.accountId, reload.depositAssetAccountId),
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
     eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
     eq(acctAccount.isActive, true),
   )).limit(1);
   if (!assetAccount || assetAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
@@ -491,6 +512,8 @@ export async function submitSideShiftEvmDeposit(
   } else {
     const gasAccounts = await db.select().from(acctAccount).where(and(
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.assetSymbol, native.symbol),
       eq(acctAccount.network, chain.network),
       eq(acctAccount.isActive, true),
@@ -699,6 +722,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
       eq(acctAccount.accountId, reload.depositAssetAccountId),
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
       eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.isActive, true),
     )).limit(1);
     if (
@@ -712,6 +736,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
     const gasAccounts = await db.select().from(acctAccount).where(and(
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
       eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.assetSymbol, native.symbol),
       eq(acctAccount.network, resolved.chain.network),
       eq(acctAccount.isActive, true),

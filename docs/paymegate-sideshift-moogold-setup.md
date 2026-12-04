@@ -24,6 +24,12 @@ EVM payout receipts are not booked immediately after inclusion in a block. The r
 **Unknown MooGold submission safety:** before sending either an automatic or manual `reloadBalance` request, the system moves the shared supplier claim to `SUPPLIER_SUBMISSION_UNKNOWN`. It does not expire or release this claim automatically. If the worker times out or stops before persisting the MooGold order ID, the claim remains blocking so a retry cannot create a second supplier reload. An administrator must inspect MooGold order/history and resolve the uncertainty before another reload is attempted. A transport timeout is not proof that MooGold rejected the request.
 - `SIDESHIFT_AUTOMATION_USER_IP`: stable public IPv4/IPv6 address sent in SideShift's `x-user-ip` header for scheduled reload creation. Use a real public IP you control (for example, the public IP of your GCP VM); do not use a private/LAN address.
 
+### Wallet ownership, accounting account and Paymegate channel
+
+The EVM address is Sparkpay's Turnkey-controlled wallet. Paymegate is only the customer payout channel configured to send funds to that address; it is not the wallet custodian and does not hold the Turnkey signing key. In the Digital Assets page, `custodianKey=TURNKEY` identifies the wallet/signing custodian, while `providerKey=PAYMEGATE` identifies the receipt/reconciliation channel. These fields must not be treated as the same thing.
+
+Create one accounting sub-account for each asset on each network. The same EVM address can be used across the supported EVM chains, but Ethereum USDC, Base USDC and Base ETH remain separate ledger accounts. The Base ETH account records the native gas asset; it is not a second wallet. For ERC-20 accounts, record the exact token contract; leave the contract blank only for native coins. Migration `0047_digital_asset_custodian.sql` adds the separate custodian field and backfills legacy account rows.
+
 ## 2. First-stage operation: manual wallet transfer
 
 1. Configure Paymegate Custom EVM payout and record the exact payout wallet address.
@@ -47,22 +53,58 @@ Turnkey secrets:
 - `TURNKEY_ORGANIZATION_ID`: Turnkey organization ID.
 - `TURNKEY_SIGN_WITH`: exact wallet address to sign with; it must equal `PAYMEGATE_EVM_PAYOUT_ADDRESS`.
 - `TURNKEY_API_URL`: optional HTTPS API origin; defaults to `https://api.turnkey.com`.
-- `SIDESHIFT_TURNKEY_EVM_ASSETS`: JSON array of exact EVM stablecoin sources that the Worker is allowed to quote and sign. Each entry has `network`, `assetSymbol` and `tokenContractAddress`. If omitted, the backward-compatible default is Base USDC only. Example to add Ethereum USDT and BSC USDT after creating and testing their Turnkey policies:
+- `SIDESHIFT_TURNKEY_EVM_ASSETS`: JSON array of exact EVM stablecoin sources that the Worker is allowed to quote and sign. This deployment supports 14 registry entries: USDC and USDT on Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain. The following is the complete Worker allowlist configuration:
 ```json
 [
-  { "network": "BASE", "assetSymbol": "USDC", "tokenContractAddress": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+  { "network": "ETHEREUM", "assetSymbol": "USDC", "tokenContractAddress": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" },
   { "network": "ETHEREUM", "assetSymbol": "USDT", "tokenContractAddress": "0xdac17f958d2ee523a2206206994597c13d831ec7" },
-  { "network": "BSC", "assetSymbol": "USDT", "tokenContractAddress": "0x55d398326f99059ff775485246999027b3197955" }
+  { "network": "BASE", "assetSymbol": "USDC", "tokenContractAddress": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+  { "network": "BASE", "assetSymbol": "USDT", "tokenContractAddress": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2" },
+  { "network": "ARBITRUM", "assetSymbol": "USDC", "tokenContractAddress": "0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+  { "network": "ARBITRUM", "assetSymbol": "USDT", "tokenContractAddress": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" },
+  { "network": "OPTIMISM", "assetSymbol": "USDC", "tokenContractAddress": "0x0b2c639c533813f4aa9d7837caf62653d097ff85" },
+  { "network": "OPTIMISM", "assetSymbol": "USDT", "tokenContractAddress": "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58" },
+  { "network": "POLYGON", "assetSymbol": "USDC", "tokenContractAddress": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359" },
+  { "network": "POLYGON", "assetSymbol": "USDT", "tokenContractAddress": "0xc2132d05d31c914a87c6611c10748aeb04b58e8f" },
+  { "network": "BSC", "assetSymbol": "USDC", "tokenContractAddress": "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d" },
+  { "network": "BSC", "assetSymbol": "USDT", "tokenContractAddress": "0x55d398326f99059ff775485246999027b3197955" },
+  { "network": "AVALANCHE", "assetSymbol": "USDC", "tokenContractAddress": "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e" },
+  { "network": "AVALANCHE", "assetSymbol": "USDT", "tokenContractAddress": "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7" }
 ]
 ```
-  Do not add an entry until its exact chain/token policy is Active in Turnkey and the no-broadcast preflight succeeds for that pair. The Worker validates the contract against the hard-coded Paymegate asset registry and current chain ID. The maximum list size is 14 stablecoins (USDC/USDT across seven networks). Set the value to `[]` to explicitly disable all stablecoin signing sources; leaving the variable unset keeps the backward-compatible Base USDC default.
-- `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS`: separate JSON array of native source assets. Each entry has `network` and `assetSymbol`, with no token contract. It defaults to an empty list (native automatic signing disabled). Example to add BNB only after configuring and testing the BSC native-transfer policy:
+  **Important:** this JSON only grants the Worker permission to consider these assets. It does not create or approve Turnkey policies. Do not apply the complete list until each contract has its own Active Turnkey policy, matching ERC-20 ABI, amount limit and successful no-broadcast preflight. If any pair is not configured in Turnkey, leave it out. Set `[]` to disable all stablecoin signing sources. Leaving this variable unset keeps the backward-compatible Base USDC-only default.
+
+- `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS`: separate JSON array for native source assets. The registry supports these seven chain-native assets:
 ```json
 [
-  { "network": "BSC", "assetSymbol": "BNB" }
+  { "network": "ETHEREUM", "assetSymbol": "ETH" },
+  { "network": "BASE", "assetSymbol": "ETH" },
+  { "network": "ARBITRUM", "assetSymbol": "ETH" },
+  { "network": "OPTIMISM", "assetSymbol": "ETH" },
+  { "network": "POLYGON", "assetSymbol": "POL" },
+  { "network": "BSC", "assetSymbol": "BNB" },
+  { "network": "AVALANCHE", "assetSymbol": "AVAX" }
 ]
 ```
-  The Worker validates the native symbol against the exact network registry. This setting must not contain a token or a native asset belonging to another chain. Set it to `[]` (or leave it unset) to keep all native-coin signing sources disabled.
+  **Native signing is still disabled by default.** Add an entry only after the corresponding chain-specific native-transfer Turnkey policy has been reviewed and its no-broadcast preflight succeeds. Native transfers require a separate policy limiting wallet, chain ID, maximum `eth.tx.value`, gas and empty calldata, plus the Worker-verified dynamic SideShift recipient boundary. Keep this variable as `[]` until those controls are in place. These seven entries describe the supported registry, not blanket permission to sign.
+### Turnkey policy matrix for the complete registry
+
+If you intend to enable every registry entry, prepare **21 separate constrained signing policies**: one for each of the 14 ERC-20 token/network pairs and one for each of the 7 native-coin/network pairs. For ERC-20, upload the transfer ABI against the exact token contract and create a policy that binds the API-only user, wallet, chain ID, token contract, `transfer` selector and a maximum `amount`. For native coins, create a separate policy bound to the API-only user, wallet, chain ID, maximum `eth.tx.value`, gas ceiling and empty calldata.
+
+| Network | EVM Chain ID | USDC / USDT decimals | Native asset |
+|---|---:|---:|---|
+| Ethereum | 1 | 6 / 6 | ETH |
+| Base | 8453 | 6 / 6 | ETH |
+| Arbitrum One | 42161 | 6 / 6 | ETH |
+| Optimism | 10 | 6 / 6 | ETH |
+| Polygon PoS | 137 | 6 / 6 | POL |
+| BNB Smart Chain | 56 | 18 / 18 | BNB |
+| Avalanche C-Chain | 43114 | 6 / 6 | AVAX |
+
+For a 500-token ERC-20 example cap, the ABI-decoded `amount` condition uses `500000000` for a 6-decimal token, and `500000000000000000000` for an 18-decimal token. These are examples, not recommended business limits; choose a maximum that is no higher than your approved per-reload risk. Native-coin limits are denominated in wei and must be chosen separately for each chain and coin.
+
+Do not make one generic ALLOW policy for every EVM chain or every contract. The Turnkey evaluator checks all applicable policies; remove or narrow any older broad ALLOW policy that could override the restrictions you intend. The Worker allowlist and the Turnkey policies are two independent gates, and both must permit the exact asset before automatic signing can proceed.
+
 - Route selection: SideShift fixed-quote deposit amounts are compared by estimated USD value, not by raw token quantity. USDC/USDT are estimated at USD 1 per unit; native assets use the live Binance spot ticker for their chain's native asset. If a native-asset price cannot be retrieved, that candidate is excluded from automatic selection. This is a route-ranking estimate, not a guarantee of the lowest effective MYR cost.
 
 Before enabling, create a dedicated Turnkey wallet and restricted API identity. Turnkey's current EVM policy parser exposes the transaction sender, recipient, native value, chain ID, gas fields and calldata. When a matching Smart Contract Interface (ABI) is uploaded for an ERC-20 token contract, it also exposes the function name/signature and named arguments such as the transfer recipient and token amount. These are useful independent limits and should be used.

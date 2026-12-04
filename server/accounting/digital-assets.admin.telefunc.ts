@@ -36,6 +36,7 @@ export const onGetDigitalAssetLedger = telefuncAction(async () => {
 export const onCreateDigitalAssetAccount = telefuncAction(async (input: {
   accountName: string;
   providerKey: string;
+  custodianKey?: string;
   assetSymbol: string;
   network: string;
   walletAddress?: string;
@@ -48,6 +49,7 @@ export const onCreateDigitalAssetAccount = telefuncAction(async (input: {
     const result = await createDigitalAssetAccount(database, {
       accountName: String(input?.accountName ?? ""),
       providerKey: String(input?.providerKey ?? ""),
+      custodianKey: String(input?.custodianKey ?? ""),
       assetSymbol: String(input?.assetSymbol ?? ""),
       network: String(input?.network ?? ""),
       walletAddress: input?.walletAddress,

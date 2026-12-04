@@ -96,6 +96,7 @@ export function createTestDatabase(options: { fullAccountingSchema?: boolean } =
       "0040_sideshift_supplier_reload.sql",
       "0041_multi_asset_sideshift.sql",
       "0042_sideshift_wallet_transfer_state.sql",
+      "0047_digital_asset_custodian.sql",
     ] : []),
   ];
   for (const migrationName of migrationNames) {

@@ -75,16 +75,18 @@ function assertFiatQuantityPrecision(account: AccountRow, quantity: bigint) {
 
 export async function createDigitalAssetAccount(
   database: D1Database,
-  input: { accountName: string; providerKey: string; assetSymbol: string; network: string; walletAddress?: string | null; tokenContractAddress?: string | null; notes?: string | null; createdBy?: string | null },
+  input: { accountName: string; providerKey: string; custodianKey?: string | null; assetSymbol: string; network: string; walletAddress?: string | null; tokenContractAddress?: string | null; notes?: string | null; createdBy?: string | null },
 ) {
   const accountName = input.accountName.trim();
   const providerKey = input.providerKey.trim().toUpperCase();
+  const custodianKey = String(input.custodianKey ?? "").trim().toUpperCase() || (providerKey === "PAYMEGATE" ? "TURNKEY" : providerKey);
   const assetSymbol = validateSymbol(input.assetSymbol);
   const network = validateNetwork(input.network);
   const walletAddress = input.walletAddress?.trim() || null;
   const tokenContractAddress = input.tokenContractAddress?.trim().toLowerCase() || null;
   if (!accountName || accountName.length > 100) throw new Error("DIGITAL_ASSET_ACCOUNT_NAME_INVALID");
   if (!["PAYMEGATE", "METAMASK", "TRONLINK", "LUNO", "MOOGOLD", "OTHER"].includes(providerKey)) throw new Error("DIGITAL_ASSET_PROVIDER_INVALID");
+  if (!["TURNKEY", "METAMASK", "TRONLINK", "LUNO", "MOOGOLD", "OTHER"].includes(custodianKey)) throw new Error("DIGITAL_ASSET_CUSTODIAN_INVALID");
   if (walletAddress && walletAddress.length > 200) throw new Error("DIGITAL_ASSET_ADDRESS_INVALID");
   if (tokenContractAddress && !/^0x[0-9a-f]{40}$/.test(tokenContractAddress)) throw new Error("DIGITAL_ASSET_TOKEN_CONTRACT_INVALID");
   if (assetSymbol === "MYR" && network !== "FIAT") throw new Error("DIGITAL_ASSET_FIAT_NETWORK_INVALID");
@@ -97,6 +99,7 @@ export async function createDigitalAssetAccount(
     accountType: "DIGITAL_ASSET",
     accountName,
     providerKey,
+    custodianKey,
     assetSymbol,
     network,
     walletAddress,
@@ -109,7 +112,7 @@ export async function createDigitalAssetAccount(
     createdAt: now,
     updatedAt: now,
   });
-  return { accountId, accountName, providerKey, assetSymbol, network, walletAddress, tokenContractAddress };
+  return { accountId, accountName, providerKey, custodianKey, assetSymbol, network, walletAddress, tokenContractAddress };
 }
 
 async function getDigitalAccount(db: ReturnType<typeof createDrizzleDb>, id: string | null | undefined) {
@@ -607,6 +610,7 @@ export async function listDigitalAssetLedger(database: D1Database) {
       accountId: account.accountId,
       accountName: account.accountName,
       providerKey: account.providerKey,
+      custodianKey: account.custodianKey,
       assetSymbol: account.assetSymbol,
       network: account.network,
       walletAddress: account.walletAddress,

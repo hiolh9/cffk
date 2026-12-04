@@ -31,6 +31,7 @@ function createLedgerTable(sqlite: ReturnType<typeof createTestDatabase>["sqlite
       accountType TEXT NOT NULL,
       accountName TEXT NOT NULL,
       providerKey TEXT,
+      custodianKey TEXT,
       assetSymbol TEXT,
       network TEXT,
       walletAddress TEXT,

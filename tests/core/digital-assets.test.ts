@@ -52,6 +52,7 @@ function createDigitalAssetTables(sqlite: ReturnType<typeof createTestDatabase>[
     accountType TEXT NOT NULL,
     accountName TEXT NOT NULL,
     providerKey TEXT,
+    custodianKey TEXT,
     assetSymbol TEXT,
     network TEXT,
     walletAddress TEXT,
@@ -125,6 +126,36 @@ function createDigitalAssetTables(sqlite: ReturnType<typeof createTestDatabase>[
     createdAt INTEGER NOT NULL
   )`);
 }
+
+test("Paymegate digital asset accounts default to Turnkey custody without conflating the channel", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createDigitalAssetTables(sqlite);
+    const account = await createDigitalAssetAccount(database, {
+      accountName: "Sparkpay Turnkey Base USDC",
+      providerKey: "PAYMEGATE",
+      assetSymbol: "USDC",
+      network: "BASE",
+      walletAddress: "0x1111111111111111111111111111111111111111",
+      tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    });
+    assert.equal(account.providerKey, "PAYMEGATE");
+    assert.equal(account.custodianKey, "TURNKEY");
+    const row = sqlite.query(
+      "SELECT providerKey, custodianKey, assetSymbol, network, walletAddress, tokenContractAddress FROM acctAccount WHERE accountId = ?",
+    ).get(account.accountId) as Record<string, string>;
+    assert.deepEqual(row, {
+      providerKey: "PAYMEGATE",
+      custodianKey: "TURNKEY",
+      assetSymbol: "USDC",
+      network: "BASE",
+      walletAddress: "0x1111111111111111111111111111111111111111",
+      tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    });
+  } finally {
+    close();
+  }
+});
 
 test("digital asset wallet opening, cross-network transfer and token exchange post balanced MYR journals", async () => {
   const { database, sqlite, close } = createTestDatabase();

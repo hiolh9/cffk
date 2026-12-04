@@ -6,15 +6,28 @@
 
 系统采用 MYR 作为总账本位币。数字资产另外按「资产 + 网络 + 钱包地址」分户记录数量及 MYR 账面价值；数字资产的数量账与 MYR 双重分录账必须同时核对。
 
-目前自动化不是完全无人值守的闭环：
+当前自动化边界如下：
 
-1. Paymegate EVM 到账：由链上扫描器核验交易、收款地址、网络、Token 合约及确认数后入账。
-2. SideShift：使用固定报价，把 EVM 稳定币换成 USDT（TRON），并发送到 MooGold 为该次 reload 生成的一次性地址。
-3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址，随后进入 `SETTLED_PENDING_CONFIRMATION`。管理员确认 MooGold 内部 MYR 余额增加后，才记录供应商预付款。
-4. MooGold 内部余额：链上转账成功不等于 MooGold 内部 MYR 钱包已入账。管理员仍须检查 MooGold 订单/充值历史和余额，并确认余额同步；确认前系统会阻止下一次自动补款。
-5. Turnkey 自动签名及 MooGold 自动补款默认关闭。必须由账户持有人自行配置凭证、独立限制签名权限并完成低金额实测；不得把 MetaMask 助记词或私钥放进 Cloudflare。
+1. Paymegate EVM 到账：链上扫描器覆盖 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Smart Chain、Avalanche 七条网络；识别代码白名单内的 USDC / USDT ERC-20 转账，以及相应网络的原生币直接转账。只有交易成功、收款地址/合约正确并达到确认数后才入账。
+2. SideShift：系统按实时可用路线创建固定报价，把来源 EVM 资产兑换为 USDT（TRON），并发送到 MooGold 为本次 reload 生成的一次性地址。
+3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址。链上确认后进入 `SETTLED_PENDING_CONFIRMATION`，但此时不会仅凭链上交易就把 MooGold 预付款入账。
+4. MooGold 内部余额：Worker 自动读取充值前余额及充值后余额。只有 MYR 正向增额与固定报价估算值相符（容差为 `max(RM2, 5%)`）才自动生成数字资产 FIFO、Supplier Prepaid 及 FX 分录，标记 reload 完成并释放排队供应商任务。余额未更新或差额不符时保留锁并转人工核对。
+5. Turnkey 自动签名及 MooGold 自动补款默认关闭。必须先建立独立受限 Policy、配置对应资产白名单、逐项通过无广播签名测试，并完成低金额端到端测试；不得把 MetaMask 助记词或钱包私钥放进 Cloudflare。
 
-因此，系统可自动核验和记账已验证的链上付款，但 MooGold 内部入账、异常订单恢复和首次上线验收仍需要人工处理。
+因此，正常匹配的 MooGold 余额增额可以自动核对和记账；不匹配、供应商请求结果不确定、异常恢复及首次上线验收仍需人工处理。
+
+### 数字资产账户：钱包保管方与收款来源不是同一个概念
+
+数字资产账户是 Sparkpay 会计系统中的分户记录，不会创建新的区块链钱包。你的 EVM 钱包由 Sparkpay 通过 Turnkey 管理签名；Paymegate 只是顾客付款后把 EVM 资产发送到该钱包的收款渠道，并不拥有你的钱包。
+
+新版本把两个字段分开：
+
+- `custodianKey = TURNKEY`：钱包 / 私钥保管与签名控制方。
+- `providerKey = PAYMEGATE`：客户资产的收款来源及 Paymegate 链上核对渠道。
+
+同一个 Turnkey EVM 地址可以出现在多个 EVM 网络，但每个网络、每种资产都必须建立独立账目。例如 Base USDC 与 Base ETH 是同一个地址下的两种资产账户，不是两个钱包；USDC 是兑换本金，ETH 是 Base Gas 储备。ERC-20 账户必须记录该网络的准确 Token 合约；原生 ETH / BNB / POL / AVAX 不填写 Token 合约。
+
+现有账户字段由迁移 `0047_digital_asset_custodian.sql` 增加 `custodianKey`。已有账户的保管方会根据旧 `providerKey` 回填；Turnkey 账户需把收款渠道设为 `PAYMEGATE`、保管方设为 `TURNKEY`，并登记实际钱包地址和 Token 合约，才能进入 Paymegate 自动核对及自动补款资产选择流程。
 
 ## 1. 主要会计科目及含义
 
@@ -22,7 +35,7 @@
 | --- | --- | --- |
 | Bank（银行） | Sparkpay 实际银行账户 | 资产 |
 | Gateway Clearing（网关待结算） | 已收客户款但尚未提现到银行的网关余额 | 资产/清算 |
-| Digital Asset（数字资产） | Paymegate / MetaMask / Luno 等按币种和网络分别建账 | 资产 |
+| Digital Asset（数字资产） | 按钱包保管方、收款来源、币种及网络分别建账 | 资产 |
 | Supplier Prepaid（供应商预付款） | 已付给 MooGold、尚未被订单消耗的预存余额 | 资产，不是充值当下的费用 |
 | Owner Current / Owner Clearing（业主往来） | 业主代垫、应偿还业主或业主与企业之间往来 | 负债/往来 |
 | Sales Revenue（销售收入） | 已确认的商品销售收入 | 收入 |
@@ -59,7 +72,9 @@
 
 ### EVM 资金来源与固定报价
 
-创建 reload 前，确认所选数字资产账户属于正确钱包和网络；代币来源还必须匹配 Token 合约，且有足够同网络原生币支付 Gas。当前代码支持 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Smart Chain、Avalanche 七条 EVM 网络上的 USDC/USDT 固定报价路线，并支持 ETH、BNB、POL、AVAX 作为原生币报价来源。稳定币自动签名默认仍只开放 Base USDC；其他网络/代币必须在 Turnkey 为准确的链 ID、代币合约和 ERC-20 transfer 方法建立独立限制策略，并将对应条目加入 Worker 的 `SIDESHIFT_TURNKEY_EVM_ASSETS` JSON 白名单。原生币则使用独立的 `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS` 白名单，默认为空；必须先在 Turnkey 建立对应链的原生交易策略，再加入准确的 network/assetSymbol 项并逐项通过后台无广播签名自检。原生币来源会从账面余额和链上余额中扣除预留 Gas，确保报价金额不会耗尽转账 Gas。任一资产未完成配置和自检时仍需人工转账。SideShift 使用固定报价；报价有时效，必须按订单指定的币种、网络、金额和地址付款，不可自行更换网络或少付/多付。
+创建 reload 前，确认所选数字资产账户属于 Sparkpay 的 Turnkey 钱包、收款来源为 Paymegate、地址与 `PAYMEGATE_EVM_PAYOUT_ADDRESS` 一致。当前资产注册表覆盖 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Smart Chain、Avalanche 七条 EVM 网络；每条网络目前注册 USDC、USDT 两种稳定币及对应原生币 ETH / BNB / POL / AVAX。**这不代表支持任意 ERC-20**，也不保证 SideShift 对每个资产始终开放固定报价；创建时仍会查询 SideShift 实时币种、网络、Token 合约和固定报价。
+
+自动签名分为两组：稳定币使用 `SIDESHIFT_TURNKEY_EVM_ASSETS`（最多 14 个网络 / Token 合约组合），原生币使用 `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS`（最多 7 个网络 / 原生币组合）。Worker 默认只开放 Base USDC，原生币默认全部关闭。要扩大覆盖，必须对每一个 ERC-20 合约上传准确 ABI，并建立链 ID、合约、transfer 方法、API-only 用户和最大金额均受限制的 Turnkey Policy；每个原生币也要有独立链 ID、最大转账金额、Gas 上限及空 calldata Policy。之后才可逐项加入 Worker 白名单，并在后台对每个网络 / 资产执行无广播签名自检。原生币来源会从账面余额和链上余额中扣除预留 Gas。未完成 Policy 与自检的资产仍只能手动转账。
 
 ### Turnkey 的独立交易限制
 
@@ -72,7 +87,7 @@ Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解�
 
 ### 链上付款与预付款入账
 
-当系统核验 EVM 付款、SideShift shift 状态及 TRON USDT 精确到账后，reload 先进入 `SETTLED_PENDING_CONFIRMATION`，此时**尚未创建 SUPPLIER_TOPUP 记账事件**。管理员核对 MooGold 内部余额并确认准确的充值后余额后，系统才会创建 SUPPLIER_TOPUP 事件及对应 Supplier Prepaid 分录。概念分录：
+当系统核验 EVM 转账、SideShift shift 状态及 TRON USDT 精确到账后，reload 进入 `SETTLED_PENDING_CONFIRMATION`，此时**尚未创建 SUPPLIER_TOPUP 记账事件**。Worker 接着自动轮询 MooGold MYR 余额，并与本次充值前的余额快照比较。只有余额出现正向增额，且差额与固定报价估值在 `max(RM2, 5%)` 容差内，系统才自动创建 SUPPLIER_TOPUP 事件、数字资产 FIFO 消耗、Supplier Prepaid 分录及 FX 差额，并把 reload 标记为 `COMPLETED`、释放排队的供应商任务。若余额未更新或增额不匹配，则继续等待或保留给管理员人工预览/核对。概念分录：
 
 - 借：Supplier Prepaid（以结算时 USDT 数量 × BNM 月度 USD/MYR 参考汇率估值）
 - 贷：来源 Digital Asset（按 FIFO 账面成本冲减）
@@ -80,13 +95,11 @@ Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解�
 
 EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不可把 Gas 混进 MooGold 预付款本金。
 
-这笔 Supplier Prepaid 入账代表：有可验证的 USDT 已付到该次 MooGold reload 专属地址。它**不代表** MooGold 内部钱包已经显示充值成功。
+正常自动过账发生时，代表系统已经同时核验 SideShift / TRON 付款，并检测到 MooGold 内部 MYR 余额出现符合报价的正向变化。仅有 USDT 链上转账、但尚未看到 MooGold 余额变化时，不会创建该笔 Supplier Prepaid 分录。
 
 ### MooGold 余额同步确认
 
-管理员必须打开 MooGold 后台，核对该次 reload 对应订单/充值历史、金额、时间及余额变化，然后回到 Sparkpay 管理后台执行余额同步确认。该操作只更新操作性对账状态，不会再生成一笔 Supplier Prepaid，避免重复入账。
-
-如果 MooGold 余额未更新、订单找不到、金额不符或历史记录不清楚，不要再次充值，也不要把 claim 手动解锁；先保留证据并查明供应商订单状态。
+正常情况下，Worker 会自动执行余额同步核对，不需要管理员再点一次确认。管理员仍应定期抽查 MooGold 充值历史、MYR 余额及 Sparkpay reload 记录。若余额未更新、订单找不到、金额不符或历史记录不清楚，系统会保留锁并显示异常；不要再次充值，也不要手动解锁 claim，先保留证据并查明供应商订单状态。
 
 ### 自动补款政策
 
