@@ -77,7 +77,7 @@ test("native EVM automation is separately allow-listed and BNB preflight reserve
 
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url === "https://bsc-native.test") {
+    if (new URL(url).origin === "https://bsc-native.test") {
       const payload = JSON.parse(String(init?.body)) as { method: string };
       rpcMethods.push(payload.method);
       const results: Record<string, string> = {
@@ -150,7 +150,7 @@ test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and
 
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url === "https://bsc.test") {
+    if (new URL(url).origin === "https://bsc.test") {
       const payload = JSON.parse(String(init?.body)) as { method: string };
       rpcMethods.push(payload.method);
       const results: Record<string, string> = {
@@ -232,7 +232,7 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
   };
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url === "https://avax.test") {
+    if (new URL(url).origin === "https://avax.test") {
       const payload = JSON.parse(String(init?.body)) as { method: string };
       calls.push(payload.method);
       const results: Record<string, string> = {
