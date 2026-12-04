@@ -139,7 +139,7 @@ export async function createOrder(database: D1Database, input: CreateOrderInput,
   if (sku.deliveryType === "FIXED_CARD" && requestedQuantity !== 1) fail("PRODUCT_QUANTITY_INVALID");
   if (requestedQuantity < sku.minBuy || requestedQuantity > sku.maxBuy) fail("PRODUCT_QUANTITY_INVALID");
   const quantity = sku.deliveryType === "FIXED_CARD" ? 1 : requestedQuantity;
-  if (isSupplier) await assertSupplierSkuOrderable(database, sku.id, quantity);
+  if (isSupplier) await assertSupplierSkuOrderable(database, sku.id, quantity, input.paymentProvider);
   if (!isSupplier && sku.deliveryType === "CARD_AUTO" && (await countAvailableCards(database, sku.id)) < quantity) fail("PRODUCT_STOCK_NOT_ENOUGH");
   if (!isSupplier && sku.deliveryType === "FIXED_CARD" && !sku.fixedDeliveryContent?.trim()) fail("PRODUCT_FIXED_CONTENT_MISSING");
   const addressSnapshotJson = !isSupplier && sku.deliveryType === "EXPRESS"
