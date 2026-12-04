@@ -90,7 +90,13 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "AVALANCHE", label: "Avalanche C-Chain", chainId: "0xa86a", minimumConfirmations: 12,
-    rpcUrls: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"],
+    rpcUrls: [
+      "https://api.avax.network/ext/bc/C/rpc",
+      "https://avalanche-c-chain-rpc.publicnode.com",
+      "https://public.1rpc.io/avax/c",
+      "https://avalanche.drpc.org",
+      "https://avalanche.api.onfinality.io/public/ext/bc/C/rpc",
+    ],
     stablecoins: [
       { symbol: "USDC", contract: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", decimals: 6 },
       { symbol: "USDT", contract: "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7", decimals: 6 },
