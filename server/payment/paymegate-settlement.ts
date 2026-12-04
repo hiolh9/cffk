@@ -28,13 +28,14 @@ export type EvmChainDefinition = {
   label: string;
   chainId: string;
   rpcUrls: string[];
+  minimumConfirmations: number;
   stablecoins: Array<{ symbol: "USDC" | "USDT"; contract: string; decimals: number }>;
   nativeAsset: { symbol: "ETH" | "BNB" | "POL" | "AVAX"; marketPair: string } | null;
 };
 
 export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   {
-    network: "ETHEREUM", label: "Ethereum", chainId: "0x1",
+    network: "ETHEREUM", label: "Ethereum", chainId: "0x1", minimumConfirmations: 12,
     rpcUrls: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
     stablecoins: [
       { symbol: "USDC", contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
@@ -43,7 +44,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
   {
-    network: "BASE", label: "Base", chainId: "0x2105",
+    network: "BASE", label: "Base", chainId: "0x2105", minimumConfirmations: 20,
     rpcUrls: ["https://mainnet.base.org", "https://base-rpc.publicnode.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 },
@@ -52,7 +53,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
   {
-    network: "ARBITRUM", label: "Arbitrum One", chainId: "0xa4b1",
+    network: "ARBITRUM", label: "Arbitrum One", chainId: "0xa4b1", minimumConfirmations: 20,
     rpcUrls: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 },
@@ -61,7 +62,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
   {
-    network: "OPTIMISM", label: "Optimism", chainId: "0xa",
+    network: "OPTIMISM", label: "Optimism", chainId: "0xa", minimumConfirmations: 20,
     rpcUrls: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", decimals: 6 },
@@ -70,7 +71,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
   {
-    network: "POLYGON", label: "Polygon", chainId: "0x89",
+    network: "POLYGON", label: "Polygon", chainId: "0x89", minimumConfirmations: 128,
     rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"],
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
@@ -79,7 +80,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "POL", marketPair: "POLUSDT" },
   },
   {
-    network: "BSC", label: "BNB Smart Chain", chainId: "0x38",
+    network: "BSC", label: "BNB Smart Chain", chainId: "0x38", minimumConfirmations: 15,
     rpcUrls: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18 },
@@ -88,7 +89,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     nativeAsset: { symbol: "BNB", marketPair: "BNBUSDT" },
   },
   {
-    network: "AVALANCHE", label: "Avalanche C-Chain", chainId: "0xa86a",
+    network: "AVALANCHE", label: "Avalanche C-Chain", chainId: "0xa86a", minimumConfirmations: 12,
     rpcUrls: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", decimals: 6 },
@@ -297,9 +298,21 @@ async function blockDate(rpcUrl: string, blockNumber: string, fallback: Date) {
   return fallback;
 }
 
+export function hasSufficientEvmConfirmations(receiptBlockNumber: string, latestBlockNumber: string, minimumConfirmations: number) {
+  if (!validBlockNumber(receiptBlockNumber) || !validBlockNumber(latestBlockNumber)
+    || !Number.isSafeInteger(minimumConfirmations) || minimumConfirmations < 1) return false;
+  const receiptBlock = BigInt(receiptBlockNumber);
+  const latestBlock = BigInt(latestBlockNumber);
+  return latestBlock >= receiptBlock && latestBlock - receiptBlock + 1n >= BigInt(minimumConfirmations);
+}
+
 async function inspectEvmPayout(chain: EvmRpcContext, txHash: string, walletAddress: string, fallbackDate: Date) {
   const receipt = await rpcCall<RpcReceipt | null>(chain.rpcUrl, "eth_getTransactionReceipt", [txHash]);
   if (!receipt) return null;
+  // A successful receipt can still be reorganized. Do not recognize the asset
+  // until the chain-specific minimum depth has been reached.
+  const latestBlock = await rpcCall<string>(chain.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(String(receipt.blockNumber ?? ""), latestBlock, chain.minimumConfirmations)) return null;
   const stablecoin = parseEvmStablecoinTransferReceipt(receipt, walletAddress, chain);
   let payout = stablecoin;
   if (!payout) {
