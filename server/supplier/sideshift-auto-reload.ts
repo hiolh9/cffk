@@ -14,7 +14,7 @@ import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured }
 import { isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
-const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "SUPPLIER_SUBMISSION_UNKNOWN", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
 
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
@@ -62,16 +62,9 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     return { triggered: 0, skipped: "USDT_MYR_RATE_ABOVE_CONFIGURED_CEILING" };
   }
   const businessDate = businessDateMyr(now);
-  await db.update(sideShiftAutoReloadClaim).set({
-    status: "FAILED",
-    errorCode: "AUTO_RELOAD_CLAIM_STALE_WITHOUT_RELOAD",
-    updatedAt: now,
-  }).where(and(
-    eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
-    inArray(sideShiftAutoReloadClaim.status, ["CLAIMED", "MANUAL_CREATING"]),
-    isNull(sideShiftAutoReloadClaim.reloadId),
-    lt(sideShiftAutoReloadClaim.createdAt, new Date(now.getTime() - 10 * 60_000)),
-  ));
+  // Never auto-expire a pre-reload claim: the worker may have been interrupted
+  // after MooGold accepted the request but before its response was persisted.
+  // Unknown supplier submissions must be resolved against MooGold history by an admin.
   const [latestClaim] = await db.select().from(sideShiftAutoReloadClaim)
     .where(eq(sideShiftAutoReloadClaim.supplierAccountId, account.id))
     .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(1);
@@ -183,7 +176,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
       ), 0) + ? <= ?
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftAutoReloadClaim
-        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
+        WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'SUPPLIER_SUBMISSION_UNKNOWN', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
       )
       AND NOT EXISTS (
         SELECT 1 FROM sideShiftSupplierReload
@@ -207,6 +200,11 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   try {
 
 
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: "SUPPLIER_SUBMISSION_UNKNOWN",
+      errorCode: "MOO_GOLD_REQUEST_IN_FLIGHT_VERIFY_BEFORE_RETRY",
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, claimId));
     moogoldReload = await adapter.reloadBalance(plan.requestedUsdt);
     moogoldOrderId = moogoldReload.orderId;
     const sideShiftConfig = getSideShiftConfig(runtime);
@@ -300,8 +298,11 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     return { triggered: 1, reloadId, claimId, transferStatus };
   } catch (cause) {
     const errorCode = cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_AUTO_RELOAD_FAILED";
-    await db.update(sideShiftAutoReloadClaim).set({ status: "FAILED", errorCode, updatedAt: new Date() })
-      .where(eq(sideShiftAutoReloadClaim.claimId, claimId));
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: moogoldReload ? "FAILED" : "SUPPLIER_SUBMISSION_UNKNOWN",
+      errorCode,
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, claimId));
     if (moogoldOrderId && moogoldReload) {
       await db.insert(sideShiftSupplierReload).values({
         reloadId,
