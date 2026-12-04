@@ -259,7 +259,7 @@ export async function getNativeEvmFundingCapacity(
   ledgerQuantity: string,
 ) {
   if (!isEvmAddress(walletAddress)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
-  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedNetwork = normalizeEvmNetworkName(network);
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain?.nativeAsset) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const { rpcUrl } = await resolveRpc(runtime, normalizedNetwork);
