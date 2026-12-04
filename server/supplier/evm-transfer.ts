@@ -146,6 +146,40 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
   return { enabled: true, reason: null };
 }
+/** Requests a Turnkey signature for a zero-amount Base USDC self-transfer.
+ * The signed transaction is intentionally discarded and is NEVER broadcast or
+ * persisted. This verifies API-key authentication, wallet access and the
+ * narrow Turnkey policy without moving tokens or paying on-chain gas.
+ */
+export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>) {
+  const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  if (!isEvmAddress(payoutWallet)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+  const turnkey = getTurnkeyEvmConfig(runtime, payoutWallet);
+  if (!turnkey) throw new Error("TURNKEY_EVM_SIGNER_NOT_CONFIGURED");
+  const { chain, rpcUrl } = await resolveRpc(runtime, "BASE");
+  if (chain.network !== "BASE" || BigInt(chain.chainId) !== 8453n) throw new Error("TURNKEY_PREFLIGHT_BASE_CHAIN_MISMATCH");
+  const [nonceHex, gasPriceHex] = await Promise.all([
+    rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"]),
+    rpc<string>(rpcUrl, "eth_gasPrice", []),
+  ]);
+  const nonce = parseHexQuantity(nonceHex);
+  const gasPrice = parseHexQuantity(gasPriceHex);
+  // ERC-20 transfer(address,uint256) to the same wallet for zero base units.
+  // It is policy-compliant but has no token-value movement if ever broadcast.
+  const transferData = "0xa9059cbb" + payoutWallet.slice(2).toLowerCase().padStart(64, "0") + "0".repeat(64);
+  const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
+    from: payoutWallet, to: BASE_USDC_CONTRACT, value: "0x0", data: transferData,
+  }]));
+  if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) throw new Error("TURNKEY_PREFLIGHT_GAS_ESTIMATE_INVALID");
+  const gasLimit = (estimate * 125n + 99n) / 100n;
+  const unsignedTransaction = encodeUnsignedEip155Transaction({
+    nonce, gasPrice, gasLimit, to: BASE_USDC_CONTRACT, value: 0n, data: transferData, chainId: 8453n,
+  });
+  const signedTransaction = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
+  if (!isHex(signedTransaction)) throw new Error("TURNKEY_PREFLIGHT_SIGNED_TRANSACTION_INVALID");
+  // Never return, persist or broadcast signedTransaction.
+  return { status: "SIGNED_NOT_BROADCAST" as const, walletAddress: payoutWallet, network: "BASE" as const, chainId: 8453, asset: "USDC" as const, transferAmountBaseUnits: "0", broadcast: false as const };
+}
 
 /**
  * Send only Base USDC ERC-20 transfers from the Paymegate EVM wallet
