@@ -617,20 +617,40 @@ export async function reconcileSideShiftEvmWalletTransfer(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "REVERTED" as const };
   }
-  if (
-    !reload.depositTokenContractAddress
-    || !reload.depositAssetDecimals
-    || !reload.depositAddress
-  ) throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  if (reload.depositAssetDecimals === null || !reload.depositAddress) {
+    throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  }
+  const [transaction] = await Promise.all([
+    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
+  ]);
   const expected = decimalUnits(String(reload.depositAmount), reload.depositAssetDecimals);
-  if (expected === null || !parseReceiptTransfer(
-    receipt,
-    String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? ""),
-    reload.depositAddress,
-    reload.depositTokenContractAddress,
-    reload.depositAssetDecimals,
-    expected,
-  )) {
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  let transferMatches = false;
+  if (expected !== null && reload.depositTokenContractAddress) {
+    transferMatches = parseReceiptTransfer(
+      receipt,
+      walletAddress,
+      reload.depositAddress,
+      reload.depositTokenContractAddress,
+      reload.depositAssetDecimals,
+      expected,
+    );
+  } else if (expected !== null && !reload.depositTokenContractAddress) {
+    // Native-coin sends have no ERC-20 Transfer log. Verify the exact transaction
+    // sender, recipient, value and empty calldata instead.
+    let actualValue: bigint | null = null;
+    try { actualValue = parseHexQuantity(transaction?.value); } catch { actualValue = null; }
+    transferMatches = Boolean(
+      transaction
+      && typeof transaction.from === "string"
+      && transaction.from.toLowerCase() === walletAddress.toLowerCase()
+      && typeof transaction.to === "string"
+      && transaction.to.toLowerCase() === reload.depositAddress.toLowerCase()
+      && actualValue === expected
+      && (transaction.input === "0x" || transaction.input === "0x0" || transaction.input === undefined),
+    );
+  }
+  if (!transferMatches) {
     await db.update(sideShiftSupplierReload).set({
       walletTransferStatus: "BROADCAST_UNKNOWN",
       walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_RECEIPT_MISMATCH",
@@ -638,10 +658,6 @@ export async function reconcileSideShiftEvmWalletTransfer(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "BROADCAST_UNKNOWN" as const };
   }
-
-  const [transaction] = await Promise.all([
-    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
-  ]);
   const gasUsed = parseHexQuantity(receipt.gasUsed);
   const effectiveGasPrice = receipt.effectiveGasPrice
     ? parseHexQuantity(receipt.effectiveGasPrice)
