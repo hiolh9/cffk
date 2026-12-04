@@ -314,6 +314,7 @@ import AdminPageHeader from "@/components/admin/AdminPageHeader.vue";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
+import { errorCode } from "@/lib/app-error";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
@@ -489,7 +490,9 @@ async function testTurnkeySigner() {
   } catch (e) {
     turnkeySignerTestOk.value = false;
     turnkeySignerTestAt.value = new Date().toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
-    toast.error(userErrorMessage(e, "Turnkey 签名测试失败；自动转账没有开启"));
+    const code = errorCode(e);
+    const detail = userErrorMessage(e, code === "REQUEST_FAILED" ? "服务器没有返回可识别的错误码，请查看 Worker 日志" : `错误码 ${code}`);
+    toast.error(`Turnkey 签名测试失败：${detail}。自动转账关闭是正常安全状态，不是本次签名失败的原因；签名器自检不需要开启自动转账。`);
   } finally {
     turnkeySignerTesting.value = false;
   }
