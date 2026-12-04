@@ -651,6 +651,8 @@ export async function reconcileSideShiftEvmWalletTransfer(
       resolved.chain.nativeAsset?.symbol === normalizedAsset
       && reload.depositAssetDecimals === 18
       && transaction
+      && typeof transaction.hash === "string"
+      && transaction.hash.toLowerCase() === txHash.toLowerCase()
       && typeof transaction.from === "string"
       && transaction.from.toLowerCase() === walletAddress.toLowerCase()
       && typeof transaction.to === "string"
@@ -691,6 +693,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
       && nativeSourceAccount.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()
       && nativeSourceAccount.assetSymbol?.toUpperCase() === native.symbol
       && nativeSourceAccount.network?.toUpperCase() === resolved.chain.network
+      && !nativeSourceAccount.tokenContractAddress
     ) gasAccount = nativeSourceAccount;
   } else {
     const gasAccounts = await db.select().from(acctAccount).where(and(
