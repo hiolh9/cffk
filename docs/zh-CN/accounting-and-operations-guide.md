@@ -59,7 +59,7 @@
 
 ### EVM 资金来源与固定报价
 
-创建 reload 前，确认所选数字资产账户属于正确钱包、网络和 Token 合约，并且有足够稳定币及同网络原生币支付 Gas。SideShift 使用固定报价；报价有时效，必须按订单指定的币种、网络、金额和地址付款，不可自行更换网络或少付/多付。
+创建 reload 前，确认所选数字资产账户属于正确钱包、网络和 Token 合约，并且有足够稳定币及同网络原生币支付 Gas。当前代码支持 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Smart Chain、Avalanche 七条 EVM 网络上的 USDC/USDT 固定报价路线。自动签名默认仍只开放 Base USDC；其他网络/代币必须在 Turnkey 为准确的链 ID、代币合约和 ERC-20 transfer 方法建立独立限制策略，并将对应条目加入 Worker 的 `SIDESHIFT_TURNKEY_EVM_ASSETS` JSON 白名单，再逐项通过后台无广播签名自检。原生 ETH/BNB/POL/AVAX 本轮仍只支持入账和人工转账，不会自动签名。SideShift 使用固定报价；报价有时效，必须按订单指定的币种、网络、金额和地址付款，不可自行更换网络或少付/多付。
 
 ### 链上付款与预付款入账
 
@@ -83,7 +83,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 后台 Accounting → Digital Assets → MooGold automatic replenishment 可配置最低余额、目标余额、单笔上限、每日上限、冷却时间及 MYR/USDT 汇率上限。此功能默认 OFF。保存政策前必须完成 Turnkey、SideShift、Gas、来源钱包和 IP 配置，并通过后台 step-up 验证。
 
-即使启用，以下情况都会阻止补款：余额读取失败、供应商账户不是 MYR、启用的 MooGold 账户不唯一、已有 reload/claim、冷却时间未结束、日预算不足、固定报价不可用、来源币或 Gas 不足、汇率超过上限、Turnkey 未就绪，或上一笔充值尚未确认 MooGold 余额同步。
+即使启用，以下情况都会阻止补款：余额读取失败、供应商账户不是 MYR、启用的 MooGold 账户不唯一、已有 reload/claim、冷却时间未结束、日预算不足、固定报价不可用、没有已加入双重白名单的 USDC/USDT 来源资产、来源币或对应网络 Gas 不足、汇率超过上限、Turnkey 未就绪，或上一笔充值尚未确认 MooGold 余额同步。
 
 ### 不确定提交（必须谨慎）
 
