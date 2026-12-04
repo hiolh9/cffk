@@ -4,7 +4,7 @@ import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets"
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
-import { historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftShift } from "./sideshift";
 import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
@@ -375,6 +375,12 @@ export async function reconcileSideShiftEvmWalletTransfer(
       updatedAt: now,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "REVERTED" as const };
+  }
+  // Do not post the transfer or gas ledger entry until the outgoing payment
+  // has reached the same chain-specific confirmation depth as incoming payouts.
+  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations)) {
+    return { status: "PENDING" as const };
   }
   if (
     !reload.depositTokenContractAddress
