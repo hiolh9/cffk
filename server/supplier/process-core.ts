@@ -360,6 +360,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     // Preserve the existing fail-open behavior if the ops kill-switch cannot be read.
   }
 
+  let customerPaidAmountMinor: number | null = null;
   if (task.orderId != null) {
     const [paidOrder] = await db
       .select({ paymentStatus: order.paymentStatus, status: order.status, amount: order.amount, orderNo: order.orderNo })
@@ -369,6 +370,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
     if (!paidOrder || paidOrder.paymentStatus !== "PAID") {
       return failTask(database, db, task.id, "order_not_paid", true);
     }
+    customerPaidAmountMinor = Number(paidOrder.amount ?? 0);
     try {
       const { getReviewOrderAmountCents } = await import("@/server/ops/risk-limits");
       const reviewCents = await getReviewOrderAmountCents(database);
@@ -621,7 +623,7 @@ try {
         accountMaxOrderCostMinor: account.maxOrderCostMinor,
       });
       if (coverageFailure) {
-        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold") {
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold" && customerPaidAmountMinor !== null && customerPaidAmountMinor > 0) {
           const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
             .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
           const shortfall = getMooGoldAutoFundingShortfall({
