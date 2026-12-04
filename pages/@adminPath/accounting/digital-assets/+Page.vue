@@ -37,7 +37,7 @@
             <tr v-for="a in accounts" :key="a.accountId" class="border-t">
               <td class="py-2 font-medium">{{ a.accountName }}</td><td>{{ a.custodianKey || "—" }}</td><td>{{ a.providerKey || "—" }}</td><td>{{ a.assetSymbol }} / {{ a.network }}</td><td class="max-w-[180px] truncate font-mono text-xs">{{ a.tokenContractAddress || "原生币 / 无合约" }}</td><td class="font-mono">{{ a.balanceQuantity }}</td><td class="text-right tabular-nums">{{ money(a.balanceMyr) }}</td><td class="max-w-[220px] truncate font-mono text-xs">{{ a.walletAddress || "—" }}</td>
             </tr>
-            <tr v-if="!accounts.length"><td colspan="6" class="py-6 text-center text-muted-foreground">尚未建立数字资产账户</td></tr>
+            <tr v-if="!accounts.length"><td colspan="8" class="py-6 text-center text-muted-foreground">尚未建立数字资产账户</td></tr>
           </tbody>
         </table>
       </div>
@@ -633,6 +633,21 @@ async function confirmSideShiftCredit(reloadId: string) {
 
 async function saveAccount() {
   if (!accountForm.accountName.trim() || !accountForm.assetSymbol.trim() || !accountForm.network.trim()) { toast.error("请填写账户名称、资产代码和网络"); return; }
+  const network = accountForm.network.trim().toUpperCase();
+  const asset = accountForm.assetSymbol.trim().toUpperCase();
+  const isEvmNetwork = ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(network);
+  if (accountForm.providerKey === "PAYMEGATE" && isEvmNetwork && !/^0x[0-9a-f]{40}$/i.test(accountForm.walletAddress.trim())) {
+    toast.error("Paymegate EVM 资产必须填写 Sparkpay Turnkey 的 0x 钱包地址");
+    return;
+  }
+  if (isEvmNetwork && ["USDC", "USDT"].includes(asset) && !/^0x[0-9a-f]{40}$/i.test(accountForm.tokenContractAddress.trim())) {
+    toast.error("EVM USDC / USDT 账户必须填写该网络对应的 Token 合约地址");
+    return;
+  }
+  if (isEvmNetwork && ["ETH", "BNB", "POL", "AVAX"].includes(asset) && accountForm.tokenContractAddress.trim()) {
+    toast.error("原生币不填写 Token 合约地址");
+    return;
+  }
   savingAccount.value = true;
   try {
     await runTelefunc(() => onCreateDigitalAssetAccount({ ...accountForm }));
