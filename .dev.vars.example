@@ -2,7 +2,7 @@
 # 后台管理入口的随机路径段；生产环境请使用不可预测的值，它只用于减少扫描，不替代 root 权限校验。 / Random path segment for the admin entry; use an unpredictable production value. It reduces scanning only and does not replace root authorization.
 ADMIN_PATH=
 
-# Deploy to Cloudflare 会将此文件中的变量作为 Secret 收集。/ Deploy to Cloudflare collects variables in this file as Secrets.
+# 此文件仅供本地配置参考，不会被 Cloudflare 自动上传。生产环境请使用 wrangler secret put 或 Cloudflare Dashboard 设置。/ Template only; Cloudflare does not upload this file automatically. Set production secrets with wrangler secret put or the dashboard.
 # Better Auth 会话签名密钥；请用 openssl rand -base64 32 生成随机值。/ Better Auth session signing secret; generate one with openssl rand -base64 32.
 BETTER_AUTH_SECRET=
 
