@@ -110,22 +110,43 @@ export async function resolveRpc(runtime: Record<string, unknown>, network: stri
     ...(configuredRpc ? [configuredRpc] : []),
     ...chain.rpcUrls.filter((value) => value !== configuredRpc),
   ];
+  const attempts: Array<{ host: string; stage: string; error: string }> = [];
   for (const url of urls) {
+    let host = "invalid-url";
+    let stage = "URL_PARSE";
     try {
       const parsed = new URL(url);
-      if (parsed.protocol !== "https:" || parsed.username || parsed.password) continue;
+      host = parsed.hostname;
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+        attempts.push({ host, stage, error: "RPC_URL_REJECTED" });
+        continue;
+      }
+      stage = "CHAIN_ID";
       const chainId = await rpc<string>(url, "eth_chainId", []);
-      if (chainId.toLowerCase() !== chain.chainId.toLowerCase()) continue;
+      if (chainId.toLowerCase() !== chain.chainId.toLowerCase()) {
+        attempts.push({ host, stage, error: "CHAIN_ID_MISMATCH" });
+        continue;
+      }
       // Chain ID alone is insufficient: a misconfigured or partially responding
       // endpoint must also prove it can serve a current canonical block.
+      stage = "BLOCK_NUMBER";
       const latestBlock = await rpc<string>(url, "eth_blockNumber", []);
-      if (!/^0x[0-9a-f]+$/i.test(latestBlock)) continue;
+      if (!/^0x[0-9a-f]+$/i.test(latestBlock)) {
+        attempts.push({ host, stage, error: "BLOCK_NUMBER_INVALID" });
+        continue;
+      }
       return { chain, rpcUrl: url };
-    } catch {
+    } catch (cause) {
+      const raw = cause instanceof Error ? cause.message : "UNKNOWN_ERROR";
+      const safeError = /^[A-Z0-9_:-]{1,80}$/i.test(raw) ? raw : (cause instanceof Error && cause.name === "AbortError" ? "TIMEOUT" : "FETCH_OR_RESPONSE_ERROR");
+      attempts.push({ host, stage, error: safeError });
       // Try the next chain-specific public endpoint.
     }
   }
-  throw new Error(`SIDESHIFT_EVM_RPC_UNAVAILABLE_${network}`);
+  // Hostnames and normalized error codes only: never log credentials, request
+  // bodies, signatures, wallet secrets, or complete RPC URLs.
+  console.warn("[evm-rpc] all providers failed", { network: normalizedNetwork, attempts });
+  throw new Error(`SIDESHIFT_EVM_RPC_UNAVAILABLE_${normalizedNetwork}`);
 }
 
 async function binanceNativeUsdPrice(pair: string) {
