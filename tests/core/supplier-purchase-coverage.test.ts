@@ -84,10 +84,14 @@ test("allows a MooGold zero-balance checkout only when the saved auto-funding po
     balanceMinor: "0",
     reserveBalanceMinor: "1000",
     totalCostMinor: "2000",
+    accountCurrency: "MYR",
+    balanceCurrency: "MYR",
     policy,
   };
   expect(getMooGoldAutoFundingShortfall(common)).toBe("3000");
   expect(getMooGoldAutoFundingShortfall({ ...common, provider: "acg" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, accountCurrency: "USD" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, balanceCurrency: "USD" })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, coverageFailure: "SUPPLIER_COST_LIMIT_EXCEEDED" })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, enabled: false } })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, updatedBy: null } })).toBeNull();
