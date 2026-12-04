@@ -340,6 +340,7 @@ const sideShiftConfirmingId = ref("");
 const sideShiftPolicySaving = ref(false);
 const turnkeySignerTesting = ref(false);
 const turnkeyTestAssetAccountId = ref("");
+const turnkeyAutomationAssets = ref<Array<{ network: string; assetSymbol: string; tokenContractAddress: string }>>([]);
 const turnkeySignerTestAt = ref("");
 const turnkeySignerTestOk = ref(false);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
@@ -353,7 +354,10 @@ const turnkeyPreflightAssets = computed(() => accounts.value.filter((account) =>
   && ["USDC", "USDT"].includes((account.assetSymbol || "").toUpperCase())
   && account.network
   && account.tokenContractAddress
-  && ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())
+  && turnkeyAutomationAssets.value.some((allowed) =>
+    allowed.network === account.network!.toUpperCase()
+    && allowed.assetSymbol === account.assetSymbol!.toUpperCase()
+    && allowed.tokenContractAddress.toLowerCase() === account.tokenContractAddress!.toLowerCase())
 ));
 const selectedTurnkeyPreflightAsset = computed(() =>
   turnkeyPreflightAssets.value.find((account) => account.accountId === turnkeyTestAssetAccountId.value)
@@ -414,6 +418,7 @@ async function loadSideShiftReloads() {
     ]);
     sideShiftConfigured.value = Boolean(result.configured);
     sideShiftRows.value = (result.rows || []) as SideShiftReloadRow[];
+    turnkeyAutomationAssets.value = result.turnkeyAutomationAssets || [];
     autoReloadPolicy.enabled = Boolean(policy.enabled);
     autoReloadPolicy.minimumBalanceMyr = Number(policy.minimumBalanceMinor || 0) / 100;
     autoReloadPolicy.targetBalanceMyr = Number(policy.targetBalanceMinor || 0) / 100;
