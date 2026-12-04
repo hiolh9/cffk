@@ -307,7 +307,10 @@ export function resolveSideShiftDepositRoute(
   };
 }
 
-async function sourceAssetUsdPrice(source: SideShiftDepositSource) {
+async function sourceAssetUsdPrice(
+  source: SideShiftDepositSource,
+  cache: Map<string, Promise<number>>,
+) {
   const asset = source.assetSymbol.trim().toUpperCase();
   if (["USDC", "USDT"].includes(asset)) return 1;
   const network = source.network.trim().toUpperCase();
@@ -315,24 +318,32 @@ async function sourceAssetUsdPrice(source: SideShiftDepositSource) {
   if (!chain?.nativeAsset || chain.nativeAsset.symbol !== asset || source.tokenContractAddress) {
     throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
   }
-  const url = new URL("https://data-api.binance.vision/api/v3/ticker/price");
-  url.searchParams.set("symbol", chain.nativeAsset.marketPair);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
-  try {
-    const response = await fetch(url, {
-      headers: { accept: "application/json" },
-      redirect: "error",
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
-    const result = await response.json() as { price?: unknown };
-    const price = Number(result.price);
-    if (!Number.isFinite(price) || price <= 0) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
-    return price;
-  } finally {
-    clearTimeout(timeout);
+  const pair = chain.nativeAsset.marketPair;
+  let pricePromise = cache.get(pair);
+  if (!pricePromise) {
+    pricePromise = (async () => {
+      const url = new URL("https://data-api.binance.vision/api/v3/ticker/price");
+      url.searchParams.set("symbol", pair);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const response = await fetch(url, {
+          headers: { accept: "application/json" },
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
+        const result = await response.json() as { price?: unknown };
+        const price = Number(result.price);
+        if (!Number.isFinite(price) || price <= 0) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
+        return price;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+    cache.set(pair, pricePromise);
   }
+  return pricePromise;
 }
 
 export async function createSideShiftFixedReload(
@@ -366,6 +377,7 @@ export async function createSideShiftFixedReload(
   // The supported payout scanner recognizes up to 14 stablecoins plus one native asset on each of seven EVM chains.
   if (candidates.length > 21) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
   const coins = await listSideShiftCoins(runtime, input.userIp);
+  const nativePriceCache = new Map<string, Promise<number>>();
 
   const quoted = await Promise.allSettled(candidates.map(async (candidate) => {
     const route = resolveSideShiftDepositRoute(coins, candidate);
@@ -399,7 +411,7 @@ export async function createSideShiftFixedReload(
         throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
       }
     }
-    const unitPriceUsd = await sourceAssetUsdPrice(candidate);
+    const unitPriceUsd = await sourceAssetUsdPrice(candidate, nativePriceCache);
     const estimatedSourceCostUsd = depositAmount * unitPriceUsd;
     if (!Number.isFinite(estimatedSourceCostUsd) || estimatedSourceCostUsd <= 0) {
       throw new Error("SIDESHIFT_SOURCE_ASSET_COST_INVALID");
