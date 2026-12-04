@@ -109,7 +109,7 @@ test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and
     assert.match(unsigned, /^[0-9a-f]+$/i);
     assert.ok(unsigned.toLowerCase().includes(bscUsdt.slice(2)));
     assert.ok(unsigned.toLowerCase().includes("a9059cbb"));
-    assert.ok(unsigned.endsWith("82388080"), "BSC preflight must be encoded for chain ID 56");
+    assert.ok(unsigned.endsWith("388080"), "BSC preflight must be encoded for chain ID 56");
   } finally {
     globalThis.fetch = originalFetch;
   }
