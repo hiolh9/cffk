@@ -55,14 +55,14 @@ Turnkey secrets:
   { "network": "BSC", "assetSymbol": "USDT", "tokenContractAddress": "0x55d398326f99059ff775485246999027b3197955" }
 ]
 ```
-  Do not add an entry until its exact chain/token policy is Active in Turnkey and the no-broadcast preflight succeeds for that pair. The Worker validates the contract against the hard-coded Paymegate asset registry and current chain ID. The maximum list size is 14 stablecoins (USDC/USDT across seven networks).
+  Do not add an entry until its exact chain/token policy is Active in Turnkey and the no-broadcast preflight succeeds for that pair. The Worker validates the contract against the hard-coded Paymegate asset registry and current chain ID. The maximum list size is 14 stablecoins (USDC/USDT across seven networks). Set the value to `[]` to explicitly disable all stablecoin signing sources; leaving the variable unset keeps the backward-compatible Base USDC default.
 - `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS`: separate JSON array of native source assets. Each entry has `network` and `assetSymbol`, with no token contract. It defaults to an empty list (native automatic signing disabled). Example to add BNB only after configuring and testing the BSC native-transfer policy:
 ```json
 [
   { "network": "BSC", "assetSymbol": "BNB" }
 ]
 ```
-  The Worker validates the native symbol against the exact network registry. This setting must not contain a token or a native asset belonging to another chain.
+  The Worker validates the native symbol against the exact network registry. This setting must not contain a token or a native asset belonging to another chain. Set it to `[]` (or leave it unset) to keep all native-coin signing sources disabled.
 - Route selection: SideShift fixed-quote deposit amounts are compared by estimated USD value, not by raw token quantity. USDC/USDT are estimated at USD 1 per unit; native assets use the live Binance spot ticker for their chain's native asset. If a native-asset price cannot be retrieved, that candidate is excluded from automatic selection. This is a route-ranking estimate, not a guarantee of the lowest effective MYR cost.
 
 Before enabling, create a dedicated Turnkey wallet and restricted API identity. Turnkey's current EVM policy parser exposes the transaction sender, recipient, native value, chain ID, gas fields and calldata. When a matching Smart Contract Interface (ABI) is uploaded for an ERC-20 token contract, it also exposes the function name/signature and named arguments such as the transfer recipient and token amount. These are useful independent limits and should be used.
