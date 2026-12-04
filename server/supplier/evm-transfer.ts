@@ -4,7 +4,7 @@ import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets"
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
-import { hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftShift } from "./sideshift";
 import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
@@ -133,7 +133,7 @@ async function binanceNativeUsdPrice(pair: string) {
 }
 
 function isAcknowledged(runtime: Record<string, unknown>) {
-  // SideShift deposit recipients are per-order dynamic addresses. This explicit acknowledgement records that the Worker validates the dynamic recipient; Turnkey can independently constrain token contract, method, chain and amount, but not a static recipient allowlist for every future shift.
+  // SideShift deposit recipients are per-order dynamic addresses. The Worker validates the exact live quote, recipient and amount; Turnkey independently constrains the wallet, Base chain, USDC contract and ERC-20 transfer method.
   return String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").toLowerCase() === "true"
     && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK";
 }
@@ -148,8 +148,8 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
 }
 
 /**
- * Send only an allow-listed USDC/USDT ERC-20 transfer from the Paymegate EVM wallet
- * to the unique SideShift deposit address. Native-asset source transfers stay manual.
+ * Send only Base USDC ERC-20 transfers from the Paymegate EVM wallet
+ * to the unique SideShift deposit address, matching the dedicated Turnkey policy. All other chains/assets stay manual.
  */
 export async function submitSideShiftEvmDeposit(
   database: D1Database,
@@ -200,6 +200,15 @@ export async function submitSideShiftEvmDeposit(
   );
   if (!chain || !supportedToken || supportedToken.decimals !== reload.depositAssetDecimals) {
     throw new Error("SIDESHIFT_SOURCE_TOKEN_NOT_ALLOWLISTED");
+  }
+  // Match the Turnkey policy exactly. Do not let route discovery select another
+  // EVM chain or Base USDT and then rely on a signing-policy rejection.
+  if (
+    chain.network !== "BASE"
+    || String(reload.depositCoin).toUpperCase() !== "USDC"
+    || supportedToken.contract.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()
+  ) {
+    throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_BASE_USDC");
   }
 
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
