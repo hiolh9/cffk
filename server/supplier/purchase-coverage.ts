@@ -75,3 +75,57 @@ export function getSupplierPurchaseCoverageFailure(input: {
   }
   return null;
 }
+
+
+/**
+ * Returns the exact MYR minor-unit shortfall only when a verified, configured
+ * MooGold auto-reload policy can cover it in one bounded reload. This does not
+ * waive stock, quote, currency, per-SKU or per-account cost checks.
+ */
+export function getMooGoldAutoFundingShortfall(input: {
+  provider: string;
+  coverageFailure: SupplierPurchaseCoverageFailure | null;
+  balanceMinor: string;
+  reserveBalanceMinor: string;
+  totalCostMinor: string;
+  policy: {
+    enabled: boolean;
+    updatedBy: string | null;
+    minimumBalanceMinor: number;
+    targetBalanceMinor: number;
+    maxReloadMinor: number;
+    maxDailyReloadMinor: number;
+    maximumUsdtMyrRate: number | null;
+  } | null;
+}): string | null {
+  if (input.provider.trim().toLowerCase() !== "moogold"
+    || input.coverageFailure !== "SUPPLIER_BALANCE_INSUFFICIENT"
+    || !input.policy?.enabled
+    || !input.policy.updatedBy?.trim()) return null;
+
+  const balanceValues = [input.balanceMinor, input.reserveBalanceMinor, input.totalCostMinor];
+  if (balanceValues.some((value) => !/^(0|[1-9]\\d*)$/.test(value))) return null;
+  const policyValues = [
+    input.policy.minimumBalanceMinor,
+    input.policy.targetBalanceMinor,
+    input.policy.maxReloadMinor,
+    input.policy.maxDailyReloadMinor,
+  ];
+  if (policyValues.some((value) => !Number.isSafeInteger(value) || value < 0)
+    || input.policy.minimumBalanceMinor <= 0
+    || input.policy.targetBalanceMinor <= input.policy.minimumBalanceMinor
+    || input.policy.maxReloadMinor <= 0
+    || input.policy.maxDailyReloadMinor < input.policy.maxReloadMinor
+    || input.policy.maximumUsdtMyrRate === null
+    || !Number.isFinite(input.policy.maximumUsdtMyrRate)
+    || input.policy.maximumUsdtMyrRate <= 0) return null;
+
+  const balance = BigInt(input.balanceMinor);
+  const required = BigInt(input.totalCostMinor) + BigInt(input.reserveBalanceMinor);
+  const shortfall = required - balance;
+  if (shortfall <= 0n || shortfall > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  if (BigInt(input.policy.targetBalanceMinor) < required
+    || BigInt(input.policy.maxReloadMinor) < shortfall
+    || BigInt(input.policy.maxDailyReloadMinor) < shortfall) return null;
+  return shortfall.toString();
+}
