@@ -99,7 +99,8 @@ test("order-triggered reload pads tiny shortfalls to the one-USDT minimum", () =
 test("supplier orders remain blocked until MooGold reload credit is reconciled", () => {
   assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("SETTLED_PENDING_CONFIRMATION"));
   assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("RECONCILING"));
-  assert.ok(!ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("COMPLETED" as typeof ACTIVE_SUPPLIER_RELOAD_STATUSES[number]));
-  assert.ok(!ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("FAILED" as typeof ACTIVE_SUPPLIER_RELOAD_STATUSES[number]));
+  const pendingStatuses: readonly string[] = ACTIVE_SUPPLIER_RELOAD_STATUSES;
+  assert.equal(pendingStatuses.includes("COMPLETED"), false);
+  assert.equal(pendingStatuses.includes("FAILED"), false);
 });
 \n
