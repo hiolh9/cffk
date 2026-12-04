@@ -61,7 +61,7 @@ test("an uncertain MooGold supplier submission remains an active reload lock", (
 
 test("plans a specific supplier-order shortfall even before the normal balance threshold is reached", () => {
   const current = { ...base, currentBalanceMinor: 15000 };
-  expect(planSideShiftAutoReload(current)).toEqual({ eligible: false, reason: "BALANCE_ABOVE_THRESHOLD" });
+  assert.deepEqual(planSideShiftAutoReload(current), { eligible: false, reason: "BALANCE_ABOVE_THRESHOLD" });
   const plan = planSideShiftAutoReloadForRequiredShortfall(current, 5000);
   assert.equal(plan.eligible, true);
   if (plan.eligible) assert.ok(plan.requestedMyrMinor >= 5000);
