@@ -164,6 +164,60 @@ test("owner-funded supplier top-up records prepaid asset and owner advance witho
   }
 });
 
+test("legacy owner-funded supplier top-up is linked to balanced journals on a safe retry", async () => {
+  const { database, sqlite, close } = createTestDatabase();
+  try {
+    createLedgerTable(sqlite);
+    const date = new Date("2026-11-27T00:00:00.000Z").getTime();
+    const now = Date.now();
+    sqlite.run(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Prepayment_Personal_Advance', ?, NULL, NULL, -500, 0, ?, 'admin-1', ?)",
+      "GL-PREPAYMENT-moogold-moo-legacy-1",
+      date,
+      "Owner-funded prepayment [supplier:moogold] [invoice-ref:moo-legacy-1] [funded:owner]",
+      now,
+      now,
+    );
+    sqlite.run(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense_Personal_Advance', ?, NULL, NULL, -1.5, 1, ?, 'admin-1', ?)",
+      "GL-PREPAYMENT-moogold-moo-legacy-1-FEE",
+      date,
+      "Top-up processing fee [supplier:moogold] [Topup_Processing_Fee] [funded:owner]",
+      now,
+      now,
+    );
+
+    const result = await recordPrepaymentTopup(database, {
+      entryDate: new Date(date),
+      amountMyr: 500,
+      invoiceRef: "MOO-LEGACY-1",
+      supplierKey: "moogold",
+      fundedBy: "owner",
+      processingFeeMyr: 1.5,
+    });
+    assert.equal(result.alreadyRecorded, true);
+
+    const rows = sqlite.query(
+      "SELECT journalEntryId FROM acctGeneralLedger ORDER BY entryId",
+    ).all() as Array<{ journalEntryId: string | null }>;
+    assert.equal(rows.length, 2);
+    assert.ok(rows.every((row) => Boolean(row.journalEntryId)));
+
+    const journals = sqlite.query(
+      "SELECT entryId FROM acctJournalEntry ORDER BY entryId",
+    ).all() as Array<{ entryId: string }>;
+    assert.equal(journals.length, 2);
+    for (const journal of journals) {
+      const totals = sqlite.query(
+        "SELECT SUM(debitMyr) AS debits, SUM(creditMyr) AS credits FROM acctJournalLine WHERE entryId = ?",
+      ).get(journal.entryId) as { debits: number; credits: number };
+      assert.equal(totals.debits, totals.credits);
+    }
+  } finally {
+    close();
+  }
+});
+
 test("supplier wallet refund is recorded as a positive prepaid asset credit and keeps its reference", async () => {
   const { database, sqlite, close } = createTestDatabase();
   try {
