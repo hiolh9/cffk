@@ -103,7 +103,7 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
 
 test("SideShift ranks stablecoin and native coin routes by estimated USD value, not raw token quantity", async () => {
   const originalFetch = globalThis.fetch;
-  const requests: Array<{ path: string; body: any }> = [];
+  const requests: Array<{ path: string; body: { depositNetwork?: string } | null }> = [];
   const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -112,7 +112,9 @@ test("SideShift ranks stablecoin and native coin routes by estimated USD value, 
       return jsonResponse({ symbol: "BNBUSDT", price: "600" });
     }
     const request = new Request(input, init);
-    const body = request.method === "POST" ? await request.clone().json().catch(() => null) : null;
+    const body = request.method === "POST"
+      ? await request.clone().json().catch(() => null) as { depositNetwork?: string } | null
+      : null;
     requests.push({ path: url.pathname, body });
     if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
     if (url.pathname === "/api/v2/coins") return jsonResponse([
