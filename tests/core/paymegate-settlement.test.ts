@@ -8,6 +8,7 @@ import {
   parseBaseUsdcTransferReceipt,
   parseEvmNativeTransfer,
   parseEvmStablecoinTransferReceipt,
+  hasSufficientEvmConfirmations,
 } from "../../server/payment/paymegate-settlement";
 
 const wallet = "0x1111111111111111111111111111111111111111";
@@ -126,4 +127,13 @@ test("Paymegate fee reconciliation derives only the positive gross-order to veri
   assert.equal(calculatePaymegateSettlementFeeMyr("10000", 1, 100), 0);
   assert.equal(calculatePaymegateSettlementFeeMyr("10000", 1, 101), -1);
   assert.throws(() => calculatePaymegateSettlementFeeMyr("0", 1, 1), /VALUE_INVALID/);
+});
+
+test("EVM payout accounting waits for the configured chain confirmation depth", () => {
+  assert.equal(hasSufficientEvmConfirmations("0x64", "0x6f", 12), true);
+  assert.equal(hasSufficientEvmConfirmations("0x64", "0x6e", 12), false);
+  assert.equal(hasSufficientEvmConfirmations("0x64", "0x63", 12), false);
+  assert.equal(hasSufficientEvmConfirmations("0x64", "0x6f", 0), false);
+  assert.equal(hasSufficientEvmConfirmations("invalid", "0x6f", 12), false);
+  assert.equal(hasSufficientEvmConfirmations("0x64", "0x6f", Number.MAX_SAFE_INTEGER + 1), false);
 });
