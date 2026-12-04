@@ -736,6 +736,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
     const gasAccounts = await db.select().from(acctAccount).where(and(
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
       eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.assetSymbol, native.symbol),
       eq(acctAccount.network, resolved.chain.network),
       eq(acctAccount.isActive, true),
