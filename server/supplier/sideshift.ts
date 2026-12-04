@@ -334,8 +334,8 @@ export async function createSideShiftFixedReload(
   const candidates = input.sourceCandidates?.length
     ? input.sourceCandidates
     : [input.source ?? defaultSource];
-  // The supported payout scanner currently recognizes at most two stablecoins on each of seven EVM chains.
-  if (candidates.length > 14) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
+  // The supported payout scanner recognizes up to 14 stablecoins plus one native asset on each of seven EVM chains.
+  if (candidates.length > 21) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
   const coins = await listSideShiftCoins(runtime, input.userIp);
 
   const quoted = await Promise.allSettled(candidates.map(async (candidate) => {
