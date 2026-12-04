@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
 
 const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
@@ -96,3 +96,10 @@ test("order-triggered reload pads tiny shortfalls to the one-USDT minimum", () =
   }, 100).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
 });
 
+test("supplier orders remain blocked until MooGold reload credit is reconciled", () => {
+  assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("SETTLED_PENDING_CONFIRMATION"));
+  assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("RECONCILING"));
+  assert.ok(!ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("COMPLETED" as typeof ACTIVE_SUPPLIER_RELOAD_STATUSES[number]));
+  assert.ok(!ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("FAILED" as typeof ACTIVE_SUPPLIER_RELOAD_STATUSES[number]));
+});
+\n
