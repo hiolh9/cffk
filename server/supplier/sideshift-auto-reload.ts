@@ -7,10 +7,9 @@ import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
-import { isTurnkeyEvmAssetAllowed } from "./evm-transfer";
+import { canAutoFundSideShift, isTurnkeyEvmAssetAllowed, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
-import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
 import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
