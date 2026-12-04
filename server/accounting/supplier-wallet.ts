@@ -354,6 +354,162 @@ export async function recordPrepaymentTopup(
   };
 }
 
+/**
+ * Record a supplier wallet top-up paid from business funds previously
+ * transferred to the proprietor's personal account. This clears Owner Clearing,
+ * not Owner Current (which represents a proprietor advance).
+ */
+export async function recordPrepaymentTopupFromOwnerClearing(
+  database: D1Database,
+  input: {
+    entryDate: Date;
+    amountMyr: number;
+    invoiceRef: string;
+    supplierKey: string;
+    description?: string;
+    processingFeeMyr?: number;
+    paymentChannel?: string;
+    createdBy?: string | null;
+  },
+) {
+  const amount = round2(Number(input.amountMyr));
+  const fee = round2(Number(input.processingFeeMyr) || 0);
+  const supplierKey = input.supplierKey.trim().toLowerCase();
+  const invoiceRef = input.invoiceRef.trim();
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(fee) || fee < 0) {
+    throw new Error("OWNER_CLEARING_TOPUP_AMOUNT_INVALID");
+  }
+  if (!supplierKey || !invoiceRef || invoiceRef.length > 160) {
+    throw new Error("OWNER_CLEARING_TOPUP_REFERENCE_REQUIRED");
+  }
+  if (Number.isNaN(input.entryDate.getTime())) throw new Error("OWNER_CLEARING_TOPUP_DATE_INVALID");
+
+  const db = createDrizzleDb(database);
+  const clearingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+  const prepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
+  const feeAccountId = fee > 0 ? await ensureSystemAccount(database, "SYS-GATEWAY-FEE") : null;
+  const sourceId = supplierKey + ":" + invoiceRef.toLowerCase();
+  const [existing] = await db.select({ entryId: acctJournalEntry.entryId })
+    .from(acctJournalEntry)
+    .where(and(
+      eq(acctJournalEntry.sourceType, "OWNER_CLEARING_SUPPLIER_TOPUP"),
+      eq(acctJournalEntry.sourceId, sourceId),
+    )).limit(1);
+
+  if (existing) {
+    const lines = await db.select().from(acctJournalLine)
+      .where(eq(acctJournalLine.entryId, existing.entryId));
+    const prepaidLine = lines.find((line) => line.accountId === prepaidAccountId);
+    const clearingLine = lines.find((line) => line.accountId === clearingAccountId);
+    const feeLine = feeAccountId ? lines.find((line) => line.accountId === feeAccountId) : null;
+    const matches = Boolean(
+      prepaidLine && clearingLine &&
+      Math.abs(Number(prepaidLine.debitMyr) - amount) < 0.009 &&
+      Number(prepaidLine.creditMyr) === 0 &&
+      Math.abs(Number(clearingLine.creditMyr) - round2(amount + fee)) < 0.009 &&
+      Number(clearingLine.debitMyr) === 0 &&
+      (fee === 0
+        ? !lines.some((line) => line.accountId === "SYS-GATEWAY-FEE" && Number(line.debitMyr) > 0)
+        : feeLine && Math.abs(Number(feeLine.debitMyr) - fee) < 0.009 && Number(feeLine.creditMyr) === 0)
+    );
+    if (!matches) throw new Error("OWNER_CLEARING_TOPUP_REFERENCE_REUSED");
+    const [glRow] = await db.select({ entryId: acctGeneralLedger.entryId })
+      .from(acctGeneralLedger)
+      .where(and(
+        eq(acctGeneralLedger.journalEntryId, existing.entryId),
+        eq(acctGeneralLedger.type, "Prepayment"),
+      )).limit(1);
+    if (!glRow) throw new Error("OWNER_CLEARING_TOPUP_INCOMPLETE");
+    return {
+      entryId: glRow.entryId,
+      journalEntryId: existing.entryId,
+      type: "Prepayment" as const,
+      fundedBy: "owner-clearing" as const,
+      amountMyr: -amount,
+      feeEntryId: null,
+      processingFeeMyr: -fee,
+      ownerClearingUsedMyr: round2(amount + fee),
+      alreadyRecorded: true,
+    };
+  }
+
+  // Include activity dated on the selected top-up date when checking the
+  // clearing balance, so a back-dated top-up cannot use a later transfer.
+  const accounts = await listAccountingAccounts(database, new Date(input.entryDate.getTime() + 1));
+  const available = round2(Number(accounts.find((account) => account.accountId === clearingAccountId)?.balanceMyr ?? 0));
+  const clearingUsed = round2(amount + fee);
+  if (clearingUsed > available + 0.009) {
+    throw new Error("OWNER_CLEARING_INSUFFICIENT_FUNDS");
+  }
+
+  const entryId = "GL-" + crypto.randomUUID();
+  const feeEntryId = fee > 0 ? "GL-" + crypto.randomUUID() : null;
+  const journalEntryId = "JRN-" + crypto.randomUUID();
+  const now = new Date();
+  const channelTag = input.paymentChannel?.trim()
+    ? " [channel:" + input.paymentChannel.trim().toLowerCase() + "]"
+    : "";
+  const description = (
+    (input.description?.trim() || "Supplier prepayment top-up Invoice " + invoiceRef) +
+    " [supplier:" + supplierKey + "] [funded:owner-clearing]" +
+    channelTag
+  ).slice(0, 500);
+  const feeDescription = (
+    "Top-up processing fee Invoice " + invoiceRef +
+    " [supplier:" + supplierKey + "] [Topup_Processing_Fee] [funded:owner-clearing]" +
+    channelTag
+  ).slice(0, 500);
+
+  const statements: D1PreparedStatement[] = [
+    database.prepare(
+      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).bind(
+      journalEntryId,
+      input.entryDate.getTime(),
+      "OWNER_CLEARING_SUPPLIER_TOPUP",
+      sourceId,
+      "Supplier prepayment from owner clearing — " + supplierKey + " / " + invoiceRef,
+      now.getTime(),
+      input.createdBy ?? null,
+    ),
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
+    ).bind(journalEntryId, prepaidAccountId, amount, "Supplier wallet top-up " + invoiceRef),
+  ];
+  if (fee > 0 && feeAccountId) {
+    statements.push(database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
+    ).bind(journalEntryId, feeAccountId, fee, "Top-up payment processing fee " + invoiceRef));
+  }
+  statements.push(
+    database.prepare(
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
+    ).bind(journalEntryId, clearingAccountId, clearingUsed, "Clear business funds paid through proprietor's personal account"),
+    database.prepare(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Prepayment', ?, NULL, ?, ?, 0, ?, ?, ?)",
+    ).bind(entryId, input.entryDate.getTime(), description, journalEntryId, -amount, now.getTime(), input.createdBy ?? null, now.getTime()),
+  );
+  if (fee > 0 && feeEntryId) {
+    statements.push(database.prepare(
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense', ?, NULL, NULL, ?, 1, ?, ?, ?)",
+    ).bind(feeEntryId, input.entryDate.getTime(), feeDescription, -fee, now.getTime(), input.createdBy ?? null, now.getTime()));
+  }
+  await database.batch(statements);
+
+  return {
+    entryId,
+    journalEntryId,
+    type: "Prepayment" as const,
+    fundedBy: "owner-clearing" as const,
+    amountMyr: -amount,
+    feeEntryId,
+    processingFeeMyr: -fee,
+    ownerClearingUsedMyr: clearingUsed,
+    ownerClearingBalanceMyr: round2(available - clearingUsed),
+    alreadyRecorded: false,
+  };
+}
+
 export async function recordSupplierWalletRefund(
   database: D1Database,
   input: {
