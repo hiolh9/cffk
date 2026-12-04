@@ -128,8 +128,15 @@ export function getMooGoldAutoFundingShortfall(input: {
   const required = BigInt(input.totalCostMinor) + BigInt(input.reserveBalanceMinor);
   const shortfall = required - balance;
   if (shortfall <= 0n || shortfall > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  // SideShift's automatic fixed-quote flow does not accept a settlement below
+  // 1 USDT. Reserve enough MYR capacity for that floor when the order gap is tiny.
+  const minimumTransferMyrMinor = Math.ceil(input.policy.maximumUsdtMyrRate * 100);
+  if (!Number.isSafeInteger(minimumTransferMyrMinor) || minimumTransferMyrMinor <= 0) return null;
+  const requiredReload = shortfall > BigInt(minimumTransferMyrMinor)
+    ? shortfall
+    : BigInt(minimumTransferMyrMinor);
   if (BigInt(input.policy.targetBalanceMinor) < required
-    || BigInt(input.policy.maxReloadMinor) < shortfall
-    || BigInt(input.policy.maxDailyReloadMinor) < shortfall) return null;
+    || BigInt(input.policy.maxReloadMinor) < requiredReload
+    || BigInt(input.policy.maxDailyReloadMinor) < requiredReload) return null;
   return shortfall.toString();
 }
