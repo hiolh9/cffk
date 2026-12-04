@@ -98,10 +98,11 @@ async function resolveRpc(runtime: Record<string, unknown>, network: string) {
   if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const overrides = parseRpcOverrides(runtime);
   const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
-  if (network === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  if (normalizedNetwork === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  const configuredRpc = overrides[normalizedNetwork];
   const urls = [
-    ...(overrides[network] ? [overrides[network]!] : []),
-    ...chain.rpcUrls.filter((value) => value !== overrides[network]),
+    ...(configuredRpc ? [configuredRpc] : []),
+    ...chain.rpcUrls.filter((value) => value !== configuredRpc),
   ];
   for (const url of urls) {
     try {
