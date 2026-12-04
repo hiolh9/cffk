@@ -27,6 +27,47 @@ describe("supplier fulfillment", () => {
     }
   });
 
+  test("holds paid MooGold supplier orders until a settled reload is reconciled into Supplier Prepaid", async () => {
+    const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
+    try {
+      const now = Date.now();
+      sqlite.query("INSERT INTO product_v2 (id, categoryId, name, slug, status, sort, createdAt, updatedAt) VALUES (1, NULL, 'Supplier product', 'supplier-product', 'ACTIVE', 0, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO productSku (id, productId, name, price, status, fulfillmentSource, deliveryType, physicalStock, minBuy, maxBuy, sort, createdAt, updatedAt) VALUES (1, 1, 'SKU', 100, 'ACTIVE', 'SUPPLIER', 'SUPPLIER', NULL, 1, 10, 0, ?, ?)").run(now, now);
+      sqlite.query('INSERT INTO "order" (id, orderNo, productId, productSkuId, productNameSnapshot, productSkuNameSnapshot, unitPrice, quantity, amount, currency, contactType, paymentProvider, fulfillmentSourceSnapshot, deliveryTypeSnapshot, status, paymentStatus, deliveryStatus, createdAt, updatedAt) VALUES (1, "ORDER-RELOAD-HOLD-1", 1, 1, "Supplier product", "SKU", 100, 1, 100, "MYR", "EMAIL", "TEST", "SUPPLIER", "SUPPLIER", "PAID", "PAID", "NOT_DELIVERED", ?, ?)').run(now, now);
+      sqlite.query("INSERT INTO supplierAccount (id, provider, baseUrl, normalizedApiOrigin, protocolVersion, name, currency, credentialsJson, enabled, createdAt, updatedAt) VALUES ('moogold-account', 'moogold', 'https://moogold.com', 'https://moogold.com', 'moogold_v1', 'MooGold', 'MYR', '{}', 1, ?, ?)").run(now, now);
+      sqlite.query("INSERT INTO supplierBinding (id, productSkuId, provider, normalizedApiOrigin, protocolVersion, upstreamProductId, upstreamSkuId, upstreamProductName, upstreamSkuName, referenceCostMinor, maxCostMinor, remoteStatus, createdAt, updatedAt) VALUES (1, 1, 'moogold', 'https://moogold.com', 'moogold_v1', 'product-1', 'sku-1', 'Supplier product', 'SKU', '100', '200', 'active', ?, ?)").run(now, now);
+      const snapshot = JSON.stringify({
+        provider: "moogold",
+        normalizedApiOrigin: "https://moogold.com",
+        protocolVersion: "moogold_v1",
+        upstreamProductId: "product-1",
+        upstreamSkuId: "sku-1",
+        referenceCostMinor: "100",
+        maxCostMinor: "200",
+      });
+      sqlite.query("INSERT INTO supplierOrder (id, orderId, productSkuId, supplierBindingId, selectedAccountId, quantity, totalCostMinor, currency, bindingSnapshotJson, state, createdAt, updatedAt) VALUES (1, 1, 1, 1, 'moogold-account', 1, '100', 'MYR', ?, 'pending', ?, ?)").run(snapshot, now, now);
+      sqlite.query("INSERT INTO sideShiftSupplierReload (reloadId, supplierAccountId, moogoldOrderId, moogoldPaymentAddress, moogoldAmount, walletCurrency, status, createdAt, updatedAt) VALUES ('reload-reconcile-hold', 'moogold-account', 'mg-order-1', 'TMockAddress', '1.00', 'USDT', 'SETTLED_PENDING_CONFIRMATION', ?, ?)").run(now, now);
+
+      const result = await processSupplierOrder(database, 1, {});
+      const task = sqlite.query("SELECT state, providerRequestNo, upstreamOrderId, lastErrorCode FROM supplierOrder WHERE id = 1").get() as {
+        state: string;
+        providerRequestNo: string | null;
+        upstreamOrderId: string | null;
+        lastErrorCode: string | null;
+      };
+
+      expect(result).toEqual({ status: "pending", errorCode: "supplier_prepaid_reload_reconciliation_pending" });
+      expect(task).toMatchObject({
+        state: "pending",
+        providerRequestNo: null,
+        upstreamOrderId: null,
+        lastErrorCode: "supplier_prepaid_reload_reconciliation_pending",
+      });
+    } finally {
+      close();
+    }
+  });
+
   test("blocks refunds while an upstream supplier purchase is unresolved", async () => {
     const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
     try {
