@@ -137,9 +137,34 @@ export async function resolveRpc(runtime: Record<string, unknown>, network: stri
       }
       return { chain, rpcUrl: url };
     } catch (cause) {
-      const raw = cause instanceof Error ? cause.message : "UNKNOWN_ERROR";
-      const safeError = /^[A-Z0-9_:-]{1,80}$/i.test(raw) ? raw : (cause instanceof Error && cause.name === "AbortError" ? "TIMEOUT" : "FETCH_OR_RESPONSE_ERROR");
-      attempts.push({ host, stage, error: safeError });
+      const error = cause instanceof Error ? cause : new Error("UNKNOWN_ERROR");
+      const rawMessage = error.message || "UNKNOWN_ERROR";
+      const safeError = /^[A-Z0-9_:-]{1,80}$/i.test(rawMessage)
+        ? rawMessage
+        : (error.name === "AbortError" ? "TIMEOUT" : "FETCH_OR_RESPONSE_ERROR");
+      // Keep enough runtime detail to distinguish DNS/TLS/connectivity failures,
+      // rejected redirects, malformed JSON and platform fetch errors. Strip URLs,
+      // credentials, IP addresses and long opaque tokens before logging.
+      const sanitize = (value: unknown) => String(value ?? "")
+        .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
+        .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
+        .slice(0, 140);
+      const nested = error.cause && typeof error.cause === "object"
+        ? error.cause as { name?: unknown; message?: unknown; code?: unknown }
+        : null;
+      attempts.push({
+        host,
+        stage,
+        error: safeError,
+        errorName: sanitize(error.name || "Error"),
+        errorDetail: sanitize(rawMessage),
+        causeName: sanitize(nested?.name),
+        causeCode: sanitize(nested?.code),
+        causeDetail: sanitize(nested?.message),
+      } as typeof attempts[number] & Record<string, string>);
       // Try the next chain-specific public endpoint.
     }
   }
