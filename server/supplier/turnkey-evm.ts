@@ -156,7 +156,7 @@ async function turnkeyRequest<T>(
         "x-stamp": stamp,
       },
       body,
-      redirect: "error",
+      redirect: "follow",
       signal: controller.signal,
     });
     const text = await response.text();
