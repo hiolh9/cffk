@@ -362,9 +362,10 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
   }
 
   let customerPaidAmountMinor: number | null = null;
+  let customerPaymentProvider: string | null = null;
   if (task.orderId != null) {
     const [paidOrder] = await db
-      .select({ paymentStatus: order.paymentStatus, status: order.status, amount: order.amount, orderNo: order.orderNo })
+      .select({ paymentStatus: order.paymentStatus, status: order.status, amount: order.amount, orderNo: order.orderNo, paymentProvider: order.paymentProvider })
       .from(order)
       .where(eq(order.id, task.orderId))
       .limit(1);
@@ -372,6 +373,7 @@ export async function processSupplierOrder(database: D1Database, supplierOrderId
       return failTask(database, db, task.id, "order_not_paid", true);
     }
     customerPaidAmountMinor = Number(paidOrder.amount ?? 0);
+    customerPaymentProvider = paidOrder.paymentProvider;
     try {
       const { getReviewOrderAmountCents } = await import("@/server/ops/risk-limits");
       const reviewCents = await getReviewOrderAmountCents(database);
@@ -653,11 +655,12 @@ try {
         accountMaxOrderCostMinor: account.maxOrderCostMinor,
       });
       if (coverageFailure) {
-        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold" && customerPaidAmountMinor !== null && customerPaidAmountMinor > 0) {
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold" && customerPaymentProvider === "PAYMEGATE" && customerPaidAmountMinor !== null && customerPaidAmountMinor > 0) {
           const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
             .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
           const shortfall = getMooGoldAutoFundingShortfall({
             provider: account.provider,
+            paymentProvider: customerPaymentProvider ?? "",
             coverageFailure,
             balanceMinor: connection.balance.amountMinor,
             reserveBalanceMinor: account.reserveBalanceMinor,

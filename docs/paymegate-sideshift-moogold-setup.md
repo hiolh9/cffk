@@ -33,8 +33,8 @@ EVM payout receipts are not booked immediately after inclusion in a block. The r
 5. Create a MooGold reload from the administrator page. The system requests an exact fixed SideShift quote and uses MooGold's returned one-time TRON payment address. You do not need a personal TRON wallet or TRX; SideShift sends USDT directly to MooGold.
 6. If restricted Turnkey signing is enabled and the exact source pair is allow-listed, the Worker submits the exact ERC-20 token or native-coin transaction automatically. Otherwise, send the exact quoted deposit asset, network, amount, and address manually from the configured wallet. Never substitute a different chain or token.
 7. For a manual transfer, submit the transaction hash for verification. The service verifies the receipt against the exact SideShift shift details.
-8. Allow the Worker cron to poll SideShift. Once the exact USDT/TRON settlement transfer is independently verified on-chain to the reload's unique MooGold payment address, the system automatically books the supplier-prepayment asset at the settlement-time BNM USD/MYR valuation and records the source asset FIFO cost. This does not wait for the supplier wallet display to update.
-9. Check MooGold account history and wallet balance independently. A chain-confirmed transfer is evidence of payment to the unique address, not proof that MooGold's internal wallet display has posted the credit. The administrator balance-sync confirmation updates the operational reconciliation status only; it does not create a second supplier-prepayment journal.
+8. Allow the Worker cron to poll SideShift. Once the exact USDT/TRON settlement transfer is independently verified on-chain to the reload's unique MooGold payment address, the reload moves to `SETTLED_PENDING_CONFIRMATION`. **No Supplier Prepaid journal is posted yet.** Chain confirmation proves that USDT reached the unique address; it does not prove that MooGold has credited the internal MYR wallet.
+9. Open MooGold account history and verify the reload order, amount and actual MYR wallet increase. Then use Sparkpay's administrator balance-sync confirmation to confirm the exact post-reload MYR balance. Only after this confirmation does the system consume the source digital asset at FIFO cost, post Supplier Prepaid (including any FX difference), mark the reload `COMPLETED`, and release pending MooGold supplier tasks for a fresh balance/quote check. If the history or balance is unclear, leave the reload pending and do not create another reload.
 
 ## 3. Optional Turnkey signing — keep disabled until independently secured
 
@@ -123,14 +123,17 @@ Configure these limits in Accounting → Digital Assets → MooGold automatic re
 - Cooldown (minutes): minimum time between claims.
 - MYR / USDT maximum rate: a ceiling above the current BNM USD/MYR rate. The system rounds USDT down against this ceiling, so it may underfill the target rather than exceed the approved MYR cap. If the live BNM rate rises above the ceiling, the scheduler skips the reload.
 
+For paid-order-triggered replenishment, the planner deliberately avoids funding only the exact current order cost. Its desired post-reload balance is the higher of the configured target balance and the current order's required supplier balance plus the configured minimum-balance buffer. The single-reload and daily caps still apply: if they cannot fund the whole buffer, the system may use the remaining permitted amount, but it will not create a partial reload that leaves the paid order underfunded. This lets the next small order use the remaining MooGold balance without another immediate conversion, while keeping the refill bounded.
+
 The scheduler evaluates the policy every five minutes. It will not create a reload if there is an active reload/claim, the cooldown is active, the daily budget is exhausted, the MooGold balance cannot be read in MYR, more than one enabled MooGold account exists, the EVM source asset or same-network native gas reserve is insufficient, SideShift fixed routing is unavailable, the configured gas-fee ceiling is missing, or Turnkey is not ready. Native source quotes are capped at the lesser of the live on-chain and ledger balances after a conservative gas reserve. Daily budget accounting includes same-day manual reloads as well as automatic claims. Manual and automatic creation both acquire the same atomic per-supplier claim before creating the MooGold dynamic address, preventing a manual admin click and the scheduled policy from racing into two simultaneous reloads. The automatic claim also rechecks that the exact policy version remains enabled inside the D1 statement.
 
 After the exact TRON USDT transfer is confirmed, the reload is marked `SETTLED_PENDING_CONFIRMATION`. The supplier-prepayment journal is not posted yet. An administrator must preview the live MooGold MYR balance, verify the increase against MooGold account history, and confirm the exact post-reload balance. Only then is the FIFO asset consumption and Supplier Prepaid journal posted and the reload marked `COMPLETED`. This manual gate is required because MooGold does not expose a reload-specific credit receipt.
 \n
 ### Order-triggered replenishment when MooGold is short
 
-The current order flow can defer a MooGold MYR wallet shortage only when all of these conditions hold:
+The current order flow can defer a MooGold MYR wallet shortage only for a **Paymegate** checkout, and only when all of these conditions hold:
 
+- The selected customer payment provider is Paymegate. HitPay/FPX, bank transfers, manual orders and other gateways do not use this EVM funding route and continue to require the normal supplier wallet balance.
 - The supplier account and live supplier balance are both MYR.
 - The supplier is MooGold (this does not apply to ACG or other suppliers).
 - A saved MooGold auto-reload policy is enabled by an administrator and has a valid actor.

@@ -108,7 +108,20 @@ export function planSideShiftAutoReloadForRequiredShortfall(
   }
 
   const forcedMinimum = Math.max(input.policy.minimumBalanceMinor, input.currentBalanceMinor + 1);
-  const forcedTarget = Math.max(input.policy.targetBalanceMinor, Number(requiredTargetBig));
+  // Treat the configured minimum balance as a post-order safety buffer as well
+  // as the normal scheduler threshold. This prevents a paid order from causing
+  // a top-up that leaves the supplier wallet exactly at that order's cost.
+  // The configured target remains the preferred refill level; the per-reload
+  // and daily caps below may reduce the buffer but can never underfund the order.
+  const bufferedTargetBig = requiredTargetBig + BigInt(input.policy.minimumBalanceMinor);
+  const configuredTargetBig = BigInt(input.policy.targetBalanceMinor);
+  const desiredTargetBig = configuredTargetBig > bufferedTargetBig
+    ? configuredTargetBig
+    : bufferedTargetBig;
+  if (desiredTargetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+  const forcedTarget = Number(desiredTargetBig);
   const plan = planSideShiftAutoReload({
     ...input,
     policy: {

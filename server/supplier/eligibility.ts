@@ -121,7 +121,7 @@ export async function assertSupplierSkuPublishable(db: SupplierDb, productSkuId:
  * the catalog price, but ACG's valuation endpoint is the authoritative price
  * used by the purchase request and can differ from factory_price.
  */
-export async function assertSupplierSkuOrderable(database: D1Database, productSkuId: number, quantity = 1) {
+export async function assertSupplierSkuOrderable(database: D1Database, productSkuId: number, quantity = 1, paymentProvider?: string) {
   const db = createDrizzleDb(database);
   const [binding] = await db.select().from(supplierBinding).where(and(eq(supplierBinding.productSkuId, productSkuId), eq(supplierBinding.enabled, true))).limit(1);
   if (!binding) appError("SUPPLIER_BINDING_NOT_FOUND");
@@ -184,11 +184,12 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
       });
       if (coverageFailure) {
         let autoFundingShortfall: string | null = null;
-        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold") {
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold" && paymentProvider === "PAYMEGATE") {
           const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
             .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
           autoFundingShortfall = getMooGoldAutoFundingShortfall({
             provider: account.provider,
+            paymentProvider: paymentProvider ?? "",
             coverageFailure,
             balanceMinor: connection.balance.amountMinor,
             reserveBalanceMinor: account.reserveBalanceMinor,
@@ -198,8 +199,8 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
             policy: autoReloadPolicy ?? null,
           });
         }
-        // Only an enabled MooGold policy with enough target/single/daily headroom
-        // may defer the liquidity check until after verified customer payment.
+        // Only a Paymegate order backed by an enabled MooGold policy with enough
+        // target/single/daily headroom may defer liquidity until verified payment.
         if (!autoFundingShortfall) appError(coverageFailure);
       }
       return { binding, account, quote: purchaseCost };
