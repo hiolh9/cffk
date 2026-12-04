@@ -82,17 +82,17 @@ For every stablecoin contract you intend to automate, add a Smart Contract Inter
   }
 ]
 ```
-Create a policy for the exact API identity, signing wallet, EVM chain ID and token contract, and require the ERC-20 `transfer` function/signature plus a conservative maximum `amount`. Example only: if the uploaded interface above is used for Base USDC, a policy condition could be:
-```text
-activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' &&
-eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' &&
-eth.tx.chain_id == 8453 &&
-eth.tx.to == '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' &&
-eth.tx.function_name == 'transfer' &&
-eth.tx.function_signature == '0xa9059cbb' &&
-eth.tx.contract_call_args['amount'] <= 500000000
+Create a policy for the exact API identity, signing wallet, EVM chain ID and token contract, and require the ERC-20 `transfer` function/signature plus a conservative maximum `amount`. Example only: if the uploaded interface above is used for Base USDC, the policy JSON could be:
+```json
+{
+  "policyName": "Sparkpay Base USDC bounded SideShift transfer",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '<TURNKEY_API_USER_ID>')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' && eth.tx.chain_id == 8453 && eth.tx.to == '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913' && eth.tx.function_name == 'transfer' && eth.tx.function_signature == '0xa9059cbb' && eth.tx.contract_call_args['amount'] <= 500000000",
+  "notes": "Only the designated API user may sign Base USDC transfers, capped at 500 USDC."
+}
 ```
-The example caps the token amount at 500 USDC (6 decimals); choose a lower operational cap if appropriate and use the correct base-unit cap for each token's decimals. The policy can also compare `eth.tx.contract_call_args['to']` to a fixed recipient or static recipient allowlist. For native transfers, use a separate policy restricted to the wallet, chain ID, a maximum `eth.tx.value`, an acceptable gas ceiling, and empty calldata (`eth.tx.data == '0x'`).
+Replace `<TURNKEY_API_USER_ID>` with the exact Turnkey API-only user ID. The example caps the token amount at 500 USDC (6 decimals); choose a lower operational cap if appropriate and use the correct base-unit cap for each token's decimals. The policy can also compare `eth.tx.contract_call_args['to']` to a fixed recipient or static recipient allowlist. For native transfers, use a separate policy restricted to the wallet, chain ID, a maximum `eth.tx.value`, an acceptable gas ceiling, and empty calldata (`eth.tx.data == '0x'`).
 
 Turnkey evaluates all applicable policies: any applicable DENY wins, and otherwise at least one applicable ALLOW is required. Review the two existing Active policies in the Sparkpay organization to ensure that neither is a broader signing ALLOW that would bypass the intended contract/chain/amount restrictions. Do not assume that adding one constrained ALLOW makes a previously broad ALLOW restrictive.
 
