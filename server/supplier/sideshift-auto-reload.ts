@@ -14,7 +14,7 @@ import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured }
 import { isPublicIpAddress, planSideShiftAutoReload } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
-const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "SUPPLIER_SUBMISSION_UNKNOWN", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+export const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "SUPPLIER_SUBMISSION_UNKNOWN", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
 
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
