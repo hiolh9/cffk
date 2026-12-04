@@ -47,7 +47,7 @@ export async function processPendingSideShiftReloads(
     updatedAt: now,
   }).where(and(
     eq(sideShiftSupplierReload.status, "RECONCILING"),
-    inArray(sideShiftSupplierReload.supplierCreditStatus, ["VERIFYING", "PAYMENT_CONFIRMED"]),
+    eq(sideShiftSupplierReload.supplierCreditStatus, "VERIFYING"),
     lt(sideShiftSupplierReload.updatedAt, new Date(now.getTime() - 10 * 60_000)),
   ));
   // A Worker can be terminated after Turnkey has accepted a signing activity but
