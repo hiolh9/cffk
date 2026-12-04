@@ -131,8 +131,9 @@ After the exact TRON USDT transfer is confirmed, the reload is marked `SETTLED_P
 \n
 ### Order-triggered replenishment when MooGold is short
 
-The current order flow can defer a MooGold MYR wallet shortage only when all of these conditions hold:
+The current order flow can defer a MooGold MYR wallet shortage only for a **Paymegate** checkout, and only when all of these conditions hold:
 
+- The selected customer payment provider is Paymegate. HitPay/FPX, bank transfers, manual orders and other gateways do not use this EVM funding route and continue to require the normal supplier wallet balance.
 - The supplier account and live supplier balance are both MYR.
 - The supplier is MooGold (this does not apply to ACG or other suppliers).
 - A saved MooGold auto-reload policy is enabled by an administrator and has a valid actor.
