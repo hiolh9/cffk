@@ -78,12 +78,13 @@ export function getSupplierPurchaseCoverageFailure(input: {
 
 
 /**
- * Returns the exact MYR minor-unit shortfall only when a verified, configured
- * MooGold auto-reload policy can cover it in one bounded reload. This does not
+ * Returns the exact MYR minor-unit shortfall only for a Paymegate-funded order
+ * when a verified, configured MooGold auto-reload policy can cover it in one bounded reload. This does not
  * waive stock, quote, currency, per-SKU or per-account cost checks.
  */
 export function getMooGoldAutoFundingShortfall(input: {
   provider: string;
+  paymentProvider: string;
   coverageFailure: SupplierPurchaseCoverageFailure | null;
   balanceMinor: string;
   reserveBalanceMinor: string;
@@ -101,6 +102,7 @@ export function getMooGoldAutoFundingShortfall(input: {
   } | null;
 }): string | null {
   if (input.provider.trim().toLowerCase() !== "moogold"
+    || input.paymentProvider.trim().toUpperCase() !== "PAYMEGATE"
     || input.coverageFailure !== "SUPPLIER_BALANCE_INSUFFICIENT"
     || input.accountCurrency.trim().toUpperCase() !== "MYR"
     || input.balanceCurrency.trim().toUpperCase() !== "MYR"
