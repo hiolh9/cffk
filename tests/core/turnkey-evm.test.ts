@@ -7,10 +7,40 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { testTurnkeyBaseUsdcSigner } from "../../server/supplier/evm-transfer";
+import { getTurnkeyEvmAutomationAssets, isTurnkeyEvmAssetAllowed, testTurnkeyBaseUsdcSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
+
+test("Turnkey EVM automation defaults to Base USDC and only expands to exact configured allow-listed stablecoins", () => {
+  const defaults = getTurnkeyEvmAutomationAssets({});
+  assert.equal(defaults.length, 1);
+  assert.equal(defaults[0]?.network, "BASE");
+  assert.equal(defaults[0]?.assetSymbol, "USDC");
+  assert.equal(isTurnkeyEvmAssetAllowed({}, "BASE", "USDC", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed({}, "BASE", "USDT", "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2"), false);
+
+  const configured = {
+    SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify([
+      { network: "ETHEREUM", assetSymbol: "USDT", tokenContractAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+      { network: "ARBITRUM", assetSymbol: "USDC", tokenContractAddress: "0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+      { network: "BSC", assetSymbol: "USDT", tokenContractAddress: "0x55d398326f99059ff775485246999027b3197955" },
+    ]),
+  };
+  const assets = getTurnkeyEvmAutomationAssets(configured);
+  assert.equal(assets.length, 3);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "ethereum", "usdt", "0xdac17f958d2ee523a2206206994597c13d831ec7"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "BSC", "USDT", "0x55d398326f99059ff775485246999027b3197955"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "BASE", "USDC", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), false);
+  assert.throws(() => getTurnkeyEvmAutomationAssets({
+    SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify([
+      { network: "ETHEREUM", assetSymbol: "USDT", tokenContractAddress: "0x1111111111111111111111111111111111111111" },
+    ]),
+  }), /SIDESHIFT_TURNKEY_EVM_ASSET_NOT_ALLOWLISTED/);
+  assert.throws(() => getTurnkeyEvmAutomationAssets({
+    SIDESHIFT_TURNKEY_EVM_ASSETS: "{not-json",
+  }), /SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON/);
+});
 
 test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
   assert.equal(
