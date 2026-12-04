@@ -7,8 +7,9 @@ import { loadSupplierCredentials } from "./credentials";
 import { supplierPurchaseContextSchema } from "./schema";
 import type { SupplierDb } from "./import";
 import { createDrizzleDb } from "@/database/drizzle";
+import { sideShiftAutoReloadPolicy } from "@/database/drizzle/schema-sideshift";
 import { getSupplierSkuAvailabilityFailure } from "./stock-availability";
-import { getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
+import { getMooGoldAutoFundingShortfall, getSupplierPurchaseCoverageFailure, resolveSupplierPurchaseCost } from "./purchase-coverage";
 
 function supplierErrorDetails(cause: unknown) {
   if (cause instanceof Error) {
@@ -181,7 +182,24 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
         bindingMaxCostMinor: binding.maxCostMinor,
         accountMaxOrderCostMinor: account.maxOrderCostMinor,
       });
-      if (coverageFailure) appError(coverageFailure);
+      if (coverageFailure) {
+        let autoFundingShortfall: string | null = null;
+        if (coverageFailure === "SUPPLIER_BALANCE_INSUFFICIENT" && account.provider === "moogold") {
+          const [autoReloadPolicy] = await db.select().from(sideShiftAutoReloadPolicy)
+            .where(eq(sideShiftAutoReloadPolicy.policyId, "moogold")).limit(1);
+          autoFundingShortfall = getMooGoldAutoFundingShortfall({
+            provider: account.provider,
+            coverageFailure,
+            balanceMinor: connection.balance.amountMinor,
+            reserveBalanceMinor: account.reserveBalanceMinor,
+            totalCostMinor: purchaseCost.totalCostMinor,
+            policy: autoReloadPolicy ?? null,
+          });
+        }
+        // Only an enabled MooGold policy with enough target/single/daily headroom
+        // may defer the liquidity check until after verified customer payment.
+        if (!autoFundingShortfall) appError(coverageFailure);
+      }
       return { binding, account, quote: purchaseCost };
     } catch (cause) {
       lastError = cause;
