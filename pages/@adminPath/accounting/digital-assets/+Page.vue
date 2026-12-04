@@ -131,14 +131,14 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">自动签名现已支持配置白名单内的 7 条 EVM 网络 USDC/USDT ERC-20 来源资产。默认仍只有 Base USDC；其他网络和代币必须先在 Turnkey 创建对应限制策略，再把准确的网络、代币及合约加入 Worker 白名单。未加入白名单、原生 ETH/BNB/POL/AVAX、或没有可用固定报价的路线仍需人工处理。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只使用 SideShift 实时可用的固定汇率路线。</p>
+        <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认仍只有 Base USDC。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只使用 SideShift 实时可用的固定汇率路线。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
         <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
       <div class="rounded-lg border p-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="space-y-1">
           <p class="text-sm font-semibold">Turnkey EVM 资产签名器自检</p>
-          <p class="text-xs text-muted-foreground">选择一个已加入 Worker 白名单的网络和稳定币，测试 0 数量转给同一钱包的交易签名。不会广播或保存签名内容，不会发生链上转账或 Gas 扣费；但会在 Turnkey 中产生一条签名 Activity。每条网络/代币组合都应单独测试。</p>
+          <p class="text-xs text-muted-foreground">选择一个已加入 Worker 白名单的网络和稳定币/原生币，测试零金额自转交易签名。不会广播或保存签名内容，不会发生链上转账或 Gas 扣费；但会在 Turnkey 中产生一条签名 Activity。每条网络/代币组合都应单独测试。</p>
           <p v-if="turnkeySignerTestAt" class="text-xs" :class="turnkeySignerTestOk ? 'text-emerald-600' : 'text-destructive'">{{ turnkeySignerTestOk ? "最近一次签名成功（未广播）" : "最近一次签名测试失败" }} · {{ turnkeySignerTestAt }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -169,7 +169,7 @@
           <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
-        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动补充会从已配置 Turnkey 策略的白名单 USDC/USDT 来源中选择；每条来源链都必须有对应原生 Gas。启用前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有可用白名单资产/Gas 时不会创建自动充值。</p>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动补充会从已配置 Turnkey 策略的白名单 USDC/USDT 或原生币来源中选择；稳定币来源必须另有同链原生 Gas，原生币来源会先扣除预留 Gas。启用前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有可用白名单资产/Gas 时不会创建自动充值。</p>
         <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
         <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
           <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
@@ -341,6 +341,7 @@ const sideShiftPolicySaving = ref(false);
 const turnkeySignerTesting = ref(false);
 const turnkeyTestAssetAccountId = ref("");
 const turnkeyAutomationAssets = ref<Array<{ network: string; assetSymbol: string; tokenContractAddress: string }>>([]);
+const turnkeyNativeAutomationAssets = ref<Array<{ network: string; assetSymbol: string }>>([]);
 const turnkeySignerTestAt = ref("");
 const turnkeySignerTestOk = ref(false);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
@@ -348,31 +349,39 @@ type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; r
 const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
-const turnkeyPreflightAssets = computed(() => accounts.value.filter((account) =>
-  account.providerKey === "PAYMEGATE"
-  && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
-  && ["USDC", "USDT"].includes((account.assetSymbol || "").toUpperCase())
-  && account.network
-  && account.tokenContractAddress
-  && turnkeyAutomationAssets.value.some((allowed) =>
-    allowed.network === account.network!.toUpperCase()
-    && allowed.assetSymbol === account.assetSymbol!.toUpperCase()
-    && allowed.tokenContractAddress.toLowerCase() === account.tokenContractAddress!.toLowerCase())
-));
+const turnkeyPreflightAssets = computed(() => accounts.value.filter((account) => {
+  if (account.providerKey !== "PAYMEGATE" || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "") || !account.network) return false;
+  const network = account.network.toUpperCase();
+  const assetSymbol = (account.assetSymbol || "").toUpperCase();
+  if (account.tokenContractAddress && ["USDC", "USDT"].includes(assetSymbol)) {
+    return turnkeyAutomationAssets.value.some((allowed) =>
+      allowed.network === network
+      && allowed.assetSymbol === assetSymbol
+      && allowed.tokenContractAddress.toLowerCase() === account.tokenContractAddress!.toLowerCase());
+  }
+  return !account.tokenContractAddress && turnkeyNativeAutomationAssets.value.some((allowed) =>
+    allowed.network === network && allowed.assetSymbol === assetSymbol);
+}));
 const selectedTurnkeyPreflightAsset = computed(() =>
   turnkeyPreflightAssets.value.find((account) => account.accountId === turnkeyTestAssetAccountId.value)
   ?? turnkeyPreflightAssets.value[0]
   ?? null,
 );
-const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
-  account.providerKey === "PAYMEGATE"
-  && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
-  && ["USDC", "USDT"].includes(account.assetSymbol.toUpperCase())
-  && account.network
-  && account.tokenContractAddress
-  && Number(account.balanceQuantity) > 0
-  && ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())
-));
+const nativeAssetByNetwork: Record<string, string> = {
+  ETHEREUM: "ETH", BASE: "ETH", ARBITRUM: "ETH", OPTIMISM: "ETH",
+  POLYGON: "POL", BSC: "BNB", AVALANCHE: "AVAX",
+};
+const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) => {
+  if (account.providerKey !== "PAYMEGATE"
+    || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
+    || !account.network
+    || Number(account.balanceQuantity) <= 0
+    || !["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())) return false;
+  const network = account.network.toUpperCase();
+  const assetSymbol = (account.assetSymbol || "").toUpperCase();
+  if (account.tokenContractAddress) return ["USDC", "USDT"].includes(assetSymbol);
+  return nativeAssetByNetwork[network] === assetSymbol;
+}));
 const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
 
@@ -419,6 +428,7 @@ async function loadSideShiftReloads() {
     sideShiftConfigured.value = Boolean(result.configured);
     sideShiftRows.value = (result.rows || []) as SideShiftReloadRow[];
     turnkeyAutomationAssets.value = result.turnkeyAutomationAssets || [];
+    turnkeyNativeAutomationAssets.value = result.turnkeyNativeAutomationAssets || [];
     autoReloadPolicy.enabled = Boolean(policy.enabled);
     autoReloadPolicy.minimumBalanceMyr = Number(policy.minimumBalanceMinor || 0) / 100;
     autoReloadPolicy.targetBalanceMyr = Number(policy.targetBalanceMinor || 0) / 100;
