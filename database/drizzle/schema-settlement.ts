@@ -18,6 +18,8 @@ export const acctAccount = sqliteTable(
     }).notNull(),
     accountName: text("accountName").notNull(),
     providerKey: text("providerKey"),
+    /** Wallet/key custodian, distinct from the inbound channel in providerKey. */
+    custodianKey: text("custodianKey"),
     assetSymbol: text("assetSymbol"),
     network: text("network"),
     walletAddress: text("walletAddress"),
