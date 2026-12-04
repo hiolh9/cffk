@@ -28,6 +28,12 @@ function isEvmAddress(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-f]{40}$/i.test(value);
 }
 
+function normalizeEvmNetworkName(value: unknown) {
+  const network = String(value ?? "").trim().toUpperCase();
+  // SideShift calls Avalanche C-Chain "avax"; the internal Paymegate registry calls it "AVALANCHE".
+  return network === "AVAX" ? "AVALANCHE" : network;
+}
+
 function decimalUnits(value: string, decimals: number): bigint | null {
   const match = /^(\d{1,24})(?:\.(\d+))?$/.exec(String(value ?? "").trim());
   if (!match) return null;
@@ -93,7 +99,7 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
 }
 
 async function resolveRpc(runtime: Record<string, unknown>, network: string) {
-  const normalizedNetwork = String(network).trim().toUpperCase();
+  const normalizedNetwork = normalizeEvmNetworkName(network);
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const overrides = parseRpcOverrides(runtime);
@@ -166,7 +172,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
       throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
     }
     const value = entry as Record<string, unknown>;
-    const network = String(value.network ?? "").trim().toUpperCase();
+    const network = normalizeEvmNetworkName(value.network);
     const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
     const tokenContractAddress = String(value.tokenContractAddress ?? "").trim().toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(tokenContractAddress) || !["USDC", "USDT"].includes(assetSymbol)) {
@@ -190,7 +196,7 @@ export function isTurnkeyEvmAssetAllowed(
   assetSymbol: string,
   tokenContractAddress: string,
 ) {
-  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedNetwork = normalizeEvmNetworkName(network);
   const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
   const normalizedContract = String(tokenContractAddress ?? "").trim().toLowerCase();
   return getTurnkeyEvmAutomationAssets(runtime).some((item) =>
@@ -235,7 +241,7 @@ export function getTurnkeyEvmNativeAutomationAssets(runtime: Record<string, unkn
 }
 
 export function isTurnkeyEvmNativeAssetAllowed(runtime: Record<string, unknown>, network: string, assetSymbol: string) {
-  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedNetwork = normalizeEvmNetworkName(network);
   const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
   return getTurnkeyEvmNativeAutomationAssets(runtime).some((item) =>
     item.network === normalizedNetwork && item.assetSymbol === normalizedAsset,
@@ -385,7 +391,7 @@ export async function submitSideShiftEvmDeposit(
     throw new Error("SIDESHIFT_DEPOSIT_DECIMALS_INVALID");
   }
 
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === String(reload.depositNetwork).toUpperCase());
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizeEvmNetworkName(reload.depositNetwork));
   if (!chain?.nativeAsset) throw new Error("SIDESHIFT_SOURCE_NETWORK_NOT_ALLOWLISTED");
   const assetSymbol = String(reload.depositCoin ?? "").toUpperCase();
   const supportedToken = chain.stablecoins.find((item) =>
