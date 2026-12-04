@@ -24,3 +24,36 @@ BETTER_AUTH_SECRET=
 # Explicitly acknowledge that each SideShift shift has a dynamic EVM recipient validated by Worker code.
 # Set to SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK only after reviewing the Turnkey policy/trust-boundary warning.
 # SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=
+
+# Paymegate Custom EVM payout wallet (public address only).
+PAYMEGATE_EVM_PAYOUT_ADDRESS=
+# Optional refund address; defaults to PAYMEGATE_EVM_PAYOUT_ADDRESS.
+SIDESHIFT_REFUND_ADDRESS=
+
+# SideShift affiliate and authentication: configure ACCOUNT_SECRET OR PUBLIC_KEY + PRIVATE_KEY.
+SIDESHIFT_AFFILIATE_ID=
+SIDESHIFT_ACCOUNT_SECRET=
+SIDESHIFT_PUBLIC_KEY=
+SIDESHIFT_PRIVATE_KEY=
+
+# Optional EVM JSON-RPC overrides; keep blank to use the built-in public endpoints.
+PAYMEGATE_EVM_RPC_URLS=
+BASE_RPC_URL=
+
+# Dedicated Turnkey API identity and the exact wallet address to sign with.
+TURNKEY_API_PUBLIC_KEY=
+TURNKEY_API_PRIVATE_KEY=
+TURNKEY_ORGANIZATION_ID=
+TURNKEY_SIGN_WITH=
+TURNKEY_API_URL=
+
+# Automatic EVM transfers are disabled by default. Do not enable before policy and low-value transaction tests.
+SIDESHIFT_AUTO_TRANSFER_ENABLED=false
+# Only set to SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK after reviewing the dynamic-recipient trust boundary.
+SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=
+SIDESHIFT_AUTO_MAX_GAS_FEE_MYR=
+
+# Required for reliable production TRON settlement verification.
+TRONGRID_API_KEY=
+# Stable public IP used as SideShift x-user-ip for scheduled reload creation.
+SIDESHIFT_AUTOMATION_USER_IP=
