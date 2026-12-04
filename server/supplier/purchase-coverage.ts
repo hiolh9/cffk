@@ -88,6 +88,8 @@ export function getMooGoldAutoFundingShortfall(input: {
   balanceMinor: string;
   reserveBalanceMinor: string;
   totalCostMinor: string;
+  accountCurrency: string;
+  balanceCurrency: string;
   policy: {
     enabled: boolean;
     updatedBy: string | null;
@@ -100,6 +102,8 @@ export function getMooGoldAutoFundingShortfall(input: {
 }): string | null {
   if (input.provider.trim().toLowerCase() !== "moogold"
     || input.coverageFailure !== "SUPPLIER_BALANCE_INSUFFICIENT"
+    || input.accountCurrency.trim().toUpperCase() !== "MYR"
+    || input.balanceCurrency.trim().toUpperCase() !== "MYR"
     || !input.policy?.enabled
     || !input.policy.updatedBy?.trim()) return null;
 
