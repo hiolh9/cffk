@@ -244,7 +244,7 @@ test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and
   }
 });
 
-test("SideShift AVAX network alias resolves to Avalanche C-Chain for native preflight", async () => {
+test("SideShift AVAX preflight falls back to additional public C-Chain RPCs", async () => {
   const originalFetch = globalThis.fetch;
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
@@ -253,6 +253,7 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
   const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const privateHex = base64UrlToHex(privateJwk.d!);
   const calls: string[] = [];
+  const rpcHosts: string[] = [];
   let signRequest: Record<string, unknown> | null = null;
   const runtime = {
     PAYMEGATE_EVM_PAYOUT_ADDRESS: wallet,
@@ -260,14 +261,19 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
     TURNKEY_API_PRIVATE_KEY: privateHex,
     TURNKEY_ORGANIZATION_ID: "org-avax-preflight",
     TURNKEY_SIGN_WITH: wallet,
-    PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ AVALANCHE: "https://avax.test" }),
+    PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ AVALANCHE: "https://avax-broken.test" }),
     SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
       { network: "AVAX", assetSymbol: "AVAX" },
     ]),
   };
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (new URL(url).origin === "https://avax.test") {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.hostname.endsWith(".test") || parsedUrl.hostname === "api.avax.network" || parsedUrl.hostname === "avalanche-c-chain-rpc.publicnode.com") {
+      rpcHosts.push(parsedUrl.hostname);
+      return new Response("RPC unavailable", { status: 503 });
+    }
+    if (parsedUrl.hostname === "public.1rpc.io") {
       const payload = JSON.parse(String(init?.body)) as { method: string };
       calls.push(payload.method);
       const results: Record<string, string> = {
@@ -299,6 +305,7 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
     assert.equal(result.asset, "AVAX");
     assert.equal(result.tokenContractAddress, null);
     assert.equal(result.broadcast, false);
+    assert.deepEqual(rpcHosts, ["avax-broken.test", "api.avax.network", "avalanche-c-chain-rpc.publicnode.com"]);
     assert.ok(calls.includes("eth_chainId"));
     const parameters = signRequest?.parameters as Record<string, unknown>;
     const unsigned = String(parameters.unsignedTransaction);
@@ -309,7 +316,6 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
     globalThis.fetch = originalFetch;
   }
 });
-
 test("native EVM transfer matching requires exact tx hash, sender, recipient, value and empty calldata", () => {
   const hash = "0x" + "a".repeat(64);
   const amount = 1_000_000_000_000_000_000n;
