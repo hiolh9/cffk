@@ -41,7 +41,7 @@ type AppEnv = typeof cloudflareEnv & {
   TURNKEY_API_URL?: string;
   /** Explicitly opt into SideShift ERC-20 transfer automation only after enforcing a matching Turnkey transaction policy in the Turnkey organization. */
   SIDESHIFT_AUTO_TRANSFER_ENABLED?: string;
-  /** Required literal acknowledgment: SIDESHIFT_STABLECOIN_ONLY; setting this does not create or verify the Turnkey policy. */
+  /** Required literal acknowledgment: SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK; setting this does not create or verify the Turnkey policy. */
   SIDESHIFT_AUTO_TRANSFER_POLICY_ACK?: string;
   /** Required maximum estimated native gas cost per SideShift funding transaction, in MYR. */
   SIDESHIFT_AUTO_MAX_GAS_FEE_MYR?: string;
