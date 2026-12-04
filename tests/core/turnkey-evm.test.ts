@@ -7,10 +7,51 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { getNativeEvmFundingCapacity, getSupportedTurnkeyEvmAutomationAssets, getSupportedTurnkeyEvmNativeAutomationAssets, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
+import { getNativeEvmFundingCapacity, getSupportedTurnkeyEvmAutomationAssets, getSupportedTurnkeyEvmNativeAutomationAssets, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, resolveRpc, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
+
+const EVM_CHAIN_IDS: Record<string, string> = {
+  ETHEREUM: "0x1", BASE: "0x2105", ARBITRUM: "0xa4b1", OPTIMISM: "0xa",
+  POLYGON: "0x89", BSC: "0x38", AVALANCHE: "0xa86a",
+};
+
+test("all seven EVM networks have multi-provider RPC pools and fail over after a bad configured endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  const seen = new Set<string>();
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://bad-rpc.test/") throw new Error("unavailable");
+    const network = Object.keys(EVM_CHAIN_IDS).find((key) => {
+      const host = new URL(url).hostname;
+      return ({
+        ETHEREUM: ["ethereum-rpc.publicnode.com", "eth.drpc.org", "1rpc.io", "eth-mainnet.public.blastapi.io"],
+        BASE: ["mainnet.base.org", "base-rpc.publicnode.com", "base.drpc.org", "1rpc.io"],
+        ARBITRUM: ["arb1.arbitrum.io", "arbitrum-one-rpc.publicnode.com", "arbitrum.drpc.org", "1rpc.io"],
+        OPTIMISM: ["mainnet.optimism.io", "optimism-rpc.publicnode.com", "optimism.drpc.org", "1rpc.io"],
+        POLYGON: ["polygon-bor-rpc.publicnode.com", "polygon.drpc.org", "1rpc.io", "polygon.llamarpc.com"],
+        BSC: ["bsc-dataseed.bnbchain.org", "bsc-rpc.publicnode.com", "bsc.drpc.org", "1rpc.io"],
+        AVALANCHE: ["api.avax.network", "avalanche-c-chain-rpc.publicnode.com", "public.1rpc.io", "avalanche.drpc.org", "avalanche.api.onfinality.io"],
+      } as Record<string, string[]>)[key]!.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+    });
+    assert.ok(network, `unexpected RPC URL: ${url}`);
+    const payload = JSON.parse(String(init?.body)) as { method: string };
+    seen.add(network);
+    const result = payload.method === "eth_chainId" ? EVM_CHAIN_IDS[network]! : "0x1234";
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    for (const [network, chainId] of Object.entries(EVM_CHAIN_IDS)) {
+      const resolved = await resolveRpc({ PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ [network]: "https://bad-rpc.test" }) }, network);
+      assert.equal(resolved.chain.chainId, chainId);
+      assert.notEqual(resolved.rpcUrl, "https://bad-rpc.test");
+    }
+    assert.equal(seen.size, 7);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("Turnkey EVM automation defaults to Base USDC and only expands to exact configured allow-listed stablecoins", () => {
   assert.deepEqual(getTurnkeyEvmAutomationAssets({ SIDESHIFT_TURNKEY_EVM_ASSETS: "[]" }), []);
