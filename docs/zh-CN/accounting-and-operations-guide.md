@@ -59,7 +59,16 @@
 
 ### EVM 资金来源与固定报价
 
-创建 reload 前，确认所选数字资产账户属于正确钱包、网络和 Token 合约，并且有足够稳定币及同网络原生币支付 Gas。SideShift 使用固定报价；报价有时效，必须按订单指定的币种、网络、金额和地址付款，不可自行更换网络或少付/多付。
+创建 reload 前，确认所选数字资产账户属于正确钱包和网络；代币来源还必须匹配 Token 合约，且有足够同网络原生币支付 Gas。当前代码支持 Ethereum、Base、Arbitrum、Optimism、Polygon、BNB Smart Chain、Avalanche 七条 EVM 网络上的 USDC/USDT 固定报价路线，并支持 ETH、BNB、POL、AVAX 作为原生币报价来源。稳定币自动签名默认仍只开放 Base USDC；其他网络/代币必须在 Turnkey 为准确的链 ID、代币合约和 ERC-20 transfer 方法建立独立限制策略，并将对应条目加入 Worker 的 `SIDESHIFT_TURNKEY_EVM_ASSETS` JSON 白名单。原生币则使用独立的 `SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS` 白名单，默认为空；必须先在 Turnkey 建立对应链的原生交易策略，再加入准确的 network/assetSymbol 项并逐项通过后台无广播签名自检。原生币来源会从账面余额和链上余额中扣除预留 Gas，确保报价金额不会耗尽转账 Gas。任一资产未完成配置和自检时仍需人工转账。SideShift 使用固定报价；报价有时效，必须按订单指定的币种、网络、金额和地址付款，不可自行更换网络或少付/多付。
+
+### Turnkey 的独立交易限制
+
+Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解析交易的 `from`、`to`、原生币 `value`、`chain_id`、Gas 及 calldata；为准确的 ERC-20 合约上传 Smart Contract Interface（ABI）后，还可读取 `transfer` 方法和命名参数（例如接收地址和代币数量）。因此，在添加 Worker 白名单前，应先在 Turnkey → Security → Smart Contract Interfaces 为每个要自动使用的 Token 合约上传最小 ERC-20 transfer ABI，再建立对应政策，限制 API 身份、钱包、链 ID、Token 合约、transfer 方法及单笔最高数量。原生币则应使用独立政策限制链 ID、接收交易类型、最大 `eth.tx.value`、Gas 上限及空 calldata。
+
+但 SideShift 每次 reload 都会产生新的动态充值地址。静态 Turnkey 政策可以限制固定地址或静态地址列表，却无法预先知道下一笔订单地址；当前 Worker 仍负责把实际动态接收地址和准确报价数量与 SideShift 实时订单核对。Turnkey 可以独立限制合约/链/方法/最大数量（上传 ABI 后），或原生币链/最大 value/Gas/空 calldata。当前系统尚未实现每笔报价后自动创建并回收一次性 Turnkey 政策，因此仍存在明确的 Worker 动态地址信任边界。
+
+稳定币合约需要在 Turnkey → Security → Smart Contract Interfaces 为每个准确的 Token 合约上传 ERC-20 `transfer(address to,uint256 amount)` ABI；之后 policy 才能读取 `eth.tx.contract_call_args['to']` 与 `['amount']`。Policy 建议同时限制 `eth.tx.from`、`eth.tx.chain_id`、`eth.tx.to`（Token 合约）、`eth.tx.function_name == 'transfer'`、`eth.tx.function_signature == '0xa9059cbb'` 及单笔最大 token base units。原生币则独立限制 `eth.tx.to`、`eth.tx.chain_id`、最大 `eth.tx.value`、Gas 及 `eth.tx.data == '0x'`。还必须检查组织内其他 Active policy：Turnkey 的策略是合并评估，任何适用 DENY 优先，但其他宽泛 ALLOW 可能让过宽交易仍然通过，不能只看新加的那条 policy。
+
 
 ### 链上付款与预付款入账
 
@@ -83,7 +92,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 后台 Accounting → Digital Assets → MooGold automatic replenishment 可配置最低余额、目标余额、单笔上限、每日上限、冷却时间及 MYR/USDT 汇率上限。此功能默认 OFF。保存政策前必须完成 Turnkey、SideShift、Gas、来源钱包和 IP 配置，并通过后台 step-up 验证。
 
-即使启用，以下情况都会阻止补款：余额读取失败、供应商账户不是 MYR、启用的 MooGold 账户不唯一、已有 reload/claim、冷却时间未结束、日预算不足、固定报价不可用、来源币或 Gas 不足、汇率超过上限、Turnkey 未就绪，或上一笔充值尚未确认 MooGold 余额同步。
+即使启用，以下情况都会阻止补款：余额读取失败、供应商账户不是 MYR、启用的 MooGold 账户不唯一、已有 reload/claim、冷却时间未结束、日预算不足、固定报价不可用、没有已加入 Worker/Turnkey 双重白名单的 USDC/USDT 或原生币来源、来源币或对应网络 Gas 不足、汇率超过上限、Turnkey 未就绪，或上一笔充值尚未确认 MooGold 余额同步。原生币来源的报价上限会先扣除保守 Gas 预留，发送前还会再次核对实时链上余额与账本余额。
 
 ### 不确定提交（必须谨慎）
 

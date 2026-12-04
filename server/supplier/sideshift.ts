@@ -1,4 +1,5 @@
 type SideShiftRuntime = Record<string, unknown>;
+import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 
 export type SideShiftQuote = {
   id: string;
@@ -306,6 +307,46 @@ export function resolveSideShiftDepositRoute(
   };
 }
 
+async function sourceAssetUsdPrice(
+  source: SideShiftDepositSource,
+  cache: Map<string, Promise<number>>,
+) {
+  const asset = source.assetSymbol.trim().toUpperCase();
+  if (["USDC", "USDT"].includes(asset)) return 1;
+  const network = source.network.trim().toUpperCase();
+  const normalizedNetwork = network === "AVAX" ? "AVALANCHE" : network;
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  if (!chain?.nativeAsset || chain.nativeAsset.symbol !== asset || source.tokenContractAddress) {
+    throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
+  }
+  const pair = chain.nativeAsset.marketPair;
+  let pricePromise = cache.get(pair);
+  if (!pricePromise) {
+    pricePromise = (async () => {
+      const url = new URL("https://data-api.binance.vision/api/v3/ticker/price");
+      url.searchParams.set("symbol", pair);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const response = await fetch(url, {
+          headers: { accept: "application/json" },
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
+        const result = await response.json() as { price?: unknown };
+        const price = Number(result.price);
+        if (!Number.isFinite(price) || price <= 0) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
+        return price;
+      } finally {
+        clearTimeout(timeout);
+      }
+    })();
+    cache.set(pair, pricePromise);
+  }
+  return pricePromise;
+}
+
 export async function createSideShiftFixedReload(
   runtime: SideShiftRuntime,
   input: {
@@ -334,9 +375,10 @@ export async function createSideShiftFixedReload(
   const candidates = input.sourceCandidates?.length
     ? input.sourceCandidates
     : [input.source ?? defaultSource];
-  // The supported payout scanner currently recognizes at most two stablecoins on each of seven EVM chains.
-  if (candidates.length > 14) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
+  // The supported payout scanner recognizes up to 14 stablecoins plus one native asset on each of seven EVM chains.
+  if (candidates.length > 21) throw new Error("SIDESHIFT_SOURCE_CANDIDATE_LIMIT_EXCEEDED");
   const coins = await listSideShiftCoins(runtime, input.userIp);
+  const nativePriceCache = new Map<string, Promise<number>>();
 
   const quoted = await Promise.allSettled(candidates.map(async (candidate) => {
     const route = resolveSideShiftDepositRoute(coins, candidate);
@@ -370,7 +412,12 @@ export async function createSideShiftFixedReload(
         throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
       }
     }
-    return { source: candidate, route, quote, depositAmount };
+    const unitPriceUsd = await sourceAssetUsdPrice(candidate, nativePriceCache);
+    const estimatedSourceCostUsd = depositAmount * unitPriceUsd;
+    if (!Number.isFinite(estimatedSourceCostUsd) || estimatedSourceCostUsd <= 0) {
+      throw new Error("SIDESHIFT_SOURCE_ASSET_COST_INVALID");
+    }
+    return { source: candidate, route, quote, depositAmount, estimatedSourceCostUsd };
   }));
 
   const viable = quoted
@@ -379,9 +426,11 @@ export async function createSideShiftFixedReload(
       route: SideShiftRoute;
       quote: SideShiftQuote;
       depositAmount: number;
+      estimatedSourceCostUsd: number;
     }> => result.status === "fulfilled")
     .map((result) => result.value)
-    .sort((a, b) => a.depositAmount - b.depositAmount
+    // Compare estimated USD value, not raw token quantities (e.g. 0.2 BNB is not cheaper than 100 USDC).
+    .sort((a, b) => a.estimatedSourceCostUsd - b.estimatedSourceCostUsd
       || a.route.depositNetwork.localeCompare(b.route.depositNetwork)
       || a.route.depositAssetSymbol.localeCompare(b.route.depositAssetSymbol));
 
@@ -391,8 +440,8 @@ export async function createSideShiftFixedReload(
     throw new Error(reason || "SIDESHIFT_NO_FUNDED_FIXED_ROUTE");
   }
 
-  // Fixed quotes include SideShift's trading/network fees. Compare only allow-listed USD-pegged
-  // assets and pick the route requiring the least source quantity; native gas is checked later.
+  // Fixed quotes include SideShift's trading/network fees. Compare each quoted source amount
+  // at its estimated USD unit price so different assets are compared on an equivalent basis.
   const { source, route, quote } = viable[0]!;
   const depositAmount = Number(quote.depositAmount);
 

@@ -15,7 +15,7 @@ type RpcReceipt = {
   gasUsed?: unknown;
   effectiveGasPrice?: unknown;
 };
-type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; input?: unknown };
+type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; value?: unknown; input?: unknown };
 type JsonRpcError = { code?: number; message?: string };
 
 function isHex(value: unknown, bytes?: number): value is string {
@@ -26,6 +26,12 @@ function isHex(value: unknown, bytes?: number): value is string {
 
 function isEvmAddress(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-f]{40}$/i.test(value);
+}
+
+function normalizeEvmNetworkName(value: unknown) {
+  const network = String(value ?? "").trim().toUpperCase();
+  // SideShift calls Avalanche C-Chain "avax"; the internal Paymegate registry calls it "AVALANCHE".
+  return network === "AVAX" ? "AVALANCHE" : network;
 }
 
 function decimalUnits(value: string, decimals: number): bigint | null {
@@ -93,14 +99,16 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
 }
 
 async function resolveRpc(runtime: Record<string, unknown>, network: string) {
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const overrides = parseRpcOverrides(runtime);
   const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
-  if (network === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  if (normalizedNetwork === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  const configuredRpc = overrides[normalizedNetwork];
   const urls = [
-    ...(overrides[network] ? [overrides[network]!] : []),
-    ...chain.rpcUrls.filter((value) => value !== overrides[network]),
+    ...(configuredRpc ? [configuredRpc] : []),
+    ...chain.rpcUrls.filter((value) => value !== configuredRpc),
   ];
   for (const url of urls) {
     try {
@@ -132,8 +140,151 @@ async function binanceNativeUsdPrice(pair: string) {
   }
 }
 
+
+export type TurnkeyEvmAutomationAsset = {
+  network: string;
+  assetSymbol: "USDC" | "USDT";
+  tokenContractAddress: string;
+};
+
+const DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS: TurnkeyEvmAutomationAsset[] = [{
+  network: "BASE",
+  assetSymbol: "USDC",
+  tokenContractAddress: BASE_USDC_CONTRACT.toLowerCase(),
+}];
+
+/**
+ * Worker-side allowlist must mirror the active Turnkey API user's network,
+ * token-contract and ERC-20 transfer policies. It defaults to the existing
+ * Base USDC policy; additional assets require explicit operator configuration.
+ */
+export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>): TurnkeyEvmAutomationAsset[] {
+  const raw = String(runtime.SIDESHIFT_TURNKEY_EVM_ASSETS ?? "").trim();
+  if (!raw) return DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS.map((item) => ({ ...item }));
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON"); }
+  if (!Array.isArray(parsed) || parsed.length > 14) {
+    throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+  }
+  const seen = new Set<string>();
+  return parsed.map((entry): TurnkeyEvmAutomationAsset => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+    }
+    const value = entry as Record<string, unknown>;
+    const network = normalizeEvmNetworkName(value.network);
+    const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
+    const tokenContractAddress = String(value.tokenContractAddress ?? "").trim().toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(tokenContractAddress) || !["USDC", "USDT"].includes(assetSymbol)) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+    }
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+    const token = chain?.stablecoins.find((item) =>
+      item.symbol === assetSymbol && item.contract.toLowerCase() === tokenContractAddress,
+    );
+    if (!chain || !token) throw new Error("SIDESHIFT_TURNKEY_EVM_ASSET_NOT_ALLOWLISTED");
+    const key = `${network}:${assetSymbol}:${tokenContractAddress}`;
+    if (seen.has(key)) throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_DUPLICATE");
+    seen.add(key);
+    return { network, assetSymbol: assetSymbol as "USDC" | "USDT", tokenContractAddress };
+  });
+}
+
+export function isTurnkeyEvmAssetAllowed(
+  runtime: Record<string, unknown>,
+  network: string,
+  assetSymbol: string,
+  tokenContractAddress: string,
+) {
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
+  const normalizedContract = String(tokenContractAddress ?? "").trim().toLowerCase();
+  return getTurnkeyEvmAutomationAssets(runtime).some((item) =>
+    item.network === normalizedNetwork
+    && item.assetSymbol === normalizedAsset
+    && item.tokenContractAddress === normalizedContract,
+  );
+}
+
+
+export type TurnkeyEvmNativeAutomationAsset = {
+  network: string;
+  assetSymbol: string;
+};
+
+/** Native-coin signing is separately allow-listed and disabled by default. */
+export function getTurnkeyEvmNativeAutomationAssets(runtime: Record<string, unknown>): TurnkeyEvmNativeAutomationAsset[] {
+  const raw = String(runtime.SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS ?? "").trim();
+  if (!raw) return [];
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID_JSON"); }
+  if (!Array.isArray(parsed) || parsed.length > 7) {
+    throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID");
+  }
+  const seen = new Set<string>();
+  return parsed.map((entry): TurnkeyEvmNativeAutomationAsset => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID");
+    }
+    const value = entry as Record<string, unknown>;
+    const network = normalizeEvmNetworkName(value.network);
+    const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+    if (!chain?.nativeAsset || chain.nativeAsset.symbol !== assetSymbol) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSET_NOT_ALLOWLISTED");
+    }
+    const key = `${network}:${assetSymbol}`;
+    if (seen.has(key)) throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_DUPLICATE");
+    seen.add(key);
+    return { network, assetSymbol };
+  });
+}
+
+export function isTurnkeyEvmNativeAssetAllowed(runtime: Record<string, unknown>, network: string, assetSymbol: string) {
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
+  return getTurnkeyEvmNativeAutomationAssets(runtime).some((item) =>
+    item.network === normalizedNetwork && item.assetSymbol === normalizedAsset,
+  );
+}
+
+/**
+ * Quote-safe native transfer capacity after reserving a conservative same-chain
+ * gas amount. Uses both the ledger quantity and the live on-chain native balance.
+ */
+export async function getNativeEvmFundingCapacity(
+  runtime: Record<string, unknown>,
+  network: string,
+  walletAddress: string,
+  ledgerQuantity: string,
+) {
+  if (!isEvmAddress(walletAddress)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  if (!chain?.nativeAsset) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
+  const { rpcUrl } = await resolveRpc(runtime, normalizedNetwork);
+  const [nativeHex, gasPriceHex] = await Promise.all([
+    rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]),
+    rpc<string>(rpcUrl, "eth_gasPrice", []),
+  ]);
+  const nativeBalance = parseHexQuantity(nativeHex);
+  const gasPrice = parseHexQuantity(gasPriceHex);
+  const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
+    from: walletAddress, to: walletAddress, value: "0x0", data: "0x",
+  }]));
+  if (estimate <= 0n || estimate > 100_000n || gasPrice <= 0n) {
+    throw new Error("SIDESHIFT_NATIVE_GAS_ESTIMATE_INVALID");
+  }
+  const gasLimit = (estimate * 150n + 99n) / 100n;
+  const gasReserve = gasLimit * gasPrice;
+  const ledgerUnits = decimalUnits(ledgerQuantity, 18);
+  if (ledgerUnits === null) return "0";
+  const spendable = (ledgerUnits < nativeBalance ? ledgerUnits : nativeBalance) - gasReserve;
+  return spendable > 0n ? formatUnits(spendable, 18) : "0";
+}
+
 function isAcknowledged(runtime: Record<string, unknown>) {
-  // SideShift deposit recipients are per-order dynamic addresses. The Worker validates the exact live quote, recipient and amount; Turnkey independently constrains the wallet, Base chain, USDC contract and ERC-20 transfer method.
+  // SideShift recipients are dynamic per-order addresses. The Worker validates the live quote, exact recipient and amount; Turnkey policies must constrain the wallet, chain, token contract and ERC-20 method.
   return String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").toLowerCase() === "true"
     && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK";
 }
@@ -142,48 +293,81 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   if (!isAcknowledged(runtime)) return { enabled: false, reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
   const config = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
+  try {
+    if (!getTurnkeyEvmAutomationAssets(runtime).length && !getTurnkeyEvmNativeAutomationAssets(runtime).length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+  } catch {
+    return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_INVALID" };
+  }
   const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
   if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
   return { enabled: true, reason: null };
 }
-/** Requests a Turnkey signature for a zero-amount Base USDC self-transfer.
- * The signed transaction is intentionally discarded and is NEVER broadcast or
- * persisted. This verifies API-key authentication, wallet access and the
- * narrow Turnkey policy without moving tokens or paying on-chain gas.
- */
-export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>) {
+/** Requests and discards a zero-amount signing preflight for one allow-listed EVM stablecoin or native coin. */
+export async function testTurnkeyEvmAssetSigner(
+  runtime: Record<string, unknown>,
+  network: string,
+  assetSymbol: string,
+) {
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   if (!isEvmAddress(payoutWallet)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
   const turnkey = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!turnkey) throw new Error("TURNKEY_EVM_SIGNER_NOT_CONFIGURED");
-  const { chain, rpcUrl } = await resolveRpc(runtime, "BASE");
-  if (chain.network !== "BASE" || BigInt(chain.chainId) !== 8453n) throw new Error("TURNKEY_PREFLIGHT_BASE_CHAIN_MISMATCH");
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  const token = chain?.stablecoins.find((item) => item.symbol === normalizedAsset);
+  const nativeSource = Boolean(chain?.nativeAsset && chain.nativeAsset.symbol === normalizedAsset);
+  if (!chain || (!token && !nativeSource)) throw new Error("TURNKEY_PREFLIGHT_ASSET_UNSUPPORTED");
+  if (token) {
+    if (!isTurnkeyEvmAssetAllowed(runtime, chain.network, token.symbol, token.contract)) {
+      throw new Error("TURNKEY_PREFLIGHT_ASSET_NOT_ENABLED");
+    }
+  } else if (!isTurnkeyEvmNativeAssetAllowed(runtime, chain.network, normalizedAsset)) {
+    throw new Error("TURNKEY_PREFLIGHT_NATIVE_ASSET_NOT_ENABLED");
+  }
+  const { rpcUrl } = await resolveRpc(runtime, chain.network);
   const [nonceHex, gasPriceHex] = await Promise.all([
     rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"]),
     rpc<string>(rpcUrl, "eth_gasPrice", []),
   ]);
   const nonce = parseHexQuantity(nonceHex);
   const gasPrice = parseHexQuantity(gasPriceHex);
-  // ERC-20 transfer(address,uint256) to the same wallet for zero base units.
-  // It is policy-compliant but has no token-value movement if ever broadcast.
-  const transferData = "0xa9059cbb" + payoutWallet.slice(2).toLowerCase().padStart(64, "0") + "0".repeat(64);
+  // A zero-value self-transfer has no economic effect; the signed bytes are discarded.
+  const transferData = token
+    ? "0xa9059cbb" + payoutWallet.slice(2).toLowerCase().padStart(64, "0") + "0".repeat(64)
+    : "0x";
+  const transactionTo = token ? token.contract : payoutWallet;
   const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
-    from: payoutWallet, to: BASE_USDC_CONTRACT, value: "0x0", data: transferData,
+    from: payoutWallet, to: transactionTo, value: "0x0", data: transferData,
   }]));
   if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) throw new Error("TURNKEY_PREFLIGHT_GAS_ESTIMATE_INVALID");
   const gasLimit = (estimate * 125n + 99n) / 100n;
   const unsignedTransaction = encodeUnsignedEip155Transaction({
-    nonce, gasPrice, gasLimit, to: BASE_USDC_CONTRACT, value: 0n, data: transferData, chainId: 8453n,
+    nonce, gasPrice, gasLimit, to: transactionTo, value: 0n, data: transferData, chainId: BigInt(chain.chainId),
   });
   const signedTransaction = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
   if (!isHex(signedTransaction)) throw new Error("TURNKEY_PREFLIGHT_SIGNED_TRANSACTION_INVALID");
   // Never return, persist or broadcast signedTransaction.
-  return { status: "SIGNED_NOT_BROADCAST" as const, walletAddress: payoutWallet, network: "BASE" as const, chainId: 8453, asset: "USDC" as const, transferAmountBaseUnits: "0", broadcast: false as const };
+  return {
+    status: "SIGNED_NOT_BROADCAST" as const,
+    walletAddress: payoutWallet,
+    network: chain.network,
+    chainId: Number(BigInt(chain.chainId)),
+    asset: normalizedAsset,
+    tokenContractAddress: token?.contract ?? null,
+    transferAmountBaseUnits: "0",
+    broadcast: false as const,
+  };
+}
+
+/** Backwards-compatible Base USDC signer test. */
+export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>) {
+  return testTurnkeyEvmAssetSigner(runtime, "BASE", "USDC");
 }
 
 /**
- * Send only Base USDC ERC-20 transfers from the Paymegate EVM wallet
- * to the unique SideShift deposit address, matching the dedicated Turnkey policy. All other chains/assets stay manual.
+ * Send an allow-listed EVM stablecoin or native-coin transfer from the Paymegate
+ * wallet to the exact unique SideShift fixed-shift deposit address.
  */
 export async function submitSideShiftEvmDeposit(
   database: D1Database,
@@ -203,14 +387,31 @@ export async function submitSideShiftEvmDeposit(
   const turnkey = getTurnkeyEvmConfig(runtime, walletAddress);
   if (!isAcknowledged(runtime) || !turnkey) throw new Error("SIDESHIFT_AUTO_TRANSFER_NOT_CONFIGURED");
   if (!reload.depositAddress || !isEvmAddress(reload.depositAddress)) throw new Error("SIDESHIFT_EVM_DEPOSIT_ADDRESS_INVALID");
-  if (!reload.depositTokenContractAddress || !isEvmAddress(reload.depositTokenContractAddress)) {
-    throw new Error("SIDESHIFT_AUTO_NATIVE_TRANSFER_NOT_SUPPORTED");
-  }
-  if (!["USDC", "USDT"].includes(String(reload.depositCoin).toUpperCase())) {
-    throw new Error("SIDESHIFT_AUTO_ASSET_NOT_SUPPORTED");
-  }
   if (!reload.depositAssetDecimals || reload.depositAssetDecimals < 0 || reload.depositAssetDecimals > 36) {
     throw new Error("SIDESHIFT_DEPOSIT_DECIMALS_INVALID");
+  }
+
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizeEvmNetworkName(reload.depositNetwork));
+  if (!chain?.nativeAsset) throw new Error("SIDESHIFT_SOURCE_NETWORK_NOT_ALLOWLISTED");
+  const assetSymbol = String(reload.depositCoin ?? "").toUpperCase();
+  const supportedToken = chain.stablecoins.find((item) =>
+    item.symbol === assetSymbol
+    && item.contract.toLowerCase() === String(reload.depositTokenContractAddress ?? "").toLowerCase(),
+  );
+  const nativeSource = !reload.depositTokenContractAddress
+    && chain.nativeAsset.symbol === assetSymbol
+    && reload.depositAssetDecimals === 18;
+  if (supportedToken) {
+    if (supportedToken.decimals !== reload.depositAssetDecimals) throw new Error("SIDESHIFT_SOURCE_TOKEN_DECIMALS_MISMATCH");
+    if (!isTurnkeyEvmAssetAllowed(runtime, chain.network, supportedToken.symbol, supportedToken.contract)) {
+      throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_ALLOWLISTED_EVM_ASSETS");
+    }
+  } else if (nativeSource) {
+    if (!isTurnkeyEvmNativeAssetAllowed(runtime, chain.network, assetSymbol)) {
+      throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_ALLOWLISTED_NATIVE_EVM_ASSETS");
+    }
+  } else {
+    throw new Error("SIDESHIFT_SOURCE_ASSET_NOT_ALLOWLISTED");
   }
 
   const [assetAccount] = await db.select().from(acctAccount).where(and(
@@ -222,35 +423,20 @@ export async function submitSideShiftEvmDeposit(
   if (!assetAccount || assetAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
     throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
   }
+  const accountContract = assetAccount.tokenContractAddress?.toLowerCase() ?? null;
+  const expectedContract = supportedToken?.contract.toLowerCase() ?? null;
   if (
-    assetAccount.assetSymbol !== reload.depositCoin
-    || assetAccount.network.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
-    || assetAccount.tokenContractAddress?.toLowerCase() !== reload.depositTokenContractAddress.toLowerCase()
+    assetAccount.assetSymbol?.toUpperCase() !== assetSymbol
+    || assetAccount.network.toUpperCase() !== chain.network
+    || accountContract !== expectedContract
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
-
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === reload.depositNetwork);
-  const supportedToken = chain?.stablecoins.find((item) =>
-    item.symbol === reload.depositCoin && item.contract.toLowerCase() === reload.depositTokenContractAddress!.toLowerCase(),
-  );
-  if (!chain || !supportedToken || supportedToken.decimals !== reload.depositAssetDecimals) {
-    throw new Error("SIDESHIFT_SOURCE_TOKEN_NOT_ALLOWLISTED");
-  }
-  // Match the Turnkey policy exactly. Do not let route discovery select another
-  // EVM chain or Base USDT and then rely on a signing-policy rejection.
-  if (
-    chain.network !== "BASE"
-    || String(reload.depositCoin).toUpperCase() !== "USDC"
-    || supportedToken.contract.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()
-  ) {
-    throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_BASE_USDC");
-  }
 
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
   if (
     liveShift.status !== "waiting"
     || liveShift.depositAddress?.toLowerCase() !== reload.depositAddress.toLowerCase()
-    || liveShift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
-    || liveShift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
+    || liveShift.depositCoin?.toUpperCase() !== assetSymbol
+    || liveShift.depositNetwork?.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
     || liveShift.settleCoin?.toUpperCase() !== "USDT"
     || liveShift.settleNetwork?.toLowerCase() !== "tron"
     || liveShift.settleAddress !== reload.moogoldPaymentAddress
@@ -261,49 +447,63 @@ export async function submitSideShiftEvmDeposit(
     throw new Error("SIDESHIFT_QUOTE_EXPIRED_OR_TOO_CLOSE");
   }
 
-  const quantity = decimalUnits(String(reload.depositAmount), supportedToken.decimals);
+  const decimals = supportedToken?.decimals ?? 18;
+  const quantity = decimalUnits(String(reload.depositAmount), decimals);
   if (quantity === null || quantity <= 0n) throw new Error("SIDESHIFT_DEPOSIT_AMOUNT_INVALID");
   const ledger = await listDigitalAssetLedger(database);
   const sourceLedger = ledger.accounts.find((item) => item.accountId === assetAccount.accountId);
-  const availableUnits = decimalUnits(sourceLedger?.balanceQuantity ?? "0", supportedToken.decimals);
+  const availableUnits = decimalUnits(sourceLedger?.balanceQuantity ?? "0", decimals);
   if (availableUnits === null || availableUnits < quantity) throw new Error("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");
 
-  const { rpcUrl } = await resolveRpc(runtime, reload.depositNetwork);
-  const chainId = BigInt(chain.chainId);
-  const tokenAddress = reload.depositTokenContractAddress;
-  const transferData = encodeErc20TransferCalldata(reload.depositAddress, quantity);
-  const tokenBalanceData = `0x70a08231${walletAddress.slice(2).toLowerCase().padStart(64, "0")}`;
-  const tokenBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_call", [{ to: tokenAddress, data: tokenBalanceData }, "latest"]));
-  if (tokenBalance < quantity) throw new Error("SIDESHIFT_ONCHAIN_TOKEN_BALANCE_INSUFFICIENT");
-
-  const native = chain.nativeAsset;
-  if (!native) throw new Error("SIDESHIFT_CHAIN_GAS_ASSET_UNKNOWN");
-  const gasAccounts = await db.select().from(acctAccount).where(and(
-    eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.assetSymbol, native.symbol),
-    eq(acctAccount.network, chain.network),
-    eq(acctAccount.isActive, true),
-  ));
-  // Gas may have been funded manually from another wallet; accept a separately
-  // opened ledger account only when it represents this exact payout wallet.
-  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === walletAddress.toLowerCase());
-  if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
-  const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
-  const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
-  const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
+  const { rpcUrl } = await resolveRpc(runtime, chain.network);
   const nonce = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getTransactionCount", [walletAddress, "pending"]));
   const gasPrice = parseHexQuantity(await rpc<string>(rpcUrl, "eth_gasPrice", []));
+  const tokenAddress = supportedToken?.contract ?? null;
+  const transferData = supportedToken ? encodeErc20TransferCalldata(reload.depositAddress, quantity) : "0x";
+  const transactionTo = tokenAddress ?? reload.depositAddress;
+  const transactionValue = nativeSource ? quantity : 0n;
+
+  if (supportedToken) {
+    const tokenBalanceData = `0x70a08231${walletAddress.slice(2).toLowerCase().padStart(64, "0")}`;
+    const tokenBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_call", [{ to: tokenAddress, data: tokenBalanceData }, "latest"]));
+    if (tokenBalance < quantity) throw new Error("SIDESHIFT_ONCHAIN_TOKEN_BALANCE_INSUFFICIENT");
+  }
+
   const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
     from: walletAddress,
-    to: tokenAddress,
-    value: "0x0",
+    to: transactionTo,
+    value: hexQuantity(transactionValue),
     data: transferData,
   }]));
+  if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) {
+    throw new Error("SIDESHIFT_GAS_ESTIMATE_INVALID");
+  }
   const gasLimit = (estimate * 125n + 99n) / 100n;
   const maximumGasWei = gasLimit * gasPrice;
-  const ledgerMaximumGas = gasLedgerUnits ?? 0n;
-  if (ledgerMaximumGas < maximumGasWei || nativeBalance < maximumGasWei) {
-    throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
+  const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
+  const native = chain.nativeAsset;
+
+  if (nativeSource) {
+    // The source native-coin account also pays its own gas; reserve both in the same balance.
+    if (availableUnits < quantity + maximumGasWei || nativeBalance < quantity + maximumGasWei) {
+      throw new Error("SIDESHIFT_NATIVE_ASSET_BALANCE_OR_GAS_INSUFFICIENT");
+    }
+  } else {
+    const gasAccounts = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.assetSymbol, native.symbol),
+      eq(acctAccount.network, chain.network),
+      eq(acctAccount.isActive, true),
+    ));
+    const gasAccount = gasAccounts.find((item) =>
+      item.walletAddress?.toLowerCase() === walletAddress.toLowerCase(),
+    );
+    if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+    const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
+    const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
+    if (gasLedgerUnits === null || gasLedgerUnits < maximumGasWei || nativeBalance < maximumGasWei) {
+      throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
+    }
   }
 
   const maxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
@@ -316,13 +516,7 @@ export async function submitSideShiftEvmDeposit(
   }
 
   const unsignedTransaction = encodeUnsignedEip155Transaction({
-    nonce,
-    gasPrice,
-    gasLimit,
-    to: tokenAddress,
-    value: 0n,
-    data: transferData,
-    chainId,
+    nonce, gasPrice, gasLimit, to: transactionTo, value: transactionValue, data: transferData, chainId: BigInt(chain.chainId),
   });
 
   // Claim before calling the remote signer. A timeout must never trigger an automatic second signature.
@@ -350,7 +544,7 @@ export async function submitSideShiftEvmDeposit(
       walletTransferStatus: "BROADCAST",
       walletTransferErrorCode: null,
       updatedAt: new Date(),
-      notes: `Signed and broadcast allow-listed ${reload.depositCoin}/${reload.depositNetwork} ERC-20 transfer to the exact SideShift fixed-shift deposit address.`,
+      notes: `Signed and broadcast allow-listed ${reload.depositCoin}/${reload.depositNetwork} ${nativeSource ? "native transfer" : "ERC-20 transfer"} to the exact SideShift fixed-shift deposit address.`,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "BROADCAST", txHash, network: reload.depositNetwork, asset: reload.depositCoin, quantity: reload.depositAmount };
   } catch (cause) {
@@ -366,6 +560,28 @@ export async function submitSideShiftEvmDeposit(
   }
 }
 
+/** Exact native-coin transaction match; native sends have no ERC-20 Transfer log. */
+export function matchesNativeEvmTransfer(
+  transaction: RpcTransaction | null,
+  transactionHash: string,
+  walletAddress: string,
+  depositAddress: string,
+  expectedAmount: bigint,
+) {
+  let actualValue: bigint | null = null;
+  try { actualValue = parseHexQuantity(transaction?.value); } catch { actualValue = null; }
+  return Boolean(
+    transaction
+    && typeof transaction.hash === "string"
+    && transaction.hash.toLowerCase() === transactionHash.toLowerCase()
+    && typeof transaction.from === "string"
+    && transaction.from.toLowerCase() === walletAddress.toLowerCase()
+    && typeof transaction.to === "string"
+    && transaction.to.toLowerCase() === depositAddress.toLowerCase()
+    && actualValue === expectedAmount
+    && transaction.input === "0x",
+  );
+}
 
 function parseReceiptTransfer(
   receipt: RpcReceipt & { logs?: unknown },
@@ -425,20 +641,40 @@ export async function reconcileSideShiftEvmWalletTransfer(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "REVERTED" as const };
   }
-  if (
-    !reload.depositTokenContractAddress
-    || !reload.depositAssetDecimals
-    || !reload.depositAddress
-  ) throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  if (reload.depositAssetDecimals === null || !reload.depositAddress) {
+    throw new Error("SIDESHIFT_TRANSFER_RECEIPT_METADATA_MISSING");
+  }
+  const [transaction] = await Promise.all([
+    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
+  ]);
   const expected = decimalUnits(String(reload.depositAmount), reload.depositAssetDecimals);
-  if (expected === null || !parseReceiptTransfer(
-    receipt,
-    String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? ""),
-    reload.depositAddress,
-    reload.depositTokenContractAddress,
-    reload.depositAssetDecimals,
-    expected,
-  )) {
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  const normalizedAsset = String(reload.depositCoin ?? "").toUpperCase();
+  let transferMatches = false;
+  if (expected !== null && reload.depositTokenContractAddress) {
+    const supportedToken = resolved.chain.stablecoins.find((item) =>
+      item.symbol === normalizedAsset
+      && item.contract.toLowerCase() === reload.depositTokenContractAddress!.toLowerCase()
+      && item.decimals === reload.depositAssetDecimals,
+    );
+    transferMatches = Boolean(supportedToken && parseReceiptTransfer(
+      receipt,
+      walletAddress,
+      reload.depositAddress,
+      reload.depositTokenContractAddress,
+      reload.depositAssetDecimals,
+      expected,
+    ));
+  } else if (expected !== null && !reload.depositTokenContractAddress) {
+    // Native-coin sends have no ERC-20 Transfer log. Verify chain asset, exact
+    // sender, recipient, value and an explicitly empty calldata field.
+    transferMatches = Boolean(
+      resolved.chain.nativeAsset?.symbol === normalizedAsset
+      && reload.depositAssetDecimals === 18
+      && matchesNativeEvmTransfer(transaction, txHash, walletAddress, reload.depositAddress, expected),
+    );
+  }
+  if (!transferMatches) {
     await db.update(sideShiftSupplierReload).set({
       walletTransferStatus: "BROADCAST_UNKNOWN",
       walletTransferErrorCode: "SIDESHIFT_EVM_TRANSFER_RECEIPT_MISMATCH",
@@ -446,10 +682,6 @@ export async function reconcileSideShiftEvmWalletTransfer(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "BROADCAST_UNKNOWN" as const };
   }
-
-  const [transaction] = await Promise.all([
-    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
-  ]);
   const gasUsed = parseHexQuantity(receipt.gasUsed);
   const effectiveGasPrice = receipt.effectiveGasPrice
     ? parseHexQuantity(receipt.effectiveGasPrice)
@@ -459,13 +691,33 @@ export async function reconcileSideShiftEvmWalletTransfer(
   if (!native || feeWei <= 0n) throw new Error("SIDESHIFT_ACTUAL_GAS_FEE_INVALID");
 
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
-  const gasAccounts = await db.select().from(acctAccount).where(and(
-    eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.assetSymbol, native.symbol),
-    eq(acctAccount.network, resolved.chain.network),
-    eq(acctAccount.isActive, true),
-  ));
-  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
+  let gasAccount: typeof acctAccount.$inferSelect | null = null;
+  if (!reload.depositTokenContractAddress) {
+    // A native-coin source pays both the SideShift amount and network gas from
+    // the same ledger account selected for this reload.
+    const [nativeSourceAccount] = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountId, reload.depositAssetAccountId),
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+    if (
+      nativeSourceAccount
+      && nativeSourceAccount.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()
+      && nativeSourceAccount.assetSymbol?.toUpperCase() === native.symbol
+      && nativeSourceAccount.network?.toUpperCase() === resolved.chain.network
+      && !nativeSourceAccount.tokenContractAddress
+    ) gasAccount = nativeSourceAccount;
+  } else {
+    const gasAccounts = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.assetSymbol, native.symbol),
+      eq(acctAccount.network, resolved.chain.network),
+      eq(acctAccount.isActive, true),
+    ));
+    gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()) ?? null;
+  }
   if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
 
   let eventDate = now;

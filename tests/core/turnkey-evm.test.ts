@@ -7,10 +7,307 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { testTurnkeyBaseUsdcSigner } from "../../server/supplier/evm-transfer";
+import { getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
+
+test("Turnkey EVM automation defaults to Base USDC and only expands to exact configured allow-listed stablecoins", () => {
+  assert.deepEqual(getTurnkeyEvmAutomationAssets({ SIDESHIFT_TURNKEY_EVM_ASSETS: "[]" }), []);
+  assert.deepEqual(getTurnkeyEvmNativeAutomationAssets({ SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: "[]" }), []);
+  const defaults = getTurnkeyEvmAutomationAssets({});
+  assert.equal(defaults.length, 1);
+  assert.equal(defaults[0]?.network, "BASE");
+  assert.equal(defaults[0]?.assetSymbol, "USDC");
+  assert.equal(isTurnkeyEvmAssetAllowed({}, "BASE", "USDC", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed({}, "BASE", "USDT", "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2"), false);
+
+  const configured = {
+    SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify([
+      { network: "ETHEREUM", assetSymbol: "USDT", tokenContractAddress: "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+      { network: "ARBITRUM", assetSymbol: "USDC", tokenContractAddress: "0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
+      { network: "BSC", assetSymbol: "USDT", tokenContractAddress: "0x55d398326f99059ff775485246999027b3197955" },
+    ]),
+  };
+  const assets = getTurnkeyEvmAutomationAssets(configured);
+  assert.equal(assets.length, 3);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "ethereum", "usdt", "0xdac17f958d2ee523a2206206994597c13d831ec7"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "BSC", "USDT", "0x55d398326f99059ff775485246999027b3197955"), true);
+  assert.equal(isTurnkeyEvmAssetAllowed(configured, "BASE", "USDC", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), false);
+  assert.throws(() => getTurnkeyEvmAutomationAssets({
+    SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify([
+      { network: "ETHEREUM", assetSymbol: "USDT", tokenContractAddress: "0x1111111111111111111111111111111111111111" },
+    ]),
+  }), /SIDESHIFT_TURNKEY_EVM_ASSET_NOT_ALLOWLISTED/);
+  assert.throws(() => getTurnkeyEvmAutomationAssets({
+    SIDESHIFT_TURNKEY_EVM_ASSETS: "{not-json",
+  }), /SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON/);
+});
+
+test("native EVM automation is separately allow-listed and BNB preflight reserves gas without broadcasting", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const prefix = (publicKey[64]! & 1) === 1 ? "03" : "02";
+  const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const privateHex = base64UrlToHex(privateJwk.d!);
+  const rpcMethods: string[] = [];
+  let signRequest: Record<string, unknown> | null = null;
+
+  const nativeRuntime = {
+    PAYMEGATE_EVM_PAYOUT_ADDRESS: wallet,
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: privateHex,
+    TURNKEY_ORGANIZATION_ID: "org-bnb-preflight",
+    TURNKEY_SIGN_WITH: wallet,
+    PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ BSC: "https://bsc-native.test" }),
+    SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
+      { network: "BSC", assetSymbol: "BNB" },
+    ]),
+  };
+  assert.deepEqual(getTurnkeyEvmNativeAutomationAssets({}), []);
+  assert.equal(isTurnkeyEvmNativeAssetAllowed({}, "BSC", "BNB"), false);
+  assert.equal(isTurnkeyEvmNativeAssetAllowed(nativeRuntime, "bsc", "bnb"), true);
+  assert.throws(() => getTurnkeyEvmNativeAutomationAssets({
+    SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
+      { network: "BSC", assetSymbol: "ETH" },
+    ]),
+  }), /SIDESHIFT_TURNKEY_EVM_NATIVE_ASSET_NOT_ALLOWLISTED/);
+
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://bsc-native.test") {
+      const payload = JSON.parse(String(init?.body)) as { method: string };
+      rpcMethods.push(payload.method);
+      const results: Record<string, string> = {
+        eth_chainId: "0x38",
+        eth_getTransactionCount: "0x7",
+        eth_gasPrice: "0x3b9aca00",
+        eth_estimateGas: "0x5208",
+        eth_getBalance: "0xde0b6b3a7640000",
+      };
+      assert.ok(Object.prototype.hasOwnProperty.call(results, payload.method), `unexpected BNB RPC method: ${payload.method}`);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: results[payload.method] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    signRequest = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      activity: {
+        id: "bnb-preflight-activity",
+        status: "ACTIVITY_STATUS_COMPLETED",
+        result: { signTransactionResult: { signedTransaction: "f86c018504a817c800825208943333333333333333333333333333333333333333808025a0" + "1".repeat(64) + "a0" + "2".repeat(64) } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const result = await testTurnkeyEvmAssetSigner(nativeRuntime, "bsc", "bnb");
+    assert.deepEqual(result, {
+      status: "SIGNED_NOT_BROADCAST",
+      walletAddress: wallet,
+      network: "BSC",
+      chainId: 56,
+      asset: "BNB",
+      tokenContractAddress: null,
+      transferAmountBaseUnits: "0",
+      broadcast: false,
+    });
+    const capacity = await getNativeEvmFundingCapacity(nativeRuntime, "BSC", wallet, "1");
+    assert.equal(capacity, "0.9999685");
+    assert.ok(rpcMethods.includes("eth_chainId"));
+    assert.ok(rpcMethods.includes("eth_getTransactionCount"));
+    assert.ok(rpcMethods.includes("eth_estimateGas"));
+    assert.ok(rpcMethods.includes("eth_getBalance"));
+    assert.equal(rpcMethods.includes("eth_sendRawTransaction"), false);
+    const parameters = signRequest?.parameters as Record<string, unknown>;
+    assert.equal(parameters.signWith, wallet);
+    assert.equal(parameters.type, "TRANSACTION_TYPE_ETHEREUM");
+    const unsigned = String(parameters.unsignedTransaction);
+    assert.match(unsigned, /^[0-9a-f]+$/i);
+    assert.ok(unsigned.toLowerCase().includes(wallet.slice(2).toLowerCase()));
+    assert.ok(!unsigned.toLowerCase().includes("a9059cbb"), "native transfer must not use ERC-20 calldata");
+    assert.ok(unsigned.endsWith("388080"), "native BNB preflight must be encoded for BSC chain ID 56");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and uses its configured RPC", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const prefix = (publicKey[64]! & 1) === 1 ? "03" : "02";
+  const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const privateHex = base64UrlToHex(privateJwk.d!);
+  const rpcMethods: string[] = [];
+  let signRequest: Record<string, unknown> | null = null;
+  const bscUsdt = "0x55d398326f99059ff775485246999027b3197955";
+
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://bsc.test") {
+      const payload = JSON.parse(String(init?.body)) as { method: string };
+      rpcMethods.push(payload.method);
+      const results: Record<string, string> = {
+        eth_chainId: "0x38",
+        eth_getTransactionCount: "0x7",
+        eth_gasPrice: "0x3b9aca00",
+        eth_estimateGas: "0xc350",
+      };
+      assert.ok(Object.prototype.hasOwnProperty.call(results, payload.method), `unexpected BSC RPC method: ${payload.method}`);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: results[payload.method] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    signRequest = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      activity: {
+        id: "bsc-preflight-activity",
+        status: "ACTIVITY_STATUS_COMPLETED",
+        result: { signTransactionResult: { signedTransaction: "f86c018504a817c800825208943333333333333333333333333333333333333333808025a0" + "1".repeat(64) + "a0" + "2".repeat(64) } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+
+  try {
+    const result = await testTurnkeyEvmAssetSigner({
+      PAYMEGATE_EVM_PAYOUT_ADDRESS: wallet,
+      TURNKEY_API_PUBLIC_KEY: compressed,
+      TURNKEY_API_PRIVATE_KEY: privateHex,
+      TURNKEY_ORGANIZATION_ID: "org-bsc-preflight",
+      TURNKEY_SIGN_WITH: wallet,
+      PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ BSC: "https://bsc.test" }),
+      SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify([
+        { network: "BSC", assetSymbol: "USDT", tokenContractAddress: bscUsdt },
+      ]),
+    }, "bsc", "usdt");
+    assert.equal(result.network, "BSC");
+    assert.equal(result.chainId, 56);
+    assert.equal(result.asset, "USDT");
+    assert.equal(result.tokenContractAddress, bscUsdt);
+    assert.equal(result.broadcast, false);
+    assert.ok(rpcMethods.includes("eth_chainId"));
+    assert.ok(rpcMethods.includes("eth_getTransactionCount"));
+    assert.ok(rpcMethods.includes("eth_estimateGas"));
+    const parameters = signRequest?.parameters as Record<string, unknown>;
+    assert.equal(parameters.signWith, wallet);
+    assert.equal(parameters.type, "TRANSACTION_TYPE_ETHEREUM");
+    const unsigned = String(parameters.unsignedTransaction);
+    assert.match(unsigned, /^[0-9a-f]+$/i);
+    assert.ok(unsigned.toLowerCase().includes(bscUsdt.slice(2)));
+    assert.ok(unsigned.toLowerCase().includes("a9059cbb"));
+    assert.ok(unsigned.endsWith("388080"), "BSC preflight must be encoded for chain ID 56");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("SideShift AVAX network alias resolves to Avalanche C-Chain for native preflight", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const prefix = (publicKey[64]! & 1) === 1 ? "03" : "02";
+  const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const privateHex = base64UrlToHex(privateJwk.d!);
+  const calls: string[] = [];
+  let signRequest: Record<string, unknown> | null = null;
+  const runtime = {
+    PAYMEGATE_EVM_PAYOUT_ADDRESS: wallet,
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: privateHex,
+    TURNKEY_ORGANIZATION_ID: "org-avax-preflight",
+    TURNKEY_SIGN_WITH: wallet,
+    PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ AVALANCHE: "https://avax.test" }),
+    SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
+      { network: "AVAX", assetSymbol: "AVAX" },
+    ]),
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://avax.test") {
+      const payload = JSON.parse(String(init?.body)) as { method: string };
+      calls.push(payload.method);
+      const results: Record<string, string> = {
+        eth_chainId: "0xa86a",
+        eth_getTransactionCount: "0x2",
+        eth_gasPrice: "0x3b9aca00",
+        eth_estimateGas: "0x5208",
+      };
+      assert.ok(Object.prototype.hasOwnProperty.call(results, payload.method), `unexpected Avalanche RPC method: ${payload.method}`);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: results[payload.method] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    signRequest = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      activity: {
+        id: "avax-preflight-activity",
+        status: "ACTIVITY_STATUS_COMPLETED",
+        result: { signTransactionResult: { signedTransaction: "f86c018504a817c800825208943333333333333333333333333333333333333333808025a0" + "1".repeat(64) + "a0" + "2".repeat(64) } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await testTurnkeyEvmAssetSigner(runtime, "avax", "avax");
+    assert.equal(result.network, "AVALANCHE");
+    assert.equal(result.chainId, 43114);
+    assert.equal(result.asset, "AVAX");
+    assert.equal(result.tokenContractAddress, null);
+    assert.equal(result.broadcast, false);
+    assert.ok(calls.includes("eth_chainId"));
+    const parameters = signRequest?.parameters as Record<string, unknown>;
+    const unsigned = String(parameters.unsignedTransaction);
+    assert.ok(unsigned.toLowerCase().includes(wallet.slice(2).toLowerCase()));
+    assert.ok(unsigned.endsWith("82a86a8080"), "Avalanche preflight must use chain ID 43114");
+    assert.equal(calls.includes("eth_sendRawTransaction"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("native EVM transfer matching requires exact tx hash, sender, recipient, value and empty calldata", () => {
+  const hash = "0x" + "a".repeat(64);
+  const amount = 1_000_000_000_000_000_000n;
+  const valid = {
+    hash,
+    from: wallet,
+    to: recipient,
+    value: "0xde0b6b3a7640000",
+    input: "0x",
+  };
+  assert.equal(matchesNativeEvmTransfer(valid, hash, wallet, recipient, amount), true);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, from: recipient }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, to: wallet }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, value: "0x1" }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, input: "0x1234" }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, hash: "0x" + "b".repeat(64) }, hash, wallet, recipient, amount), false);
+});
+
+test("EIP-155 native transfer builder encodes exact native value and no calldata", () => {
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce: 7n,
+    gasPrice: 1_000_000_000n,
+    gasLimit: 31_500n,
+    to: recipient,
+    value: 1_000_000_000_000_000_000n,
+    data: "0x",
+    chainId: 56n,
+  });
+  assert.match(unsigned, /^0x[0-9a-f]+$/);
+  assert.ok(unsigned.toLowerCase().includes(recipient.slice(2).toLowerCase()));
+  assert.ok(unsigned.toLowerCase().includes("0de0b6b3a7640000"));
+  assert.ok(unsigned.endsWith("388080"), "native transaction must be encoded for BSC chain ID 56");
+});
 
 test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
   assert.equal(
@@ -160,6 +457,7 @@ test("Turnkey Base USDC preflight requests a zero self-transfer signature and ne
       network: "BASE",
       chainId: 8453,
       asset: "USDC",
+      tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       transferAmountBaseUnits: "0",
       broadcast: false,
     });

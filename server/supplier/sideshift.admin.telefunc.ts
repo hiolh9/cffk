@@ -13,7 +13,7 @@ import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
-import { canAutoFundSideShift, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner } from "./evm-transfer";
+import { canAutoFundSideShift, getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
@@ -216,11 +216,36 @@ export const onGetSideShiftReloads = telefuncAction(async () => {
   const rows = await db.select().from(sideShiftSupplierReload)
     .orderBy(desc(sideShiftSupplierReload.createdAt))
     .limit(20);
+  let turnkeyAutomationAssets: ReturnType<typeof getTurnkeyEvmAutomationAssets> = [];
+  let turnkeyNativeAutomationAssets: ReturnType<typeof getTurnkeyEvmNativeAutomationAssets> = [];
+  try { turnkeyAutomationAssets = getTurnkeyEvmAutomationAssets(context.env ?? {}); } catch { /* Invalid allowlists fail closed and expose no selectable assets. */ }
+  try { turnkeyNativeAutomationAssets = getTurnkeyEvmNativeAutomationAssets(context.env ?? {}); } catch { /* Invalid allowlists fail closed and expose no selectable assets. */ }
   return {
     configured: isSideShiftConfigured(context.env ?? {}),
     rows: rows.map(safeReloadRow),
+    turnkeyAutomationAssets,
+    turnkeyNativeAutomationAssets,
   };
 });
+export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { network: string; assetSymbol: string }) => {
+  const { database, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const network = String(input?.network ?? "").trim().toUpperCase();
+  const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
+  const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
+  const testedAt = new Date().toISOString();
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "TURNKEY_EVM_ASSET_SIGNER_PREFLIGHT_SUCCEEDED",
+    entityType: "digitalAssetWallet",
+    entityId: result.walletAddress,
+    after: { network: result.network, chainId: result.chainId, asset: result.asset, tokenContractAddress: result.tokenContractAddress, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
+    note: `Turnkey signed and discarded a zero-amount ${result.network} ${result.asset} self-transfer preflight; no transaction was broadcast.`,
+  });
+  return { ...result, testedAt };
+});
+
 export const onTestTurnkeyBaseUsdcSigner = telefuncAction(async () => {
   const { database, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
@@ -276,14 +301,15 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     row.walletAddress?.toLowerCase() === payoutWalletAddress.toLowerCase(),
   );
   const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
-    if (row.providerKey !== "PAYMEGATE") return false;
-    if (!row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
-    if (!row.network || !row.tokenContractAddress) return false;
-    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-    return Boolean(chain?.stablecoins.some((token) =>
-      token.symbol === row.assetSymbol!.toUpperCase()
-      && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase(),
-    ));
+    if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !row.network) return false;
+    const network = row.network.toUpperCase();
+    const assetSymbol = row.assetSymbol.toUpperCase();
+    const contract = row.tokenContractAddress?.toLowerCase() ?? null;
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+    const token = chain?.stablecoins.find((item) => item.symbol === assetSymbol
+      && item.contract.toLowerCase() === contract);
+    if (token) return true;
+    return Boolean(!contract && chain?.nativeAsset?.symbol === assetSymbol);
   }).filter((row) => automaticSourceSelection || row.accountId === sourceAssetAccountId);
 
   if (!sourceAssetAccounts.length) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_NOT_FOUND");
@@ -296,30 +322,51 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     const available = String(ledger?.balanceQuantity ?? "0");
     return Boolean(ledger && /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(available) && /[1-9]/.test(available));
   });
-  const sourceCandidates = sourceBalances.flatMap(({ row, ledger }) => {
+  const sourceCandidates: Array<{
+    accountId: string;
+    assetSymbol: string;
+    network: string;
+    tokenContractAddress?: string | null;
+    maxDepositAmount: string;
+  }> = [];
+  for (const { row, ledger } of sourceBalances) {
     const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-    if (!chain?.nativeAsset) return [];
-    const nativeAsset = chain.nativeAsset;
+    if (!chain?.nativeAsset) continue;
+    const nativeSource = !row.tokenContractAddress && chain.nativeAsset.symbol === row.assetSymbol!.toUpperCase();
+    if (nativeSource) {
+      try {
+        const spendable = await getNativeEvmFundingCapacity(runtime, chain.network, payoutWalletAddress, String(ledger!.balanceQuantity));
+        if (Number(spendable) > 0) sourceCandidates.push({
+          accountId: row.accountId,
+          assetSymbol: row.assetSymbol!,
+          network: row.network!,
+          tokenContractAddress: null,
+          maxDepositAmount: spendable,
+        });
+      } catch {
+        // Do not quote native funding unless a live gas reserve can be established.
+      }
+      continue;
+    }
     const gasAccount = payoutWalletAssetRows.find((item) =>
       item.network?.toUpperCase() === chain.network
-      && item.assetSymbol?.toUpperCase() === nativeAsset.symbol
+      && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol
+      && item.walletAddress?.toLowerCase() === payoutWalletAddress.toLowerCase()
       && item.accountId !== row.accountId,
     );
-    const gasLedger = gasAccount
-      ? assetLedger.accounts.find((item) => item.accountId === gasAccount.accountId)
-      : null;
+    const gasLedger = gasAccount ? assetLedger.accounts.find((item) => item.accountId === gasAccount.accountId) : null;
     const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
-    // Do not create a fixed SideShift order on a chain whose gas reserve cannot
-    // be represented in this exact MetaMask wallet's ledger.
-    if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) return [];
-    return [{
+    // Do not create a fixed SideShift order unless a token source has a separately
+    // recorded native gas reserve in this exact MetaMask wallet.
+    if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) continue;
+    sourceCandidates.push({
       accountId: row.accountId,
       assetSymbol: row.assetSymbol!,
       network: row.network!,
       tokenContractAddress: row.tokenContractAddress,
       maxDepositAmount: String(ledger!.balanceQuantity),
-    }];
-  });
+    });
+  }
   if (!sourceCandidates.length) {
     if (sourceBalances.length) appError("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
     appError("SIDESHIFT_SOURCE_ASSET_BALANCE_INSUFFICIENT");

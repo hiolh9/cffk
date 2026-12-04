@@ -101,6 +101,81 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
   }
 });
 
+test("SideShift ranks stablecoin and native coin routes by estimated USD value, not raw token quantity", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: Array<{ path: string; body: { depositNetwork?: string } | null }> = [];
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "data-api.binance.vision") {
+      assert.equal(url.searchParams.get("symbol"), "BNBUSDT");
+      return jsonResponse({ symbol: "BNBUSDT", price: "600" });
+    }
+    const request = new Request(input, init);
+    const body = request.method === "POST"
+      ? await request.clone().json().catch(() => null) as { depositNetwork?: string } | null
+      : null;
+    requests.push({ path: url.pathname, body });
+    if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
+    if (url.pathname === "/api/v2/coins") return jsonResponse([
+      { coin: "USDC", networks: ["base"], tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } }, depositVariableOnly: false, depositOffline: false },
+      { coin: "BNB", networks: ["bsc"], depositVariableOnly: false, depositOffline: false },
+      { coin: "USDT", networks: ["tron"], settleVariableOnly: false, settleOffline: false },
+    ]);
+    if (url.pathname === "/api/v2/quotes") {
+      const depositNetwork = body?.depositNetwork ?? "";
+      const isBnb = depositNetwork === "bsc";
+      return jsonResponse({
+        id: isBnb ? "quote-bnb" : "quote-usdc",
+        depositCoin: isBnb ? "BNB" : "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        depositNetwork,
+        settleCoin: "USDT",
+        settleNetwork: "tron",
+        depositAmount: isBnb ? "0.2" : "110",
+        settleAmount: "100",
+        rate: isBnb ? "500" : "0.909",
+        expiresAt,
+      });
+    }
+    if (url.pathname === "/api/v2/shifts/fixed") return jsonResponse({
+      id: "shift-12345679",
+      status: "waiting",
+      type: "fixed",
+      quoteId: "quote-usdc",
+      depositCoin: "USDC",
+      depositNetwork: "base",
+      depositAddress: "0x2222222222222222222222222222222222222222",
+      depositAmount: "110",
+      settleCoin: "USDT",
+      settleNetwork: "tron",
+      settleAddress: "T1111111111111111111111111111111111",
+      settleAmount: "100",
+      expiresAt,
+      rate: "0.909",
+    }, 201);
+    return jsonResponse({ error: { code: "NOT_FOUND", message: "Unexpected endpoint" } }, 404);
+  }) as typeof fetch;
+
+  try {
+    const result = await createSideShiftFixedReload(runtime, {
+      settleAmount: "100",
+      settleAddress: "T1111111111111111111111111111111111",
+      userIp: "203.0.113.10",
+      externalId: "SSR-cross-asset-rank",
+      sourceCandidates: [
+        { accountId: "bnb-account", assetSymbol: "BNB", network: "BSC", tokenContractAddress: null, maxDepositAmount: "1" },
+        { accountId: "usdc-account", assetSymbol: "USDC", network: "BASE", tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", maxDepositAmount: "150" },
+      ],
+    });
+    assert.equal(result.sourceAccountId, "usdc-account");
+    assert.equal(result.route.depositAssetSymbol, "USDC");
+    assert.equal(result.quote.id, "quote-usdc");
+    assert.equal(requests.filter((item) => item.path === "/api/v2/quotes").length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("SideShift refuses a fixed quote if Base deposit network is variable-only", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

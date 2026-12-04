@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账的白名单 USDC/USDT 资产与 SideShift 固定报价。Turnkey 自动签名仅支持 Base USDC；若选中其他网络或 USDT，订单会保留为 MetaMask 手动转账。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账 USDC/USDT 和原生币的 SideShift 固定报价。自动签名只会使用 Worker/Turnkey 双重白名单内的资产；默认仅开放 Base USDC，原生币白名单默认为空。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -131,19 +131,24 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">自动签名目前只允许 Base 主网 USDC 的 ERC-20 transfer。其他网络或 USDT 路线仍可用于手动 MetaMask 转账，不会通过 Turnkey 自动发送。若创建订单时签名器未启用，订单会保留为待人工处理；若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
+        <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认只有 Base USDC，原生币白名单为空。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价会按不同币种的估算美元成本比较 SideShift 实时固定报价，不直接比较币数量。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
-        <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
+        <p class="mt-1 text-muted-foreground">稳定币需在 Turnkey → Security → Smart Contract Interfaces 为每个 Token 合约上传 ERC-20 transfer ABI，再设置限制钱包、链 ID、Token 合约、transfer 方法和单笔最大数量；原生币使用独立策略限制链 ID、最大 eth.tx.value、Gas 和空 calldata。SideShift 每笔地址动态变化，当前仍由 Worker 核对该笔实时地址和精确金额。只有匹配策略已 Active 且逐项通过签名自检后，才可考虑启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
       <div class="rounded-lg border p-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="space-y-1">
-          <p class="text-sm font-semibold">Turnkey Base USDC 签名器自检</p>
-          <p class="text-xs text-muted-foreground">请求 Turnkey 签署一笔 0 数量、转给同一钱包的 USDC 测试交易；不会广播或保存签名内容，因此不会发生链上转账或 Gas 扣费。此检查会在 Turnkey 中产生一条签名 Activity。</p>
+          <p class="text-sm font-semibold">Turnkey EVM 资产签名器自检</p>
+          <p class="text-xs text-muted-foreground">选择一个已加入 Worker 白名单的网络和稳定币/原生币，测试零金额自转交易签名。不会广播或保存签名内容，不会发生链上转账或 Gas 扣费；但会在 Turnkey 中产生一条签名 Activity。每条网络/资产组合都应单独测试。</p>
           <p v-if="turnkeySignerTestAt" class="text-xs" :class="turnkeySignerTestOk ? 'text-emerald-600' : 'text-destructive'">{{ turnkeySignerTestOk ? "最近一次签名成功（未广播）" : "最近一次签名测试失败" }} · {{ turnkeySignerTestAt }}</p>
         </div>
-        <Button size="sm" variant="outline" :disabled="turnkeySignerTesting" @click="testTurnkeySigner">
-          {{ turnkeySignerTesting ? "签名测试中..." : "测试 Turnkey 签名" }}
-        </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <select v-model="turnkeyTestAssetAccountId" class="h-9 min-w-[180px] rounded-md border bg-background px-3 text-sm">
+            <option v-for="asset in turnkeyPreflightAssets" :key="asset.accountId" :value="asset.accountId">{{ asset.network }} · {{ asset.assetSymbol }}</option>
+          </select>
+          <Button size="sm" variant="outline" :disabled="turnkeySignerTesting || !selectedTurnkeyPreflightAsset" @click="testTurnkeySigner">
+            {{ turnkeySignerTesting ? "签名测试中..." : "测试所选资产" }}
+          </Button>
+        </div>
       </div>
       <div class="rounded-lg border p-3 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -164,7 +169,7 @@
           <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
-        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动签名仅限 Base USDC；启用自动补充前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有足够 Base USDC / Base ETH 时不会创建自动充值。</p>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动补充会从已配置 Turnkey 策略的白名单 USDC/USDT 或原生币来源中选择；稳定币来源必须另有同链原生 Gas，原生币来源会先扣除预留 Gas。Turnkey 可以解析 EVM 收款地址、原生金额和链 ID；ERC-20 还需先在 Turnkey 上传每个 Token 合约的 transfer ABI，才能独立限制 transfer 方法及最大 token 数量。SideShift 每笔使用动态地址，当前 Worker 仍核对实时订单的确切地址和金额。启用前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并完成相应 Turnkey 策略审核及逐项签名自检。缺少任一条件、存在多个启用的 MooGold 账户或没有可用白名单资产/Gas 时不会创建自动充值。</p>
         <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
         <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
           <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
@@ -183,14 +188,14 @@
         <div class="grid gap-1">
           <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
           <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
-            <option value="AUTO">自动选择固定报价路线（自动签名仅限 Base USDC）</option>
+            <option value="AUTO">自动选择已配置白名单的固定报价路线</option>
             <option value="">选择已到账资产</option>
             <option v-for="a in paymegateEvmAssetAccounts" :key="a.accountId" :value="a.accountId">
               {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
             </option>
           </select>
-          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较可用的 USDC / USDT 固定报价路线；自动签名仅限 Base USDC，其他路线须手动转账。</p>
-          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较当前已入账 USDC / USDT / 原生币的固定报价路线；只有 Worker 白名单与 Turnkey 策略均允许的来源才能自动签名。</p>
+          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "原生币（无 Token 合约）" }}</p>
         </div>
         <div class="grid gap-1">
           <label class="text-xs font-medium">MooGold 供应商账户</label>
@@ -306,7 +311,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyBaseUsdcSigner } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyEvmAssetSigner } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -334,6 +339,9 @@ const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
 const sideShiftPolicySaving = ref(false);
 const turnkeySignerTesting = ref(false);
+const turnkeyTestAssetAccountId = ref("");
+const turnkeyAutomationAssets = ref<Array<{ network: string; assetSymbol: string; tokenContractAddress: string }>>([]);
+const turnkeyNativeAutomationAssets = ref<Array<{ network: string; assetSymbol: string }>>([]);
 const turnkeySignerTestAt = ref("");
 const turnkeySignerTestOk = ref(false);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
@@ -341,15 +349,39 @@ type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; r
 const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
-const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
-  account.providerKey === "PAYMEGATE"
-  && /^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
-  && ["USDC", "USDT"].includes(account.assetSymbol.toUpperCase())
-  && account.network
-  && account.tokenContractAddress
-  && Number(account.balanceQuantity) > 0
-  && ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())
-));
+const turnkeyPreflightAssets = computed(() => accounts.value.filter((account) => {
+  if (account.providerKey !== "PAYMEGATE" || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "") || !account.network) return false;
+  const network = account.network.toUpperCase();
+  const assetSymbol = (account.assetSymbol || "").toUpperCase();
+  if (account.tokenContractAddress && ["USDC", "USDT"].includes(assetSymbol)) {
+    return turnkeyAutomationAssets.value.some((allowed) =>
+      allowed.network === network
+      && allowed.assetSymbol === assetSymbol
+      && allowed.tokenContractAddress.toLowerCase() === account.tokenContractAddress!.toLowerCase());
+  }
+  return !account.tokenContractAddress && turnkeyNativeAutomationAssets.value.some((allowed) =>
+    allowed.network === network && allowed.assetSymbol === assetSymbol);
+}));
+const selectedTurnkeyPreflightAsset = computed(() =>
+  turnkeyPreflightAssets.value.find((account) => account.accountId === turnkeyTestAssetAccountId.value)
+  ?? turnkeyPreflightAssets.value[0]
+  ?? null,
+);
+const nativeAssetByNetwork: Record<string, string> = {
+  ETHEREUM: "ETH", BASE: "ETH", ARBITRUM: "ETH", OPTIMISM: "ETH",
+  POLYGON: "POL", BSC: "BNB", AVALANCHE: "AVAX",
+};
+const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) => {
+  if (account.providerKey !== "PAYMEGATE"
+    || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
+    || !account.network
+    || Number(account.balanceQuantity) <= 0
+    || !["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(account.network.toUpperCase())) return false;
+  const network = account.network.toUpperCase();
+  const assetSymbol = (account.assetSymbol || "").toUpperCase();
+  if (account.tokenContractAddress) return ["USDC", "USDT"].includes(assetSymbol);
+  return nativeAssetByNetwork[network] === assetSymbol;
+}));
 const exportStart = ref(todayKL().slice(0,7) + "-01");
 const exportEnd = ref(todayKL());
 
@@ -395,6 +427,8 @@ async function loadSideShiftReloads() {
     ]);
     sideShiftConfigured.value = Boolean(result.configured);
     sideShiftRows.value = (result.rows || []) as SideShiftReloadRow[];
+    turnkeyAutomationAssets.value = result.turnkeyAutomationAssets || [];
+    turnkeyNativeAutomationAssets.value = result.turnkeyNativeAutomationAssets || [];
     autoReloadPolicy.enabled = Boolean(policy.enabled);
     autoReloadPolicy.minimumBalanceMyr = Number(policy.minimumBalanceMinor || 0) / 100;
     autoReloadPolicy.targetBalanceMyr = Number(policy.targetBalanceMinor || 0) / 100;
@@ -425,14 +459,26 @@ async function resolveUnknownSupplierSubmission(claimId: string) {
 }
 
 async function testTurnkeySigner() {
-  if (!window.confirm("将请求 Turnkey 签署一笔零数量 Base USDC 自转测试交易。不会广播，也不会转出资产或消耗链上 Gas；Turnkey 会新增一条签名 Activity。是否继续？")) return;
+  const asset = selectedTurnkeyPreflightAsset.value;
+  if (!asset?.network || !asset.assetSymbol) {
+    toast.error("没有可供测试的白名单 Paymegate EVM 资产账户");
+    return;
+  }
+  if (!window.confirm(`将请求 Turnkey 签署一笔零数量 ${asset.network} ${asset.assetSymbol} 自转测试交易。不会广播，也不会转出资产或消耗链上 Gas；Turnkey 会新增一条签名 Activity。是否继续？`)) return;
   turnkeySignerTesting.value = true;
   try {
-    const result = await runTelefunc(() => onTestTurnkeyBaseUsdcSigner());
-    turnkeySignerTestOk.value = result.status === "SIGNED_NOT_BROADCAST" && result.broadcast === false;
+    const result = await runTelefunc(() => onTestTurnkeyEvmAssetSigner({
+      network: asset.network!,
+      assetSymbol: asset.assetSymbol!,
+    }));
+    const expectedNetwork = asset.network.toUpperCase() === "AVAX" ? "AVALANCHE" : asset.network.toUpperCase();
+    turnkeySignerTestOk.value = result.status === "SIGNED_NOT_BROADCAST"
+      && result.broadcast === false
+      && result.network === expectedNetwork
+      && result.asset === asset.assetSymbol.toUpperCase();
     turnkeySignerTestAt.value = new Date(result.testedAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
     if (!turnkeySignerTestOk.value) throw new Error("TURNKEY_PREFLIGHT_RESULT_INVALID");
-    toast.success("Turnkey 签名成功；测试交易没有广播，自动转账仍保持关闭");
+    toast.success(`Turnkey ${asset.network} ${asset.assetSymbol} 签名成功；交易未广播，自动转账仍保持关闭`);
   } catch (e) {
     turnkeySignerTestOk.value = false;
     turnkeySignerTestAt.value = new Date().toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
