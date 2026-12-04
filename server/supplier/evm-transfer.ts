@@ -85,7 +85,7 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      redirect: "error",
+      redirect: "follow",
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`SIDESHIFT_EVM_RPC_HTTP_${response.status}`);
@@ -180,7 +180,7 @@ async function binanceNativeUsdPrice(pair: string) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "error", signal: controller.signal });
+    const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "follow", signal: controller.signal });
     if (!response.ok) throw new Error("SIDESHIFT_GAS_PRICE_UNAVAILABLE");
     const result = await response.json() as { price?: unknown };
     const price = Number(result.price);
