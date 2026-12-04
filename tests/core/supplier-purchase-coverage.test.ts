@@ -80,6 +80,7 @@ test("allows a MooGold zero-balance checkout only when the saved auto-funding po
   };
   const common = {
     provider: "moogold",
+    paymentProvider: "PAYMEGATE",
     coverageFailure: "SUPPLIER_BALANCE_INSUFFICIENT" as const,
     balanceMinor: "0",
     reserveBalanceMinor: "1000",
@@ -89,6 +90,8 @@ test("allows a MooGold zero-balance checkout only when the saved auto-funding po
     policy,
   };
   expect(getMooGoldAutoFundingShortfall(common)).toBe("3000");
+  expect(getMooGoldAutoFundingShortfall({ ...common, paymentProvider: "HITPAY" })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({ ...common, paymentProvider: "ALIPAY" })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, provider: "acg" })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, accountCurrency: "USD" })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, balanceCurrency: "USD" })).toBeNull();
