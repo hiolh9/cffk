@@ -206,7 +206,7 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
     }
 
     await db.update(supplierAccount).set({
-      balanceMinor: afterMinor,
+      balanceMinor: String(afterMinor),
       balanceSyncedAt: now,
       healthStatus: "healthy",
       consecutiveFailures: 0,
