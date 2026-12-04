@@ -146,11 +146,11 @@ export async function resolveRpc(runtime: Record<string, unknown>, network: stri
       // rejected redirects, malformed JSON and platform fetch errors. Strip URLs,
       // credentials, IP addresses and long opaque tokens before logging.
       const sanitize = (value: unknown) => String(value ?? "")
-        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, "[url]")
-        .replace(/\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b/g, "[ip]")
+        .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
         .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
-        .replace(/[\\r\\n\\t]+/g, " ")
-        .replace(/[^a-zA-Z0-9 _.:/()\\-]/g, "")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
         .slice(0, 140);
       const nested = error.cause && typeof error.cause === "object"
         ? error.cause as { name?: unknown; message?: unknown; code?: unknown }
