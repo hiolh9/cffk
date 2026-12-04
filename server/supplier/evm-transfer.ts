@@ -670,13 +670,32 @@ export async function reconcileSideShiftEvmWalletTransfer(
   if (!native || feeWei <= 0n) throw new Error("SIDESHIFT_ACTUAL_GAS_FEE_INVALID");
 
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
-  const gasAccounts = await db.select().from(acctAccount).where(and(
-    eq(acctAccount.accountType, "DIGITAL_ASSET"),
-    eq(acctAccount.assetSymbol, native.symbol),
-    eq(acctAccount.network, resolved.chain.network),
-    eq(acctAccount.isActive, true),
-  ));
-  const gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
+  let gasAccount: typeof acctAccount.$inferSelect | null = null;
+  if (!reload.depositTokenContractAddress) {
+    // A native-coin source pays both the SideShift amount and network gas from
+    // the same ledger account selected for this reload.
+    const [nativeSourceAccount] = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountId, reload.depositAssetAccountId),
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+    if (
+      nativeSourceAccount
+      && nativeSourceAccount.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()
+      && nativeSourceAccount.assetSymbol?.toUpperCase() === native.symbol
+      && nativeSourceAccount.network?.toUpperCase() === resolved.chain.network
+    ) gasAccount = nativeSourceAccount;
+  } else {
+    const gasAccounts = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.assetSymbol, native.symbol),
+      eq(acctAccount.network, resolved.chain.network),
+      eq(acctAccount.isActive, true),
+    ));
+    gasAccount = gasAccounts.find((item) => item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()) ?? null;
+  }
   if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
 
   let eventDate = now;
