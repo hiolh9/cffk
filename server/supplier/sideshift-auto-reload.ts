@@ -6,7 +6,7 @@ import { sideShiftAutoReloadClaim, sideShiftAutoReloadPolicy, sideShiftSupplierR
 import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { writeAuditLog } from "@/server/accounting/audit";
-import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
+import { BASE_USDC_CONTRACT, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
@@ -118,8 +118,12 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     ));
   const payoutWalletAssetRows = walletAssetRows.filter((row) => row.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
   const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
-      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !["USDC", "USDT"].includes(row.assetSymbol.toUpperCase())) return false;
-      if (!row.network || !row.tokenContractAddress) return false;
+      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !row.network || !row.tokenContractAddress) return false;
+      // The current Turnkey policy permits exactly Base USDC. Keep automatic
+      // route discovery aligned so other assets/chains are never selected.
+      if (row.network.toUpperCase() !== "BASE"
+        || row.assetSymbol.toUpperCase() !== "USDC"
+        || row.tokenContractAddress.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()) return false;
       const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
       return Boolean(chain?.stablecoins.some((token) => token.symbol === row.assetSymbol!.toUpperCase()
         && token.contract.toLowerCase() === row.tokenContractAddress!.toLowerCase()));
