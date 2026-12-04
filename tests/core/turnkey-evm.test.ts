@@ -158,6 +158,7 @@ test("native EVM automation is separately allow-listed and BNB preflight reserve
       rpcMethods.push(payload.method);
       const results: Record<string, string> = {
         eth_chainId: "0x38",
+        eth_blockNumber: "0x1234",
         eth_getTransactionCount: "0x7",
         eth_gasPrice: "0x3b9aca00",
         eth_estimateGas: "0x5208",
@@ -231,6 +232,7 @@ test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and
       rpcMethods.push(payload.method);
       const results: Record<string, string> = {
         eth_chainId: "0x38",
+        eth_blockNumber: "0x1234",
         eth_getTransactionCount: "0x7",
         eth_gasPrice: "0x3b9aca00",
         eth_estimateGas: "0xc350",
@@ -319,6 +321,7 @@ test("SideShift AVAX preflight falls back to additional public C-Chain RPCs", as
       calls.push(payload.method);
       const results: Record<string, string> = {
         eth_chainId: "0xa86a",
+        eth_blockNumber: "0x1234",
         eth_getTransactionCount: "0x2",
         eth_gasPrice: "0x3b9aca00",
         eth_estimateGas: "0x5208",
@@ -503,6 +506,7 @@ test("Turnkey Base USDC preflight requests a zero self-transfer signature and ne
       methods.push(payload.method);
       const results: Record<string, string> = {
         eth_chainId: "0x2105",
+        eth_blockNumber: "0x1234",
         eth_getTransactionCount: "0x3",
         eth_gasPrice: "0x77359400",
         eth_estimateGas: "0xc350",
