@@ -131,7 +131,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 这不是 COGS。客户订单消耗 MooGold 余额时，才按供应商钱包成本规则转入 COGS。
 
-**注意：** 这条路径是 `fundedBy = owner`，不是 `owner-clearing`。当前代码将这类垫付标记为 `Prepayment_Personal_Advance`，并计入业主往来余额。
+**实现细节与限制：** 这条路径是 `fundedBy = owner`，不是 `owner-clearing`。当前代码将这类垫付标记为 `Prepayment_Personal_Advance`，并由会计余额汇总逻辑计入 Owner Current / Owner Advance。该供应商钱包路径目前使用 `acctGeneralLedger` 的旧式总账活动记录（`journalEntryId` 为空），不是像 Owner Clearing 路径那样写入一组 `acctJournalEntry` + `acctJournalLine` 双重分录。因此，功能可记录业主个人预付款及余额，但账务底层仍有新旧两套记账路径；上线前必须继续做总账、供应商预付款控制余额及 Owner Current 余额的对账，后续应统一成标准双重分录。
 
 ### 5.2 先由企业转钱到你的私人账户，再由你代企业支付
 
