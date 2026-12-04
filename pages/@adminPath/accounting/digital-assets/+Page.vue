@@ -133,7 +133,7 @@
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
         <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认只有 Base USDC，原生币白名单为空。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价会按不同币种的估算美元成本比较 SideShift 实时固定报价，不直接比较币数量。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
-        <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
+        <p class="mt-1 text-muted-foreground">稳定币需在 Turnkey → Security → Smart Contract Interfaces 为每个 Token 合约上传 ERC-20 transfer ABI，再设置限制钱包、链 ID、Token 合约、transfer 方法和单笔最大数量；原生币使用独立策略限制链 ID、最大 eth.tx.value、Gas 和空 calldata。SideShift 每笔地址动态变化，当前仍由 Worker 核对该笔实时地址和精确金额。只有匹配策略已 Active 且逐项通过签名自检后，才可考虑启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
       <div class="rounded-lg border p-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="space-y-1">
@@ -461,7 +461,7 @@ async function resolveUnknownSupplierSubmission(claimId: string) {
 async function testTurnkeySigner() {
   const asset = selectedTurnkeyPreflightAsset.value;
   if (!asset?.network || !asset.assetSymbol) {
-    toast.error("没有可供测试的 Paymegate EVM USDC/USDT 资产账户");
+    toast.error("没有可供测试的白名单 Paymegate EVM 资产账户");
     return;
   }
   if (!window.confirm(`将请求 Turnkey 签署一笔零数量 ${asset.network} ${asset.assetSymbol} 自转测试交易。不会广播，也不会转出资产或消耗链上 Gas；Turnkey 会新增一条签名 Activity。是否继续？`)) return;
@@ -471,10 +471,11 @@ async function testTurnkeySigner() {
       network: asset.network!,
       assetSymbol: asset.assetSymbol!,
     }));
+    const expectedNetwork = asset.network.toUpperCase() === "AVAX" ? "AVALANCHE" : asset.network.toUpperCase();
     turnkeySignerTestOk.value = result.status === "SIGNED_NOT_BROADCAST"
       && result.broadcast === false
-      && result.network === asset.network
-      && result.asset === asset.assetSymbol;
+      && result.network === expectedNetwork
+      && result.asset === asset.assetSymbol.toUpperCase();
     turnkeySignerTestAt.value = new Date(result.testedAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
     if (!turnkeySignerTestOk.value) throw new Error("TURNKEY_PREFLIGHT_RESULT_INVALID");
     toast.success(`Turnkey ${asset.network} ${asset.assetSymbol} 签名成功；交易未广播，自动转账仍保持关闭`);
