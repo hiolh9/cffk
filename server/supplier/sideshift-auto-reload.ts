@@ -7,7 +7,7 @@ import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
-import { canAutoFundSideShift, isTurnkeyEvmAssetAllowed, submitSideShiftEvmDeposit } from "./evm-transfer";
+import { canAutoFundSideShift, getNativeEvmFundingCapacity, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, submitSideShiftEvmDeposit } from "./evm-transfer";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
@@ -118,38 +118,63 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     ));
   const payoutWalletAssetRows = walletAssetRows.filter((row) => row.walletAddress?.toLowerCase() === payoutWallet.toLowerCase());
   const sourceAssetAccounts = payoutWalletAssetRows.filter((row) => {
-      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !row.network || !row.tokenContractAddress) return false;
+      if (row.providerKey !== "PAYMEGATE" || !row.assetSymbol || !row.network) return false;
       const network = row.network.toUpperCase();
       const assetSymbol = row.assetSymbol.toUpperCase();
-      const contract = row.tokenContractAddress.toLowerCase();
+      const contract = row.tokenContractAddress?.toLowerCase() ?? null;
       const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
       const token = chain?.stablecoins.find((item) => item.symbol === assetSymbol
         && item.contract.toLowerCase() === contract);
-      // Discover only stablecoins that are explicitly mirrored in the Worker
-      // allowlist and the corresponding Turnkey policy.
-      return Boolean(token && isTurnkeyEvmAssetAllowed(runtime, network, assetSymbol, contract));
+      if (token) return isTurnkeyEvmAssetAllowed(runtime, network, assetSymbol, token.contract);
+      return Boolean(!contract && chain?.nativeAsset?.symbol === assetSymbol
+        && isTurnkeyEvmNativeAssetAllowed(runtime, network, assetSymbol));
     });
   const ledger = await listDigitalAssetLedger(database);
-  const sourceCandidates = sourceAssetAccounts.flatMap((row) => {
-      const sourceLedger = ledger.accounts.find((item) => item.accountId === row.accountId);
-      const sourceQuantity = String(sourceLedger?.balanceQuantity ?? "0");
-      if (!sourceLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(sourceQuantity) || !/[1-9]/.test(sourceQuantity)) return [];
-      const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
-      if (!chain?.nativeAsset) return [];
-      const gasAccount = payoutWalletAssetRows.find((item) => item.network?.toUpperCase() === chain.network
-        && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol && item.accountId !== row.accountId);
-      const gasLedger = gasAccount ? ledger.accounts.find((item) => item.accountId === gasAccount.accountId) : null;
-      const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
-      if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) return [];
-      return [{
-        accountId: row.accountId,
-        assetSymbol: row.assetSymbol!,
-        network: row.network!,
-        tokenContractAddress: row.tokenContractAddress,
-        maxDepositAmount: sourceQuantity,
-      }];
+  const sourceCandidates: Array<{
+    accountId: string;
+    assetSymbol: string;
+    network: string;
+    tokenContractAddress?: string | null;
+    maxDepositAmount: string;
+  }> = [];
+  for (const row of sourceAssetAccounts) {
+    const sourceLedger = ledger.accounts.find((item) => item.accountId === row.accountId);
+    const sourceQuantity = String(sourceLedger?.balanceQuantity ?? "0");
+    if (!sourceLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(sourceQuantity) || !/[1-9]/.test(sourceQuantity)) continue;
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === row.network!.toUpperCase());
+    if (!chain?.nativeAsset) continue;
+    const isNativeSource = !row.tokenContractAddress && chain.nativeAsset.symbol === row.assetSymbol!.toUpperCase();
+    if (isNativeSource) {
+      try {
+        const spendable = await getNativeEvmFundingCapacity(runtime, chain.network, payoutWallet, sourceQuantity);
+        if (Number(spendable) > 0) sourceCandidates.push({
+          accountId: row.accountId,
+          assetSymbol: row.assetSymbol!,
+          network: row.network!,
+          tokenContractAddress: null,
+          maxDepositAmount: spendable,
+        });
+      } catch {
+        // A native route is unavailable unless its live gas reserve can be calculated.
+      }
+      continue;
+    }
+    const gasAccount = payoutWalletAssetRows.find((item) => item.network?.toUpperCase() === chain.network
+      && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol
+      && item.walletAddress?.toLowerCase() === payoutWallet.toLowerCase()
+      && item.accountId !== row.accountId);
+    const gasLedger = gasAccount ? ledger.accounts.find((item) => item.accountId === gasAccount.accountId) : null;
+    const gasQuantity = String(gasLedger?.balanceQuantity ?? "0");
+    if (!gasLedger || !/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(gasQuantity) || !/[1-9]/.test(gasQuantity)) continue;
+    sourceCandidates.push({
+      accountId: row.accountId,
+      assetSymbol: row.assetSymbol!,
+      network: row.network!,
+      tokenContractAddress: row.tokenContractAddress,
+      maxDepositAmount: sourceQuantity,
     });
-  if (!sourceCandidates.length) return { triggered: 0, skipped: "SIDESHIFT_NO_FUNDED_STABLECOIN_SOURCE_WITH_GAS" };
+  }
+  if (!sourceCandidates.length) return { triggered: 0, skipped: "SIDESHIFT_NO_FUNDED_ALLOWLISTED_EVM_SOURCE_WITH_GAS" };
 
   const claimId = "SSAR-" + crypto.randomUUID();
   const idempotencyKey = "MOOGOLD:" + account.id + ":" + businessDate + ":" + currentBalanceMinor + ":" + plan.requestedMyrMinor + ":" + (lastActivityAt ?? "FIRST");
