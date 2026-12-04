@@ -96,6 +96,43 @@ test("order-triggered reload pads tiny shortfalls to the one-USDT minimum", () =
   }, 100).reason, "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP");
 });
 
+test("order-triggered reload tops up beyond the exact order shortfall to preserve a next-order buffer", () => {
+  const bufferedPolicy = {
+    ...policy,
+    minimumBalanceMinor: 10000,
+    targetBalanceMinor: 20000,
+  };
+  const plan = planSideShiftAutoReloadForRequiredShortfall({
+    ...base,
+    policy: bufferedPolicy,
+    currentBalanceMinor: 15000,
+  }, 5000);
+  assert.deepEqual(plan, {
+    eligible: true,
+    requestedMyrMinor: 15000,
+    requestedUsdt: "35.71",
+  });
+});
+
+test("order-triggered refill may reduce the buffer to fit caps but must still cover the paid order", () => {
+  const capped = planSideShiftAutoReloadForRequiredShortfall({
+    ...base,
+    policy: {
+      ...policy,
+      minimumBalanceMinor: 10000,
+      targetBalanceMinor: 20000,
+      maxReloadMinor: 8000,
+      maxDailyReloadMinor: 50000,
+    },
+    currentBalanceMinor: 15000,
+  }, 5000);
+  assert.deepEqual(capped, {
+    eligible: true,
+    requestedMyrMinor: 8000,
+    requestedUsdt: "19.04",
+  });
+});
+
 test("supplier orders remain blocked until MooGold reload credit is reconciled", () => {
   assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("SETTLED_PENDING_CONFIRMATION"));
   assert.ok(ACTIVE_SUPPLIER_RELOAD_STATUSES.includes("RECONCILING"));
