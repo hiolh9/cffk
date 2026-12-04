@@ -314,7 +314,8 @@ async function sourceAssetUsdPrice(
   const asset = source.assetSymbol.trim().toUpperCase();
   if (["USDC", "USDT"].includes(asset)) return 1;
   const network = source.network.trim().toUpperCase();
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const normalizedNetwork = network === "AVAX" ? "AVALANCHE" : network;
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain?.nativeAsset || chain.nativeAsset.symbol !== asset || source.tokenContractAddress) {
     throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
   }
