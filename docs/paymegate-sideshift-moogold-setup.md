@@ -126,6 +126,25 @@ Configure these limits in Accounting → Digital Assets → MooGold automatic re
 The scheduler evaluates the policy every five minutes. It will not create a reload if there is an active reload/claim, the cooldown is active, the daily budget is exhausted, the MooGold balance cannot be read in MYR, more than one enabled MooGold account exists, the EVM source asset or same-network native gas reserve is insufficient, SideShift fixed routing is unavailable, the configured gas-fee ceiling is missing, or Turnkey is not ready. Native source quotes are capped at the lesser of the live on-chain and ledger balances after a conservative gas reserve. Daily budget accounting includes same-day manual reloads as well as automatic claims. Manual and automatic creation both acquire the same atomic per-supplier claim before creating the MooGold dynamic address, preventing a manual admin click and the scheduled policy from racing into two simultaneous reloads. The automatic claim also rechecks that the exact policy version remains enabled inside the D1 statement.
 
 After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal is posted automatically. Because MooGold's public balance API has no reload-specific receipt, the system pauses further automatic replenishment for that account until an administrator checks MooGold account history and confirms the visible MYR balance sync. This is a deliberate duplicate-top-up safety gate, not a second accounting entry.
+\n
+### Order-triggered replenishment when MooGold is short
+
+The current order flow can defer a MooGold MYR wallet shortage only when all of these conditions hold:
+
+- The supplier account and live supplier balance are both MYR.
+- The supplier is MooGold (this does not apply to ACG or other suppliers).
+- A saved MooGold auto-reload policy is enabled by an administrator and has a valid actor.
+- The configured target balance can cover the order cost plus the configured supplier reserve.
+- The single-reload and daily policy caps can cover the calculated shortfall, including the minimum one-USDT SideShift transfer size.
+- The live SKU remains active/in stock and the live quote remains within the binding and supplier-account cost limits.
+
+A qualifying order may be created and paid while MooGold's wallet is short. After verified positive customer payment, the supplier task attempts the MooGold purchase. If the live MYR balance is still insufficient, the task is held as pending and asks the automatic SideShift replenishment service to fund the required balance. It is retried only after the reload flow has had time to settle; the supplier API order is not submitted until a fresh MooGold balance and quote pass the ordinary checks. A zero-value order does not authorize an automatic top-up.
+
+This is not a guarantee of immediate delivery or a general credit facility. The daily remaining budget, cooldown, existing reload/claim locks, live FX ceiling, minimum transfer size, EVM source balance, network Gas, Turnkey policy/readiness, SideShift fixed route, TRON confirmation and MooGold account availability are rechecked when the reload is attempted. The checkout check only verifies the saved policy's per-order capacity; it does not reserve today's remaining reload budget for unpaid orders. If a daily cap is consumed by another reload, multiple orders are waiting, or any runtime check fails, the paid order remains pending for retry/review rather than being marked delivered. Operators must monitor pending supplier orders and refund/escalate if they cannot be fulfilled.
+
+The order-triggered planner may top up to the configured target balance, not just the exact shortfall, while remaining inside the single and daily MYR caps. Because the MooGold balance API has no reload-specific receipt, the system still relies on confirmed SideShift/TRON settlement plus the existing MooGold balance reconciliation gate before treating supplier funds as spendable.
+
+**Zero MooGold prepayment does not mean zero working capital.** The dedicated EVM wallet must already contain an allow-listed asset and its same-network native Gas reserve (or a sufficiently funded native source). MYR bank/HitPay proceeds are not automatically converted into EVM assets by this feature. A customer payment is not spendable as USDC until that separate conversion/settlement actually occurs.
 
 ## 6. Production go-live checklist
 
