@@ -10,7 +10,7 @@
 
 1. Paymegate EVM 到账：由链上扫描器核验交易、收款地址、网络、Token 合约及确认数后入账。
 2. SideShift：使用固定报价，把 EVM 稳定币换成 USDT（TRON），并发送到 MooGold 为该次 reload 生成的一次性地址。
-3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址。核验通过后自动记录供应商预付款。
+3. TRON 到账：系统通过 TronGrid 核验精确交易、USDT 合约、金额和 MooGold 一次性地址，随后进入 `SETTLED_PENDING_CONFIRMATION`。管理员确认 MooGold 内部 MYR 余额增加后，才记录供应商预付款。
 4. MooGold 内部余额：链上转账成功不等于 MooGold 内部 MYR 钱包已入账。管理员仍须检查 MooGold 订单/充值历史和余额，并确认余额同步；确认前系统会阻止下一次自动补款。
 5. Turnkey 自动签名及 MooGold 自动补款默认关闭。必须由账户持有人自行配置凭证、独立限制签名权限并完成低金额实测；不得把 MetaMask 助记词或私钥放进 Cloudflare。
 
@@ -72,7 +72,7 @@ Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解�
 
 ### 链上付款与预付款入账
 
-当系统核验 EVM 付款、SideShift shift 状态及 TRON USDT 精确到账后，才会创建 SUPPLIER_TOPUP 记账事件。概念分录：
+当系统核验 EVM 付款、SideShift shift 状态及 TRON USDT 精确到账后，reload 先进入 `SETTLED_PENDING_CONFIRMATION`，此时**尚未创建 SUPPLIER_TOPUP 记账事件**。管理员核对 MooGold 内部余额并确认准确的充值后余额后，系统才会创建 SUPPLIER_TOPUP 事件及对应 Supplier Prepaid 分录。概念分录：
 
 - 借：Supplier Prepaid（以结算时 USDT 数量 × BNM 月度 USD/MYR 参考汇率估值）
 - 贷：来源 Digital Asset（按 FIFO 账面成本冲减）
