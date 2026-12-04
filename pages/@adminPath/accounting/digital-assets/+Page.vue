@@ -3,33 +3,39 @@
     <AdminPageHeader />
     <div class="rounded-lg border bg-card p-4 text-sm">
       <p class="font-semibold">用途与记账边界</p>
-      <p class="mt-1 text-muted-foreground">此页记录 Paymegate、MetaMask、Luno 与 MooGold 的数字资产余额、数量、网络、转账及 MYR 成本。不会读取 MetaMask 私钥或助记词；只有管理员明确启用受限 Turnkey 签名器后，系统才会请求其签署白名单固定报价 ERC-20 转账，否则必须手动从 MetaMask 转账。</p>
+      <p class="mt-1 text-muted-foreground">此页记录数字资产账目。钱包保管方（例如 Turnkey）与收款来源 / 入账渠道（例如 Paymegate）是两个独立字段：Turnkey 控制你的钱包签名，Paymegate 只是把客户款项付到该钱包的通道。每个网络、每种 Token 都要单独建账；不会读取 MetaMask 私钥或助记词。</p>
     </div>
 
     <section class="rounded-xl border bg-card p-4 space-y-4">
       <div>
         <h2 class="text-base font-semibold">1. 账户 / 钱包</h2>
-        <p class="text-xs text-muted-foreground">每个账户代表一个平台或地址内的一种币及一种网络。例如 MetaMask · USDT · Ethereum 与 MetaMask · USDT · TRON 应分别建立。</p>
+        <p class="text-xs text-muted-foreground">每个账户代表同一钱包地址下的一种资产和一条网络。例如 Sparkpay Turnkey · USDC · Base 与 Sparkpay Turnkey · USDC · Ethereum 必须分开。EVM 资产必须填写准确 Token 合约；原生币（ETH / BNB / POL / AVAX）不填写合约。</p>
       </div>
       <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         <div class="grid gap-1"><label class="text-xs font-medium">账户名称</label><Input v-model="accountForm.accountName" placeholder="例如 MetaMask 主钱包 - USDT" /></div>
-        <div class="grid gap-1"><label class="text-xs font-medium">平台 / 保管方</label>
+        <div class="grid gap-1"><label class="text-xs font-medium">钱包保管方 / 签名控制方</label>
+          <select v-model="accountForm.custodianKey" class="h-9 rounded-md border bg-background px-3 text-sm">
+            <option value="TURNKEY">Turnkey（Sparkpay 钱包）</option><option value="METAMASK">MetaMask</option><option value="TRONLINK">TronLink</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他</option>
+          </select>
+        </div>
+        <div class="grid gap-1"><label class="text-xs font-medium">收款来源 / 入账渠道</label>
           <select v-model="accountForm.providerKey" class="h-9 rounded-md border bg-background px-3 text-sm">
-            <option value="PAYMEGATE">Paymegate</option><option value="METAMASK">MetaMask</option><option value="TRONLINK">TronLink</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他</option>
+            <option value="PAYMEGATE">Paymegate（EVM 收款）</option><option value="METAMASK">MetaMask 手动转入</option><option value="TRONLINK">TronLink 手动转入</option><option value="LUNO">Luno</option><option value="MOOGOLD">MooGold</option><option value="OTHER">其他 / 未指定</option>
           </select>
         </div>
         <div class="grid gap-1"><label class="text-xs font-medium">资产代码</label><Input v-model="accountForm.assetSymbol" placeholder="USDT / USDC / ETH / MYR" /></div>
         <div class="grid gap-1"><label class="text-xs font-medium">网络</label><Input v-model="accountForm.network" placeholder="TRC20 / ETHEREUM / BASE / FIAT" /></div>
-        <div class="grid gap-1 md:col-span-2"><label class="text-xs font-medium">钱包地址 / 账户标识（可选）</label><Input v-model="accountForm.walletAddress" placeholder="0x… / T… / Luno account reference" /></div>
+        <div class="grid gap-1 md:col-span-2"><label class="text-xs font-medium">钱包地址 / 账户标识</label><Input v-model="accountForm.walletAddress" placeholder="EVM 统一地址：0x… / TRON：T… / Luno account reference" /></div>
+        <div class="grid gap-1 md:col-span-3"><label class="text-xs font-medium">Token 合约地址（ERC-20 必填；原生币留空）</label><Input v-model="accountForm.tokenContractAddress" placeholder="例如 Base USDC：0x833589…da02913；ETH / BNB / POL / AVAX 留空" /></div>
         <div class="grid gap-1 md:col-span-3"><label class="text-xs font-medium">备注</label><Input v-model="accountForm.notes" placeholder="账户用途、归属及凭证说明" /></div>
       </div>
       <div class="flex flex-wrap gap-2"><Button :disabled="savingAccount" @click="saveAccount">{{ savingAccount ? "保存中..." : "创建数字资产账户" }}</Button><Button variant="outline" :disabled="loading" @click="load">刷新账户与流水</Button></div>
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[700px] text-sm">
-          <thead class="text-left text-muted-foreground"><tr><th class="py-2">账户</th><th>平台</th><th>资产 / 网络</th><th>数量余额</th><th class="text-right">账面价值 (MYR)</th><th>地址</th></tr></thead>
+        <table class="w-full min-w-[900px] text-sm">
+          <thead class="text-left text-muted-foreground"><tr><th class="py-2">账户</th><th>钱包保管方</th><th>收款来源</th><th>资产 / 网络</th><th>Token 合约</th><th>数量余额</th><th class="text-right">账面价值 (MYR)</th><th>地址</th></tr></thead>
           <tbody>
             <tr v-for="a in accounts" :key="a.accountId" class="border-t">
-              <td class="py-2 font-medium">{{ a.accountName }}</td><td>{{ a.providerKey }}</td><td>{{ a.assetSymbol }} / {{ a.network }}</td><td class="font-mono">{{ a.balanceQuantity }}</td><td class="text-right tabular-nums">{{ money(a.balanceMyr) }}</td><td class="max-w-[220px] truncate font-mono text-xs">{{ a.walletAddress || "—" }}</td>
+              <td class="py-2 font-medium">{{ a.accountName }}</td><td>{{ a.custodianKey || "—" }}</td><td>{{ a.providerKey || "—" }}</td><td>{{ a.assetSymbol }} / {{ a.network }}</td><td class="max-w-[180px] truncate font-mono text-xs">{{ a.tokenContractAddress || "原生币 / 无合约" }}</td><td class="font-mono">{{ a.balanceQuantity }}</td><td class="text-right tabular-nums">{{ money(a.balanceMyr) }}</td><td class="max-w-[220px] truncate font-mono text-xs">{{ a.walletAddress || "—" }}</td>
             </tr>
             <tr v-if="!accounts.length"><td colspan="6" class="py-6 text-center text-muted-foreground">尚未建立数字资产账户</td></tr>
           </tbody>
@@ -128,7 +134,7 @@
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
       <div v-if="!sideShiftConfigured" class="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-        SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
+        SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Sparkpay 自己的 Turnkey EVM 钱包地址（同时作为 Paymegate 的收款地址）。Paymegate 是收款渠道，不是钱包保管方。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
         <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认只有 Base USDC，原生币白名单为空。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价会按不同币种的估算美元成本比较 SideShift 实时固定报价，不直接比较币数量。</p>
@@ -186,7 +192,7 @@
       </div>
       <div class="grid gap-3 md:grid-cols-4">
         <div class="grid gap-1">
-          <label class="text-xs font-medium">Paymegate EVM 来源资产</label>
+          <label class="text-xs font-medium">Sparkpay Turnkey EVM 资产（Paymegate 收款）</label>
           <select v-model="sideShiftForm.sourceAssetAccountId" class="h-9 rounded-md border bg-background px-3 text-sm">
             <option value="AUTO">自动选择已配置白名单的固定报价路线</option>
             <option value="">选择已到账资产</option>
@@ -313,7 +319,7 @@ import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigital
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
 import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyEvmAssetSigner } from "@/server/supplier/sideshift.admin.telefunc";
 
-type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
+type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; custodianKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
 type AssetEvent = { eventId: string; eventDate: string; eventType: string; sourceAccountName: string | null; destinationAccountName: string | null; assetSymbol: string; network: string; quantity: string; outputQuantity: string | null; outputAssetSymbol: string | null; outputNetwork: string | null; outputValueMyr: number; counterValueMyr: number; inputCostMyr: number; realisedGainLossMyr: number; supplierReference: string | null; externalRef: string | null; txHash: string | null };
 
@@ -325,7 +331,7 @@ const events = ref<AssetEvent[]>([]);
 const moogoldAccounts = ref<Array<{ id: string; name: string }>>([]);
 const loading = ref(false), savingAccount = ref(false), savingEvent = ref(false), creatingReload = ref(false), exporting = ref(false);
 const reloadResult = ref<null | { orderId: string; paymentAddress: string; amount: string; requestedAmount: string; walletCurrency: string; myrEstimate: null | { amountMyr: number; rateToMyr: number; yearMonth: string; source: string } }>(null);
-const accountForm = reactive({ accountName: "", providerKey: "METAMASK", assetSymbol: "USDT", network: "TRC20", walletAddress: "", notes: "" });
+const accountForm = reactive({ accountName: "", providerKey: "PAYMEGATE", custodianKey: "TURNKEY", assetSymbol: "USDC", network: "BASE", walletAddress: "", tokenContractAddress: "", notes: "" });
 const eventForm = reactive({
   eventType: "RECEIPT", eventDate: localDateTime(), quantity: "", sourceAccountId: "", destinationAccountId: "", counterAccountId: "",
   outputQuantity: "", outputValueMyr: 0, counterValueMyr: 0, assetSymbol: "USD", network: "OFFCHAIN", supplierKey: "moogold", supplierReference: "",
@@ -631,7 +637,7 @@ async function saveAccount() {
   try {
     await runTelefunc(() => onCreateDigitalAssetAccount({ ...accountForm }));
     toast.success("数字资产账户已创建");
-    accountForm.accountName = ""; accountForm.walletAddress = ""; accountForm.notes = "";
+    accountForm.accountName = ""; accountForm.walletAddress = ""; accountForm.tokenContractAddress = ""; accountForm.notes = "";
     await load();
   } catch (e) { toast.error(userErrorMessage(e, "建立账户失败")); }
   finally { savingAccount.value = false; }
