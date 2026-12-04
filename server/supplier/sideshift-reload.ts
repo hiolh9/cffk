@@ -37,6 +37,19 @@ export async function processPendingSideShiftReloads(
 ) {
   if (!isSideShiftConfigured(runtime)) return { checked: 0, updated: 0, failed: 0, skipped: true as const };
   const db = createDrizzleDb(database);
+  // Recover a Worker interruption during the balance-delta claim. A stale
+  // claim is safe to retry because no supplier order can consume the balance
+  // while the reload remains in an active reconciliation status.
+  await db.update(sideShiftSupplierReload).set({
+    status: "SETTLED_PENDING_CONFIRMATION",
+    supplierCreditStatus: "PAYMENT_CONFIRMED",
+    errorCode: "SIDESHIFT_BALANCE_RECONCILIATION_STALE_CLAIM_RECOVERED",
+    updatedAt: now,
+  }).where(and(
+    eq(sideShiftSupplierReload.status, "RECONCILING"),
+    inArray(sideShiftSupplierReload.supplierCreditStatus, ["VERIFYING", "PAYMENT_CONFIRMED"]),
+    lt(sideShiftSupplierReload.updatedAt, new Date(now.getTime() - 10 * 60_000)),
+  ));
   // A Worker can be terminated after Turnkey has accepted a signing activity but
   // before its signed transaction is returned. Never re-sign that reload; mark
   // stale claims as unknown so an administrator can attach the already-broadcast hash.
