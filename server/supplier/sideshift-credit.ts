@@ -173,6 +173,12 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
         || existing.outputQuantity !== String(reload.settleAmount)
         || existing.externalRef !== reload.shiftId
         || existing.txHash !== reload.walletTransferHash) throw new Error("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
+      // Legacy versions could post Supplier Prepaid from the chain estimate
+      // before the supplier wallet showed its MYR credit. Never auto-release
+      // those rows if the already-posted journal differs from the verified delta.
+      if (Math.abs(Number(existing.outputValueMyr) - actualMyr) > 0.01) {
+        throw new Error("SIDESHIFT_EXISTING_PREPAYMENT_DIFFERS_FROM_ACTUAL_CREDIT_MANUAL_REVIEW");
+      }
       event = {
         eventId: existing.eventId,
         journalEntryId: existing.journalEntryId,
