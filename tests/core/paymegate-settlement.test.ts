@@ -142,3 +142,10 @@ test("supported EVM networks use explicit conservative confirmation thresholds",
   const expected: Record<string, number> = { ETHEREUM: 12, BASE: 20, ARBITRUM: 20, OPTIMISM: 20, POLYGON: 128, BSC: 15, AVALANCHE: 12 };
   for (const chain of PAYMEGATE_EVM_CHAINS) assert.equal(chain.minimumConfirmations, expected[chain.network]);
 });
+
+test("EVM confirmation depth uses inclusive block counts for L2 and Polygon thresholds", () => {
+  assert.equal(hasSufficientEvmConfirmations("0x10", "0x23", 20), true);
+  assert.equal(hasSufficientEvmConfirmations("0x10", "0x22", 20), false);
+  assert.equal(hasSufficientEvmConfirmations("0x10", "0x8f", 128), true);
+  assert.equal(hasSufficientEvmConfirmations("0x10", "0x8e", 128), false);
+});
