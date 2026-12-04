@@ -560,6 +560,29 @@ export async function submitSideShiftEvmDeposit(
   }
 }
 
+/** Exact native-coin transaction match; native sends have no ERC-20 Transfer log. */
+export function matchesNativeEvmTransfer(
+  transaction: RpcTransaction | null,
+  transactionHash: string,
+  walletAddress: string,
+  depositAddress: string,
+  expectedAmount: bigint,
+) {
+  let actualValue: bigint | null = null;
+  try { actualValue = parseHexQuantity(transaction?.value); } catch { actualValue = null; }
+  return Boolean(
+    transaction
+    && typeof transaction.hash === "string"
+    && transaction.hash.toLowerCase() === transactionHash.toLowerCase()
+    && typeof transaction.from === "string"
+    && transaction.from.toLowerCase() === walletAddress.toLowerCase()
+    && typeof transaction.to === "string"
+    && transaction.to.toLowerCase() === depositAddress.toLowerCase()
+    && actualValue === expectedAmount
+    && transaction.input === "0x",
+  );
+}
+
 function parseReceiptTransfer(
   receipt: RpcReceipt & { logs?: unknown },
   walletAddress: string,
@@ -645,20 +668,10 @@ export async function reconcileSideShiftEvmWalletTransfer(
   } else if (expected !== null && !reload.depositTokenContractAddress) {
     // Native-coin sends have no ERC-20 Transfer log. Verify chain asset, exact
     // sender, recipient, value and an explicitly empty calldata field.
-    let actualValue: bigint | null = null;
-    try { actualValue = parseHexQuantity(transaction?.value); } catch { actualValue = null; }
     transferMatches = Boolean(
       resolved.chain.nativeAsset?.symbol === normalizedAsset
       && reload.depositAssetDecimals === 18
-      && transaction
-      && typeof transaction.hash === "string"
-      && transaction.hash.toLowerCase() === txHash.toLowerCase()
-      && typeof transaction.from === "string"
-      && transaction.from.toLowerCase() === walletAddress.toLowerCase()
-      && typeof transaction.to === "string"
-      && transaction.to.toLowerCase() === reload.depositAddress.toLowerCase()
-      && actualValue === expected
-      && transaction.input === "0x",
+      && matchesNativeEvmTransfer(transaction, txHash, walletAddress, reload.depositAddress, expected),
     );
   }
   if (!transferMatches) {
