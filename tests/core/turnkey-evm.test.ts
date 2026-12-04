@@ -190,6 +190,7 @@ test("Turnkey Base USDC preflight requests a zero self-transfer signature and ne
       network: "BASE",
       chainId: 8453,
       asset: "USDC",
+      tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       transferAmountBaseUnits: "0",
       broadcast: false,
     });
