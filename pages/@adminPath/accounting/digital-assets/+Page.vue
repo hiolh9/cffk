@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账、且已加入 Worker/Turnkey 双重白名单的 USDC/USDT 资产与 SideShift 固定报价。默认只有 Base USDC 可自动签名；其他网络/代币须先配置对应 Turnkey 策略及 Worker 白名单。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账 USDC/USDT 和原生币的 SideShift 固定报价。自动签名只会使用 Worker/Turnkey 双重白名单内的资产；默认仅开放 Base USDC，原生币白名单默认为空。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -131,14 +131,14 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认仍只有 Base USDC。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只使用 SideShift 实时可用的固定汇率路线。</p>
+        <p class="font-semibold">自动签名支持配置白名单内的 7 条 EVM 网络 USDC/USDT，以及单独获准的原生 ETH/BNB/POL/AVAX。稳定币和原生币使用不同白名单；默认只有 Base USDC，原生币白名单为空。新增来源必须先在 Turnkey 建立对应限制策略，再加入 Worker 白名单并逐项完成签名自检。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价会按不同币种的估算美元成本比较 SideShift 实时固定报价，不直接比较币数量。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
         <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
       </div>
       <div class="rounded-lg border p-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div class="space-y-1">
           <p class="text-sm font-semibold">Turnkey EVM 资产签名器自检</p>
-          <p class="text-xs text-muted-foreground">选择一个已加入 Worker 白名单的网络和稳定币/原生币，测试零金额自转交易签名。不会广播或保存签名内容，不会发生链上转账或 Gas 扣费；但会在 Turnkey 中产生一条签名 Activity。每条网络/代币组合都应单独测试。</p>
+          <p class="text-xs text-muted-foreground">选择一个已加入 Worker 白名单的网络和稳定币/原生币，测试零金额自转交易签名。不会广播或保存签名内容，不会发生链上转账或 Gas 扣费；但会在 Turnkey 中产生一条签名 Activity。每条网络/资产组合都应单独测试。</p>
           <p v-if="turnkeySignerTestAt" class="text-xs" :class="turnkeySignerTestOk ? 'text-emerald-600' : 'text-destructive'">{{ turnkeySignerTestOk ? "最近一次签名成功（未广播）" : "最近一次签名测试失败" }} · {{ turnkeySignerTestAt }}</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
@@ -194,8 +194,8 @@
               {{ a.assetSymbol }} / {{ a.network }} · 可用 {{ a.balanceQuantity }}
             </option>
           </select>
-          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较当前已入账 USDC / USDT 的固定报价路线；只有 Worker 白名单与 Turnkey 策略均允许的来源才能自动签名。</p>
-          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "代币合约缺失" }}</p>
+          <p v-if="sideShiftForm.sourceAssetAccountId === 'AUTO'" class="text-[11px] text-muted-foreground">比较当前已入账 USDC / USDT / 原生币的固定报价路线；只有 Worker 白名单与 Turnkey 策略均允许的来源才能自动签名。</p>
+          <p v-else-if="sideShiftForm.sourceAssetAccountId" class="text-[11px] text-muted-foreground break-all">{{ paymegateEvmAssetAccounts.find(a => a.accountId === sideShiftForm.sourceAssetAccountId)?.tokenContractAddress || "原生币（无 Token 合约）" }}</p>
         </div>
         <div class="grid gap-1">
           <label class="text-xs font-medium">MooGold 供应商账户</label>
