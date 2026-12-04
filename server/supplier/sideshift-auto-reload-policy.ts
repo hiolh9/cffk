@@ -1,3 +1,5 @@
+export const ACTIVE_CLAIM_STATUSES = ["CLAIMED", "MANUAL_CREATING", "SUPPLIER_SUBMISSION_UNKNOWN", "CREATED", "BROADCAST", "BROADCAST_UNKNOWN", "SIGNING", "MANUAL_REQUIRED", "PAYMENT_CONFIRMED"] as const;
+
 export type SideShiftAutoReloadPolicy = {
   enabled: boolean;
   minimumBalanceMinor: number;
