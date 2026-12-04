@@ -356,7 +356,7 @@ const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
 const turnkeyPreflightAssets = computed(() => accounts.value.filter((account) => {
-  if (account.providerKey !== "PAYMEGATE" || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "") || !account.network) return false;
+  if (account.providerKey !== "PAYMEGATE" || account.custodianKey !== "TURNKEY" || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "") || !account.network) return false;
   const network = account.network.toUpperCase();
   const assetSymbol = (account.assetSymbol || "").toUpperCase();
   if (account.tokenContractAddress && ["USDC", "USDT"].includes(assetSymbol)) {
@@ -379,6 +379,7 @@ const nativeAssetByNetwork: Record<string, string> = {
 };
 const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) => {
   if (account.providerKey !== "PAYMEGATE"
+    || account.custodianKey !== "TURNKEY"
     || !/^0x[0-9a-f]{40}$/i.test(account.walletAddress || "")
     || !account.network
     || Number(account.balanceQuantity) <= 0
@@ -636,6 +637,10 @@ async function saveAccount() {
   const network = accountForm.network.trim().toUpperCase();
   const asset = accountForm.assetSymbol.trim().toUpperCase();
   const isEvmNetwork = ["ETHEREUM", "BASE", "ARBITRUM", "OPTIMISM", "POLYGON", "BSC", "AVALANCHE"].includes(network);
+  if (accountForm.providerKey === "PAYMEGATE" && isEvmNetwork && accountForm.custodianKey !== "TURNKEY") {
+    toast.error("当前 Paymegate EVM 自动签名链路必须使用 Sparkpay 的 Turnkey 钱包保管方");
+    return;
+  }
   if (accountForm.providerKey === "PAYMEGATE" && isEvmNetwork && !/^0x[0-9a-f]{40}$/i.test(accountForm.walletAddress.trim())) {
     toast.error("Paymegate EVM 资产必须填写 Sparkpay Turnkey 的 0x 钱包地址");
     return;
