@@ -25,6 +25,45 @@ function createLedgerTable(sqlite: ReturnType<typeof createTestDatabase>["sqlite
       updatedAt INTEGER NOT NULL
     )
   `);
+  sqlite.run(`
+    CREATE TABLE acctAccount (
+      accountId TEXT PRIMARY KEY NOT NULL,
+      accountType TEXT NOT NULL,
+      accountName TEXT NOT NULL,
+      providerKey TEXT,
+      currency TEXT NOT NULL DEFAULT 'MYR',
+      openingBalanceMyr REAL NOT NULL DEFAULT 0,
+      openingBalanceDate INTEGER,
+      isSystem INTEGER NOT NULL DEFAULT 0,
+      isActive INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      createdAt INTEGER NOT NULL,
+      updatedAt INTEGER NOT NULL
+    )
+  `);
+  sqlite.run(`
+    CREATE TABLE acctJournalEntry (
+      entryId TEXT PRIMARY KEY NOT NULL,
+      entryDate INTEGER NOT NULL,
+      sourceType TEXT NOT NULL,
+      sourceId TEXT NOT NULL,
+      description TEXT NOT NULL,
+      createdAt INTEGER NOT NULL,
+      createdBy TEXT
+    )
+  `);
+  sqlite.run("CREATE UNIQUE INDEX acctJournalEntry_source_unique ON acctJournalEntry(sourceType, sourceId)");
+  sqlite.run(`
+    CREATE TABLE acctJournalLine (
+      lineId INTEGER PRIMARY KEY AUTOINCREMENT,
+      entryId TEXT NOT NULL,
+      accountId TEXT NOT NULL,
+      debitMyr REAL NOT NULL DEFAULT 0,
+      creditMyr REAL NOT NULL DEFAULT 0,
+      memo TEXT
+    )
+  `);
+  sqlite.run("CREATE UNIQUE INDEX acctGeneralLedger_journalEntry_unique ON acctGeneralLedger(journalEntryId) WHERE journalEntryId IS NOT NULL");
 }
 
 test("owner-funded supplier top-up records prepaid asset and owner advance without expensing the top-up", async () => {
@@ -82,8 +121,8 @@ test("owner-funded supplier top-up records prepaid asset and owner advance witho
     );
 
     const rows = sqlite.query(
-      "SELECT type, description, amountMyr, isTaxDeductible FROM acctGeneralLedger ORDER BY rowid",
-    ).all() as Array<{ type: string; description: string; amountMyr: number; isTaxDeductible: number }>;
+      "SELECT type, description, amountMyr, isTaxDeductible, journalEntryId FROM acctGeneralLedger ORDER BY rowid",
+    ).all() as Array<{ type: string; description: string; amountMyr: number; isTaxDeductible: number; journalEntryId: string | null }>;
 
     assert.equal(rows.length, 2);
     assert.equal(rows[0]?.type, "Prepayment_Personal_Advance");
@@ -95,6 +134,31 @@ test("owner-funded supplier top-up records prepaid asset and owner advance witho
     assert.equal(rows[1]?.type, "Expense_Personal_Advance");
     assert.equal(rows[1]?.amountMyr, -1.5);
     assert.equal(rows[1]?.isTaxDeductible, 1);
+    assert.ok(rows[0]?.journalEntryId, "supplier prepayment GL row must link to its balanced journal");
+    assert.ok(rows[1]?.journalEntryId, "owner-paid fee GL row must link to its own balanced journal");
+    assert.notEqual(rows[0]?.journalEntryId, rows[1]?.journalEntryId);
+
+    const journals = sqlite.query(
+      "SELECT entryId, sourceType FROM acctJournalEntry ORDER BY rowid",
+    ).all() as Array<{ entryId: string; sourceType: string }>;
+    assert.equal(journals.length, 2);
+    assert.deepEqual(journals.map((row) => row.sourceType).sort(), [
+      "OWNER_FUNDED_SUPPLIER_TOPUP",
+      "OWNER_FUNDED_SUPPLIER_TOPUP_FEE",
+    ]);
+
+    const journalLines = sqlite.query(
+      "SELECT accountId, debitMyr, creditMyr FROM acctJournalLine ORDER BY entryId, lineId",
+    ).all() as Array<{ accountId: string; debitMyr: number; creditMyr: number }>;
+    assert.equal(journalLines.length, 4);
+    for (const journal of journals) {
+      const lines = sqlite.query(
+        "SELECT debitMyr, creditMyr FROM acctJournalLine WHERE entryId = ?",
+      ).all(journal.entryId) as Array<{ debitMyr: number; creditMyr: number }>;
+      const debits = lines.reduce((sum, line) => sum + line.debitMyr, 0);
+      const credits = lines.reduce((sum, line) => sum + line.creditMyr, 0);
+      assert.equal(debits, credits, "every owner-funded journal must balance");
+    }
   } finally {
     close();
   }
