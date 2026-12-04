@@ -161,30 +161,31 @@ export async function recordPrepaymentTopup(
         )).limit(1);
       // Prefer an existing GL link: historical rows may already have been
       // converted by migration 0046 under a *_LEGACY journal source type.
+      const digest = await crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(args.sourceType + ":" + args.sourceId),
+      );
+      const stableHash = Array.from(new Uint8Array(digest))
+        .slice(0, 16)
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
       const journalEntryId = ledgerRow?.journalEntryId
         ?? journalBySource?.entryId
-        ?? `JRN-${crypto.randomUUID()}`;
-      if (!ledgerRow?.journalEntryId && !journalBySource) {
-        await database.batch([
-          database.prepare(
-            "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          ).bind(journalEntryId, input.entryDate.getTime(), args.sourceType, args.sourceId, args.description, now.getTime(), input.createdBy ?? null),
-          database.prepare(
-            "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-          ).bind(journalEntryId, args.debitAccountId, args.debitAmount, args.description),
-          database.prepare(
-            "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
-          ).bind(journalEntryId, args.creditAccountId, args.creditAmount, args.description),
-        ]);
-      } else if (ledgerRow?.journalEntryId && !journalBySource) {
-        const [linkedJournal] = await db.select({ entryId: acctJournalEntry.entryId })
-          .from(acctJournalEntry).where(eq(acctJournalEntry.entryId, journalEntryId)).limit(1);
-        if (!linkedJournal) {
-          await database.prepare(
-            "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          ).bind(journalEntryId, input.entryDate.getTime(), args.sourceType, args.sourceId, args.description, now.getTime(), input.createdBy ?? null).run();
-        }
-      }
+        ?? `JRN-OWNER-${stableHash}`;
+
+      // INSERT OR IGNORE + guarded line inserts make concurrent retries
+      // converge on the same source journal without creating duplicate lines.
+      await database.batch([
+        database.prepare(
+          "INSERT OR IGNORE INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ).bind(journalEntryId, input.entryDate.getTime(), args.sourceType, args.sourceId, args.description, now.getTime(), input.createdBy ?? null),
+        database.prepare(
+          "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM acctJournalLine WHERE entryId = ? AND accountId = ?)",
+        ).bind(journalEntryId, args.debitAccountId, args.debitAmount, args.description, journalEntryId, args.debitAccountId),
+        database.prepare(
+          "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, 0, ?, ? WHERE NOT EXISTS (SELECT 1 FROM acctJournalLine WHERE entryId = ? AND accountId = ?)",
+        ).bind(journalEntryId, args.creditAccountId, args.creditAmount, args.description, journalEntryId, args.creditAccountId),
+      ]);
       const lines = await db.select().from(acctJournalLine)
         .where(eq(acctJournalLine.entryId, journalEntryId));
       const debit = lines.find((line) => line.accountId === args.debitAccountId);
