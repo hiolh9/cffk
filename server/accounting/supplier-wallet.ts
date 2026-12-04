@@ -272,7 +272,7 @@ export async function recordPrepaymentTopup(
     };
   }
 
-  let bankAccountId = input.bankAccountId?.trim() || null;
+  const bankAccountId = input.bankAccountId?.trim() || null;
   if (!bankAccountId) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_BANK_REQUIRED");
   const [bank] = await db.select({
     accountId: acctAccount.accountId,
