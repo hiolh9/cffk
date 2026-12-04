@@ -15,7 +15,7 @@ type RpcReceipt = {
   gasUsed?: unknown;
   effectiveGasPrice?: unknown;
 };
-type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; input?: unknown };
+type RpcTransaction = { hash?: unknown; gasPrice?: unknown; from?: unknown; to?: unknown; value?: unknown; input?: unknown };
 type JsonRpcError = { code?: number; message?: string };
 
 function isHex(value: unknown, bytes?: number): value is string {
@@ -477,12 +477,8 @@ export async function submitSideShiftEvmDeposit(
   const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
   const native = chain.nativeAsset;
 
-  let gasAccount: typeof acctAccount.$inferSelect;
-  let gasLedgerUnits: bigint | null;
   if (nativeSource) {
     // The source native-coin account also pays its own gas; reserve both in the same balance.
-    gasAccount = assetAccount;
-    gasLedgerUnits = availableUnits;
     if (availableUnits < quantity + maximumGasWei || nativeBalance < quantity + maximumGasWei) {
       throw new Error("SIDESHIFT_NATIVE_ASSET_BALANCE_OR_GAS_INSUFFICIENT");
     }
@@ -493,13 +489,12 @@ export async function submitSideShiftEvmDeposit(
       eq(acctAccount.network, chain.network),
       eq(acctAccount.isActive, true),
     ));
-    const foundGasAccount = gasAccounts.find((item) =>
+    const gasAccount = gasAccounts.find((item) =>
       item.walletAddress?.toLowerCase() === walletAddress.toLowerCase(),
     );
-    if (!foundGasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
-    gasAccount = foundGasAccount;
+    if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
     const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
-    gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
+    const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
     if (gasLedgerUnits === null || gasLedgerUnits < maximumGasWei || nativeBalance < maximumGasWei) {
       throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
     }
