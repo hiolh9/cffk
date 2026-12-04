@@ -13,7 +13,7 @@ import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
-import { canAutoFundSideShift, submitSideShiftEvmDeposit } from "./evm-transfer";
+import { canAutoFundSideShift, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
@@ -220,6 +220,21 @@ export const onGetSideShiftReloads = telefuncAction(async () => {
     configured: isSideShiftConfigured(context.env ?? {}),
     rows: rows.map(safeReloadRow),
   };
+});
+export const onTestTurnkeyBaseUsdcSigner = telefuncAction(async () => {
+  const { database, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const result = await testTurnkeyBaseUsdcSigner(context.env ?? {});
+  const testedAt = new Date().toISOString();
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "TURNKEY_BASE_USDC_SIGNER_PREFLIGHT_SUCCEEDED",
+    entityType: "digitalAssetWallet",
+    entityId: result.walletAddress,
+    after: { network: result.network, chainId: result.chainId, asset: result.asset, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
+    note: "Turnkey signed a zero-amount Base USDC self-transfer preflight. The signed payload was discarded and never broadcast.",
+  });
+  return { ...result, testedAt };
 });
 
 export const onCheckSideShiftReadiness = telefuncAction(async () => {
