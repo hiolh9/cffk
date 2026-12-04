@@ -119,9 +119,10 @@ export async function recordPrepaymentTopup(
     const feeSourceId = `${sourceId}:fee`;
     const [existing] = await db.select().from(acctGeneralLedger)
       .where(eq(acctGeneralLedger.entryId, entryId)).limit(1);
-    const [existingFee] = feeEntryId
-      ? await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, feeEntryId)).limit(1)
-      : [undefined];
+    // Always inspect the persisted fee row, even when this retry says fee = 0.
+    // Otherwise a retry could silently erase a previously recorded owner-paid fee.
+    const [existingFee] = await db.select().from(acctGeneralLedger)
+      .where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
 
     if (existing) {
       const same = existing.type === "Prepayment_Personal_Advance"
