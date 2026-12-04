@@ -156,6 +156,14 @@
         </div>
         <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址由 Worker 校验而非 Turnkey 静态白名单独立限制；缺少任一条件、存在多个启用的 MooGold 账户或没有足够 EVM 稳定币/Gas 时不会自动创建充值订单。</p>
         <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
+        <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
+          <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
+          <div v-for="claim in unknownSupplierSubmissions" :key="claim.claimId" class="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
+            <div><p class="font-medium">{{ claim.claimId }} · MYR 预算 RM{{ money(claim.requestedMyrMinor / 100) }} · {{ claim.requestedUsdt || "USDT 未知" }}</p><p class="text-muted-foreground">{{ claim.createdAt }} · {{ claim.errorCode || "需要核对 MooGold 订单历史" }}</p></div>
+            <Button size="sm" variant="outline" @click="resolveUnknownSupplierSubmission(claim.claimId)">核对无订单后解除锁</Button>
+          </div>
+          <p class="text-xs text-muted-foreground">仅在确认 MooGold 没有创建该订单后才能解除。若订单存在或无法确定，请保留锁并联系技术人员恢复，切勿再次充值。</p>
+        </div>
         <div class="flex flex-wrap items-center gap-2">
           <Button size="sm" :disabled="sideShiftPolicySaving" @click="saveSideShiftAutoReloadPolicy">{{ sideShiftPolicySaving ? "保存中..." : "保存自动补充策略" }}</Button>
           <span class="text-xs text-muted-foreground">策略修改会写入管理员审计记录；默认关闭，不会因部署而自动启用。</span>
@@ -288,7 +296,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onSaveSideShiftAutoReloadPolicy } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -316,6 +324,8 @@ const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
 const sideShiftPolicySaving = ref(false);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
+type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; requestedUsdt: string; createdAt: string; errorCode: string | null };
+const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
 const sideShiftForm = reactive({ supplierAccountId: "", amountUsdt: "", sourceAssetAccountId: "AUTO" });
 const paymegateEvmAssetAccounts = computed(() => accounts.value.filter((account) =>
@@ -379,10 +389,25 @@ async function loadSideShiftReloads() {
     autoReloadPolicy.maxDailyReloadMyr = Number(policy.maxDailyReloadMinor || 0) / 100;
     autoReloadPolicy.cooldownMinutes = Number(policy.cooldownMinutes || 1440);
     autoReloadPolicy.maximumUsdtMyrRate = Number(policy.maximumUsdtMyrRate || 0);
+    unknownSupplierSubmissions.value = (policy.pendingSupplierSubmissions || []) as UnknownSupplierSubmission[];
   } catch (e) {
     toast.error(userErrorMessage(e, "读取 SideShift 充值记录失败"));
   } finally {
     sideShiftLoading.value = false;
+  }
+}
+
+async function resolveUnknownSupplierSubmission(claimId: string) {
+  const accepted = window.confirm("只有在你已登录 MooGold 后台，按订单时间和金额核对，确认没有创建对应充值订单时，才能释放此锁。若找得到订单，请不要继续。");
+  if (!accepted) return;
+  const confirmation = window.prompt("请输入 MOO_GOLD_ORDER_NOT_FOUND 以确认已核对 MooGold 订单历史：") || "";
+  const reason = window.prompt("请记录核对依据（至少 12 个字符，例如检查时间范围、订单列表及金额）：") || "";
+  try {
+    await runTelefunc(() => onResolveUnknownMooGoldReloadSubmission({ claimId, confirmation, reason }));
+    toast.success("已记录核对结果并解除该笔不确定请求锁");
+    await loadSideShiftReloads();
+  } catch (e) {
+    toast.error(userErrorMessage(e, "解除不确定充值锁失败"));
   }
 }
 
