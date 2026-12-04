@@ -320,11 +320,13 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     }
     await writeAuditLog(database, {
       actorUserId: null,
-      action: "SIDESHIFT_MOOGOLD_AUTO_RELOAD_FAILED",
+      action: moogoldReload ? "SIDESHIFT_MOOGOLD_AUTO_RELOAD_FAILED" : "SIDESHIFT_MOOGOLD_AUTO_RELOAD_SUBMISSION_UNKNOWN",
       entityType: "sideShiftAutoReloadClaim",
       entityId: claimId,
-      after: { policyOwnerUserId: policy.updatedBy, reloadId, moogoldOrderId, errorCode },
-      note: "Automatic reload failed closed; no wallet transfer was authorized by this execution.",
+      after: { policyOwnerUserId: policy.updatedBy, reloadId, moogoldOrderId, errorCode, claimStatus: moogoldReload ? "FAILED" : "SUPPLIER_SUBMISSION_UNKNOWN" },
+      note: moogoldReload
+        ? "Automatic reload failed closed after MooGold returned an order; no EVM wallet transfer was authorized by this execution."
+        : "MooGold API outcome is uncertain. The supplier claim remains locked; an administrator must check MooGold order history before any retry.",
     });
     return { triggered: 0, failed: true, errorCode };
   }
