@@ -3,7 +3,7 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, reconcileSideShiftEvmWalletTransfer, submitSideShiftEvmDeposit } from "./evm-transfer";
-import { reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
+import { reconcileSideShiftMooGoldBalanceDelta, reconcileSideShiftMooGoldOnchainCredit } from "./sideshift-credit";
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
@@ -37,6 +37,19 @@ export async function processPendingSideShiftReloads(
 ) {
   if (!isSideShiftConfigured(runtime)) return { checked: 0, updated: 0, failed: 0, skipped: true as const };
   const db = createDrizzleDb(database);
+  // Recover a Worker interruption during the balance-delta claim. A stale
+  // claim is safe to retry because no supplier order can consume the balance
+  // while the reload remains in an active reconciliation status.
+  await db.update(sideShiftSupplierReload).set({
+    status: "SETTLED_PENDING_CONFIRMATION",
+    supplierCreditStatus: "PAYMENT_CONFIRMED",
+    errorCode: "SIDESHIFT_BALANCE_RECONCILIATION_STALE_CLAIM_RECOVERED",
+    updatedAt: now,
+  }).where(and(
+    eq(sideShiftSupplierReload.status, "RECONCILING"),
+    eq(sideShiftSupplierReload.supplierCreditStatus, "VERIFYING"),
+    lt(sideShiftSupplierReload.updatedAt, new Date(now.getTime() - 10 * 60_000)),
+  ));
   // A Worker can be terminated after Turnkey has accepted a signing activity but
   // before its signed transaction is returned. Never re-sign that reload; mark
   // stale claims as unknown so an administrator can attach the already-broadcast hash.
@@ -55,7 +68,7 @@ export async function processPendingSideShiftReloads(
         inArray(sideShiftSupplierReload.status, [...POLLABLE]),
         or(
           ne(sideShiftSupplierReload.status, "SETTLED_PENDING_CONFIRMATION"),
-          inArray(sideShiftSupplierReload.supplierCreditStatus, ["PENDING", "VERIFYING"]),
+          inArray(sideShiftSupplierReload.supplierCreditStatus, ["PENDING", "VERIFYING", "PAYMENT_CONFIRMED"]),
         ),
       ),
       eq(sideShiftSupplierReload.walletTransferStatus, "BROADCAST"),
@@ -94,10 +107,13 @@ export async function processPendingSideShiftReloads(
             .where(eq(sideShiftAutoReloadClaim.reloadId, row.reloadId));
         }
 
-        if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING"].includes(row.supplierCreditStatus)) {
+        if (status === "SETTLED_PENDING_CONFIRMATION" && ["PENDING", "VERIFYING", "PAYMENT_CONFIRMED"].includes(row.supplierCreditStatus)) {
           try {
             const credit = await reconcileSideShiftMooGoldOnchainCredit(database, runtime, row.reloadId, now);
             if (credit.status === "PAYMENT_CONFIRMED" && !("alreadyConfirmed" in credit && credit.alreadyConfirmed)) supplierPaymentsConfirmed += 1;
+            if (credit.status === "PAYMENT_CONFIRMED" || row.supplierCreditStatus === "PAYMENT_CONFIRMED") {
+              await reconcileSideShiftMooGoldBalanceDelta(database, row.reloadId, now);
+            }
           } catch (cause) {
             failed += 1;
             console.error("sideshift-moogold-onchain-credit-reconciliation", {

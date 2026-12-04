@@ -3,11 +3,25 @@ import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { sideShiftAutoReloadClaim, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { createDigitalAssetEvent } from "@/server/accounting/digital-assets";
-import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
+import { createSupplierAdapterFromAccount } from "./providers/factory";
+import { MoogoldAdapter } from "./providers/moogold";
 import { getSideShiftShift } from "./sideshift";
 import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
 
+/** Reject balance movements that cannot reasonably be attributed to this fixed-quote reload. */
+export function isMooGoldReloadBalanceDeltaAcceptable(expectedMyr: number, actualMyr: number) {
+  if (!Number.isFinite(expectedMyr) || !Number.isFinite(actualMyr) || expectedMyr <= 0 || actualMyr <= 0) return false;
+  const tolerance = Math.max(2, expectedMyr * 0.05);
+  return Math.abs(actualMyr - expectedMyr) <= tolerance;
+}
+
+/**
+ * Verify the complete SideShift → TRON payment first. This stage deliberately
+ * does not post Supplier Prepaid: the supplier's MYR wallet must show the
+ * corresponding balance increase before the operational reload is completed.
+ */
 export async function reconcileSideShiftMooGoldOnchainCredit(
   database: D1Database,
   runtime: Record<string, unknown>,
@@ -61,77 +75,172 @@ export async function reconcileSideShiftMooGoldOnchainCredit(
     || assetAccount.tokenContractAddress?.toLowerCase() !== String(reload.depositTokenContractAddress ?? "").toLowerCase()) {
     throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
   }
-  const [existing] = await db.select().from(acctDigitalAssetEvent).where(and(
-    eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
-    eq(acctDigitalAssetEvent.supplierKey, "moogold"),
-    eq(acctDigitalAssetEvent.supplierReference, reload.moogoldOrderId),
-  )).limit(1);
-  if (existing) {
-    const matches = existing.sourceAccountId === assetAccount.accountId
-      && existing.quantity === String(reload.depositAmount)
-      && existing.outputAssetSymbol === "USDT"
-      && existing.outputNetwork === "TRON"
-      && existing.outputQuantity === String(reload.settleAmount)
-      && existing.externalRef === reload.shiftId
-      && existing.txHash === reload.walletTransferHash
-      && Boolean(existing.journalEntryId)
-      && Number(existing.outputValueMyr) > 0;
-    if (!matches) throw new Error("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
-    await db.update(sideShiftSupplierReload).set({
-      supplierCreditStatus: "PAYMENT_CONFIRMED",
-      supplierCreditConfirmedAt: transfer.blockTimestamp,
-      supplierCreditTxHash: transfer.transactionId,
-      updatedAt: now,
-    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
-    await db.update(sideShiftAutoReloadClaim).set({ status: "PAYMENT_CONFIRMED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
-    return { status: "PAYMENT_CONFIRMED" as const, alreadyRecorded: true, eventId: existing.eventId };
-  }
 
   const claim = await database.prepare(
-    "UPDATE sideShiftSupplierReload SET supplierCreditStatus = ?, supplierCreditAttemptedAt = ?, updatedAt = ? WHERE reloadId = ? AND supplierCreditStatus = ? AND status = ? AND walletTransferStatus = ?",
-  ).bind("VERIFYING", now.getTime(), now.getTime(), reloadId, "PENDING", "SETTLED_PENDING_CONFIRMATION", "CONFIRMED").run();
+    "UPDATE sideShiftSupplierReload SET supplierCreditStatus = ?, supplierCreditAttemptedAt = ?, supplierCreditConfirmedAt = ?, supplierCreditTxHash = ?, sideShiftStatus = ?, depositHash = ?, settleHash = ?, lastCheckedAt = ?, updatedAt = ? WHERE reloadId = ? AND supplierCreditStatus = ? AND status = ? AND walletTransferStatus = ?",
+  ).bind("PAYMENT_CONFIRMED", now.getTime(), transfer.blockTimestamp.getTime(), transfer.transactionId, shift.status, shift.depositHash, transfer.transactionId, now.getTime(), now.getTime(), reloadId, "PENDING", "SETTLED_PENDING_CONFIRMATION", "CONFIRMED").run();
+  if ((claim.meta?.changes ?? 0) !== 1) {
+    const [latest] = await db.select({ supplierCreditStatus: sideShiftSupplierReload.supplierCreditStatus })
+      .from(sideShiftSupplierReload).where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+    return { status: latest?.supplierCreditStatus ?? "CLAIMED_OR_ALREADY_PROCESSED" };
+  }
+  await db.update(sideShiftAutoReloadClaim).set({ status: "PAYMENT_CONFIRMED", updatedAt: now })
+    .where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
+  return { status: "PAYMENT_CONFIRMED" as const, transferHash: transfer.transactionId };
+}
+
+/**
+ * Poll MooGold's live MYR balance after the independently verified TRON
+ * transfer. A matching before/after delta completes the operational reload,
+ * posts the existing FIFO/Supplier Prepaid journal, and releases queued orders.
+ * Accounting records remain available for later admin review; no admin click is
+ * required for normal fulfilment.
+ */
+export async function reconcileSideShiftMooGoldBalanceDelta(
+  database: D1Database,
+  reloadId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const claim = await database.prepare(
+    "UPDATE sideShiftSupplierReload SET status = 'RECONCILING', supplierCreditStatus = 'VERIFYING', supplierCreditAttemptedAt = ?, updatedAt = ? WHERE reloadId = ? AND status = 'SETTLED_PENDING_CONFIRMATION' AND supplierCreditStatus = 'PAYMENT_CONFIRMED'",
+  ).bind(now.getTime(), now.getTime(), reloadId).run();
   if ((claim.meta?.changes ?? 0) !== 1) return { status: "CLAIMED_OR_ALREADY_PROCESSED" as const };
+
   try {
-    const fx = await resolveTransactionFxRate(database, "USD", transfer.blockTimestamp.getTime());
-    const outputValueMyr = round2(Number(transfer.quantity) * fx.rate);
-    if (!Number.isFinite(outputValueMyr) || outputValueMyr <= 0) throw new Error("SIDESHIFT_SUPPLIER_PREPAYMENT_VALUE_INVALID");
-    const event = await createDigitalAssetEvent(database, {
-      eventDate: transfer.blockTimestamp,
-      eventType: "SUPPLIER_TOPUP",
-      sourceAccountId: assetAccount.accountId,
-      quantity: String(reload.depositAmount),
-      outputQuantity: transfer.quantity,
-      outputAssetSymbol: "USDT",
-      outputNetwork: "TRON",
-      outputValueMyr,
-      supplierKey: "moogold",
-      supplierReference: reload.moogoldOrderId,
-      externalRef: reload.shiftId,
-      txHash: reload.walletTransferHash,
-      counterpartyAddress: reload.moogoldPaymentAddress,
-      exchangeRateSource: `USDT/USD 1:1 assumed × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
-      evidenceRef: transfer.transactionId,
-      notes: `Exact confirmed ${transfer.quantity} USDT TRC20 transfer verified at the unique MooGold reload address. SideShift EVM deposit ${reload.depositAmount} ${reload.depositCoin}/${reload.depositNetwork}; source FIFO cost and FX variance recorded separately. Supplier wallet display balance may update later.`,
-      createdBy: "SIDESHIFT_TRONGRID_AUTO_RECONCILIATION",
-    });
+    const [reload] = await db.select().from(sideShiftSupplierReload)
+      .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
+    if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
+    const [account] = await db.select().from(supplierAccount)
+      .where(eq(supplierAccount.id, reload.supplierAccountId)).limit(1);
+    if (!account || account.provider !== "moogold" || account.currency !== "MYR") throw new Error("SUPPLIER_ACCOUNT_NOT_FOUND");
+    const adapter = await createSupplierAdapterFromAccount(account);
+    if (!(adapter instanceof MoogoldAdapter)) throw new Error("SUPPLIER_ACCOUNT_INPUT_INVALID");
+    const balance = await adapter.testConnection();
+    const beforeMinor = Number(reload.supplierBalanceBeforeMinor);
+    const afterMinor = Number(balance.balance.amountMinor);
+    if (balance.balance.currency !== "MYR" || !Number.isSafeInteger(beforeMinor) || beforeMinor < 0
+      || !Number.isSafeInteger(afterMinor) || afterMinor <= beforeMinor) {
+      await db.update(sideShiftSupplierReload).set({
+        status: "SETTLED_PENDING_CONFIRMATION",
+        supplierCreditStatus: "PAYMENT_CONFIRMED",
+        lastCheckedAt: now,
+        errorCode: "SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE",
+        updatedAt: now,
+      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      return { status: "WAITING_FOR_MOOGOLD_BALANCE" as const };
+    }
+    const creditedMinor = afterMinor - beforeMinor;
+    const expectedMyr = Number(reload.estimatedCreditMyr ?? 0);
+    const actualMyr = creditedMinor / 100;
+    if (!isMooGoldReloadBalanceDeltaAcceptable(expectedMyr, actualMyr)) {
+      await db.update(sideShiftSupplierReload).set({
+        status: "SETTLED_PENDING_CONFIRMATION",
+        supplierCreditStatus: "PAYMENT_CONFIRMED",
+        supplierBalanceAfterMinor: afterMinor,
+        lastCheckedAt: now,
+        errorCode: "SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE",
+        updatedAt: now,
+      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      return { status: "MANUAL_REVIEW_REQUIRED" as const, expectedMyr, actualMyr };
+    }
+
+    const [assetAccount] = await db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountId, reload.depositAssetAccountId),
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.isActive, true),
+    )).limit(1);
+    if (!assetAccount || !assetAccount.assetSymbol || !assetAccount.network
+      || assetAccount.assetSymbol !== reload.depositCoin
+      || assetAccount.network.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
+      || (assetAccount.tokenContractAddress?.toLowerCase() ?? null) !== (reload.depositTokenContractAddress?.toLowerCase() ?? null)) {
+      throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
+    }
+    // The exact SideShift/TRON route was already verified by the preceding
+    // payment-confirmation stage; retain stored hashes as the immutable evidence.
+    const [existing] = await db.select().from(acctDigitalAssetEvent).where(and(
+      eq(acctDigitalAssetEvent.eventType, "SUPPLIER_TOPUP"),
+      eq(acctDigitalAssetEvent.supplierKey, "moogold"),
+      eq(acctDigitalAssetEvent.supplierReference, reload.moogoldOrderId),
+    )).limit(1);
+    let event: Awaited<ReturnType<typeof createDigitalAssetEvent>>;
+    if (existing?.journalEntryId) {
+      if (existing.sourceAccountId !== assetAccount.accountId
+        || existing.quantity !== String(reload.depositAmount)
+        || existing.outputAssetSymbol !== "USDT"
+        || existing.outputNetwork !== "TRON"
+        || existing.outputQuantity !== String(reload.settleAmount)
+        || existing.externalRef !== reload.shiftId
+        || existing.txHash !== reload.walletTransferHash) throw new Error("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
+      // Legacy versions could post Supplier Prepaid from the chain estimate
+      // before the supplier wallet showed its MYR credit. Never auto-release
+      // those rows if the already-posted journal differs from the verified delta.
+      if (Math.abs(Number(existing.outputValueMyr) - actualMyr) > 0.01) {
+        throw new Error("SIDESHIFT_EXISTING_PREPAYMENT_DIFFERS_FROM_ACTUAL_CREDIT_MANUAL_REVIEW");
+      }
+      event = {
+        eventId: existing.eventId,
+        journalEntryId: existing.journalEntryId,
+        eventType: "SUPPLIER_TOPUP",
+        inputCostMyr: Number(existing.inputCostMyr),
+        outputValueMyr: Number(existing.outputValueMyr),
+        counterValueMyr: Number(existing.counterValueMyr),
+        realisedGainLossMyr: Number(existing.realisedGainLossMyr),
+        alreadyRecorded: true,
+      };
+    } else {
+      event = await createDigitalAssetEvent(database, {
+        eventDate: now,
+        eventType: "SUPPLIER_TOPUP",
+        sourceAccountId: assetAccount.accountId,
+        quantity: String(reload.depositAmount),
+        outputQuantity: String(reload.settleAmount),
+        outputAssetSymbol: "USDT",
+        outputNetwork: "TRON",
+        outputValueMyr: actualMyr,
+        supplierKey: "moogold",
+        supplierReference: reload.moogoldOrderId,
+        externalRef: reload.shiftId,
+        txHash: reload.walletTransferHash,
+        counterpartyAddress: reload.moogoldPaymentAddress,
+        exchangeRateSource: "MooGold MYR balance before/after; actual credited amount",
+        evidenceRef: reload.supplierCreditTxHash ?? reload.settleHash,
+        notes: `SideShift reload ${reload.depositAmount} ${reload.depositCoin}/${reload.depositNetwork} → ${reload.settleAmount} USDT/TRON; confirmed MooGold balance increase RM${actualMyr.toFixed(2)}.`,
+        createdBy: "SIDESHIFT_AUTOMATIC_BALANCE_RECONCILIATION",
+      });
+    }
+
+    await db.update(supplierAccount).set({
+      balanceMinor: String(afterMinor),
+      balanceSyncedAt: now,
+      healthStatus: "healthy",
+      consecutiveFailures: 0,
+      lastErrorCode: null,
+      lastErrorAt: null,
+      updatedAt: now,
+    }).where(eq(supplierAccount.id, account.id));
     await db.update(sideShiftSupplierReload).set({
-      supplierCreditStatus: "PAYMENT_CONFIRMED",
-      supplierCreditConfirmedAt: transfer.blockTimestamp,
-      supplierCreditTxHash: transfer.transactionId,
+      status: "COMPLETED",
+      supplierCreditStatus: "BALANCE_CONFIRMED",
+      supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
+      supplierCreditTxHash: reload.supplierCreditTxHash ?? reload.settleHash,
       sourceAssetCostMyr: event.inputCostMyr,
-      sideShiftStatus: shift.status,
-      depositHash: shift.depositHash,
-      settleHash: transfer.transactionId,
+      supplierBalanceAfterMinor: afterMinor,
       lastCheckedAt: now,
       updatedAt: now,
+      completedAt: now,
       errorCode: null,
+      notes: [reload.notes, `Automatic balance delta confirmed: RM${actualMyr.toFixed(2)}.`].filter(Boolean).join(" "),
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
-    await db.update(sideShiftAutoReloadClaim).set({ status: "PAYMENT_CONFIRMED", updatedAt: now }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
-    return { status: "PAYMENT_CONFIRMED" as const, eventId: event.eventId, journalEntryId: event.journalEntryId, outputValueMyr };
+    await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now })
+      .where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
+    return { status: "COMPLETED" as const, eventId: event.eventId, journalEntryId: event.journalEntryId, creditedMyr: actualMyr };
   } catch (cause) {
     await db.update(sideShiftSupplierReload).set({
-      supplierCreditStatus: "PENDING",
-      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_SUPPLIER_CREDIT_RECONCILIATION_FAILED",
+      status: "SETTLED_PENDING_CONFIRMATION",
+      supplierCreditStatus: "PAYMENT_CONFIRMED",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_MOOGOLD_BALANCE_RECONCILIATION_FAILED",
       updatedAt: now,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     throw cause;

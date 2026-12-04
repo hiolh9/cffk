@@ -170,7 +170,7 @@
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
         <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动补充会从已配置 Turnkey 策略的白名单 USDC/USDT 或原生币来源中选择；稳定币来源必须另有同链原生 Gas，原生币来源会先扣除预留 Gas。Turnkey 可以解析 EVM 收款地址、原生金额和链 ID；ERC-20 还需先在 Turnkey 上传每个 Token 合约的 transfer ABI，才能独立限制 transfer 方法及最大 token 数量。SideShift 每笔使用动态地址，当前 Worker 仍核对实时订单的确切地址和金额。启用前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并完成相应 Turnkey 策略审核及逐项签名自检。缺少任一条件、存在多个启用的 MooGold 账户或没有可用白名单资产/Gas 时不会创建自动充值。</p>
-        <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
+        <p class="text-xs text-muted-foreground">TRON 到账后，系统会自动核验链上付款并轮询 MooGold MYR 余额。只有充值前后差额与报价预期相符，才会自动生成原有 FIFO / Supplier Prepaid 会计记录、完成充值并释放排队订单；差额不符或余额暂未更新时会继续等待或转人工核对。</p>
         <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
           <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
           <div v-for="claim in unknownSupplierSubmissions" :key="claim.claimId" class="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs">
@@ -224,7 +224,7 @@
               <td class="py-2 whitespace-nowrap">{{ new Date(r.createdAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</td>
               <td class="font-mono">{{ r.moogoldOrderId }}</td>
               <td>
-                <div class="font-medium">{{ r.status === "SETTLED_PENDING_CONFIRMATION" && r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "TRON 付款已核验，预付款已自动入账" : sideShiftStatusLabel(r.status) }}</div>
+                <div class="font-medium">{{ r.status === "SETTLED_PENDING_CONFIRMATION" && r.supplierCreditStatus === "PAYMENT_CONFIRMED" ? "TRON 付款已核验，正在自动核对 MooGold 余额" : sideShiftStatusLabel(r.status) }}</div>
                 <div class="text-muted-foreground">{{ r.sideShiftStatus || "—" }}</div>
                 <div v-if="r.supplierCreditStatus" class="text-muted-foreground">MooGold 预付款：{{ sideShiftCreditStatusLabel(r.supplierCreditStatus) }}</div>
                 <div v-if="r.errorCode" class="max-w-[220px] break-words text-destructive">{{ r.errorCode }}</div>
@@ -548,7 +548,7 @@ function sideShiftCreditStatusLabel(status: string) {
   return ({
     PENDING: "等待 TRON 链上付款核验",
     VERIFYING: "正在核验 TRON 交易并记账",
-    PAYMENT_CONFIRMED: "链上已付款，预付款已自动入账；待余额同步",
+    PAYMENT_CONFIRMED: "链上付款已确认，等待 MooGold 余额自动核对",
     BALANCE_CONFIRMED: "供应商余额已核对",
   } as Record<string, string>)[status] || status;
 }
