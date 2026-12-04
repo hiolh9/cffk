@@ -93,7 +93,8 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
 }
 
 async function resolveRpc(runtime: Record<string, unknown>, network: string) {
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const normalizedNetwork = String(network).trim().toUpperCase();
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const overrides = parseRpcOverrides(runtime);
   const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
@@ -132,8 +133,74 @@ async function binanceNativeUsdPrice(pair: string) {
   }
 }
 
+
+export type TurnkeyEvmAutomationAsset = {
+  network: string;
+  assetSymbol: "USDC" | "USDT";
+  tokenContractAddress: string;
+};
+
+const DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS: TurnkeyEvmAutomationAsset[] = [{
+  network: "BASE",
+  assetSymbol: "USDC",
+  tokenContractAddress: BASE_USDC_CONTRACT.toLowerCase(),
+}];
+
+/**
+ * Worker-side allowlist must mirror the active Turnkey API user's network,
+ * token-contract and ERC-20 transfer policies. It defaults to the existing
+ * Base USDC policy; additional assets require explicit operator configuration.
+ */
+export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>): TurnkeyEvmAutomationAsset[] {
+  const raw = String(runtime.SIDESHIFT_TURNKEY_EVM_ASSETS ?? "").trim();
+  if (!raw) return DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS.map((item) => ({ ...item }));
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON"); }
+  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 14) {
+    throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+  }
+  const seen = new Set<string>();
+  return parsed.map((entry): TurnkeyEvmAutomationAsset => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+    }
+    const value = entry as Record<string, unknown>;
+    const network = String(value.network ?? "").trim().toUpperCase();
+    const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
+    const tokenContractAddress = String(value.tokenContractAddress ?? "").trim().toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(tokenContractAddress) || !["USDC", "USDT"].includes(assetSymbol)) {
+      throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
+    }
+    const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+    const token = chain?.stablecoins.find((item) =>
+      item.symbol === assetSymbol && item.contract.toLowerCase() === tokenContractAddress,
+    );
+    if (!chain || !token) throw new Error("SIDESHIFT_TURNKEY_EVM_ASSET_NOT_ALLOWLISTED");
+    const key = `${network}:${assetSymbol}:${tokenContractAddress}`;
+    if (seen.has(key)) throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_DUPLICATE");
+    seen.add(key);
+    return { network, assetSymbol: assetSymbol as "USDC" | "USDT", tokenContractAddress };
+  });
+}
+
+export function isTurnkeyEvmAssetAllowed(
+  runtime: Record<string, unknown>,
+  network: string,
+  assetSymbol: string,
+  tokenContractAddress: string,
+) {
+  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
+  const normalizedContract = String(tokenContractAddress ?? "").trim().toLowerCase();
+  return getTurnkeyEvmAutomationAssets(runtime).some((item) =>
+    item.network === normalizedNetwork
+    && item.assetSymbol === normalizedAsset
+    && item.tokenContractAddress === normalizedContract,
+  );
+}
+
 function isAcknowledged(runtime: Record<string, unknown>) {
-  // SideShift deposit recipients are per-order dynamic addresses. The Worker validates the exact live quote, recipient and amount; Turnkey independently constrains the wallet, Base chain, USDC contract and ERC-20 transfer method.
+  // SideShift recipients are dynamic per-order addresses. The Worker validates the live quote, exact recipient and amount; Turnkey policies must constrain the wallet, chain, token contract and ERC-20 method.
   return String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").toLowerCase() === "true"
     && String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK";
 }
@@ -142,48 +209,73 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   if (!isAcknowledged(runtime)) return { enabled: false, reason: "SIDESHIFT_AUTO_TRANSFER_NOT_ENABLED" };
   const config = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
+  try {
+    if (!getTurnkeyEvmAutomationAssets(runtime).length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+  } catch {
+    return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_INVALID" };
+  }
   const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
   if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
   return { enabled: true, reason: null };
 }
-/** Requests a Turnkey signature for a zero-amount Base USDC self-transfer.
- * The signed transaction is intentionally discarded and is NEVER broadcast or
- * persisted. This verifies API-key authentication, wallet access and the
- * narrow Turnkey policy without moving tokens or paying on-chain gas.
- */
-export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>) {
+/** Requests and discards a zero-amount self-transfer signature for one allow-listed EVM stablecoin. */
+export async function testTurnkeyEvmAssetSigner(
+  runtime: Record<string, unknown>,
+  network: string,
+  assetSymbol: string,
+) {
   const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
   if (!isEvmAddress(payoutWallet)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
   const turnkey = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!turnkey) throw new Error("TURNKEY_EVM_SIGNER_NOT_CONFIGURED");
-  const { chain, rpcUrl } = await resolveRpc(runtime, "BASE");
-  if (chain.network !== "BASE" || BigInt(chain.chainId) !== 8453n) throw new Error("TURNKEY_PREFLIGHT_BASE_CHAIN_MISMATCH");
+  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  const token = chain?.stablecoins.find((item) => item.symbol === normalizedAsset);
+  if (!chain || !token) throw new Error("TURNKEY_PREFLIGHT_ASSET_UNSUPPORTED");
+  if (!isTurnkeyEvmAssetAllowed(runtime, chain.network, token.symbol, token.contract)) {
+    throw new Error("TURNKEY_PREFLIGHT_ASSET_NOT_ENABLED");
+  }
+  const { rpcUrl } = await resolveRpc(runtime, chain.network);
   const [nonceHex, gasPriceHex] = await Promise.all([
     rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"]),
     rpc<string>(rpcUrl, "eth_gasPrice", []),
   ]);
   const nonce = parseHexQuantity(nonceHex);
   const gasPrice = parseHexQuantity(gasPriceHex);
-  // ERC-20 transfer(address,uint256) to the same wallet for zero base units.
-  // It is policy-compliant but has no token-value movement if ever broadcast.
+  // Zero-value ERC-20 transfer to the source wallet; the signature is discarded.
   const transferData = "0xa9059cbb" + payoutWallet.slice(2).toLowerCase().padStart(64, "0") + "0".repeat(64);
   const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
-    from: payoutWallet, to: BASE_USDC_CONTRACT, value: "0x0", data: transferData,
+    from: payoutWallet, to: token.contract, value: "0x0", data: transferData,
   }]));
   if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) throw new Error("TURNKEY_PREFLIGHT_GAS_ESTIMATE_INVALID");
   const gasLimit = (estimate * 125n + 99n) / 100n;
   const unsignedTransaction = encodeUnsignedEip155Transaction({
-    nonce, gasPrice, gasLimit, to: BASE_USDC_CONTRACT, value: 0n, data: transferData, chainId: 8453n,
+    nonce, gasPrice, gasLimit, to: token.contract, value: 0n, data: transferData, chainId: BigInt(chain.chainId),
   });
   const signedTransaction = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
   if (!isHex(signedTransaction)) throw new Error("TURNKEY_PREFLIGHT_SIGNED_TRANSACTION_INVALID");
   // Never return, persist or broadcast signedTransaction.
-  return { status: "SIGNED_NOT_BROADCAST" as const, walletAddress: payoutWallet, network: "BASE" as const, chainId: 8453, asset: "USDC" as const, transferAmountBaseUnits: "0", broadcast: false as const };
+  return {
+    status: "SIGNED_NOT_BROADCAST" as const,
+    walletAddress: payoutWallet,
+    network: chain.network,
+    chainId: Number(BigInt(chain.chainId)),
+    asset: token.symbol,
+    tokenContractAddress: token.contract,
+    transferAmountBaseUnits: "0",
+    broadcast: false as const,
+  };
+}
+
+/** Backwards-compatible Base USDC signer test. */
+export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>) {
+  return testTurnkeyEvmAssetSigner(runtime, "BASE", "USDC");
 }
 
 /**
- * Send only Base USDC ERC-20 transfers from the Paymegate EVM wallet
- * to the unique SideShift deposit address, matching the dedicated Turnkey policy. All other chains/assets stay manual.
+ * Send an allow-listed EVM USDC/USDT ERC-20 transfer from the Paymegate wallet
+ * to the exact unique SideShift fixed-shift deposit address. Native coins remain manual.
  */
 export async function submitSideShiftEvmDeposit(
   database: D1Database,
@@ -228,21 +320,17 @@ export async function submitSideShiftEvmDeposit(
     || assetAccount.tokenContractAddress?.toLowerCase() !== reload.depositTokenContractAddress.toLowerCase()
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
 
-  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === reload.depositNetwork);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === String(reload.depositNetwork).toUpperCase());
   const supportedToken = chain?.stablecoins.find((item) =>
     item.symbol === reload.depositCoin && item.contract.toLowerCase() === reload.depositTokenContractAddress!.toLowerCase(),
   );
   if (!chain || !supportedToken || supportedToken.decimals !== reload.depositAssetDecimals) {
     throw new Error("SIDESHIFT_SOURCE_TOKEN_NOT_ALLOWLISTED");
   }
-  // Match the Turnkey policy exactly. Do not let route discovery select another
-  // EVM chain or Base USDT and then rely on a signing-policy rejection.
-  if (
-    chain.network !== "BASE"
-    || String(reload.depositCoin).toUpperCase() !== "USDC"
-    || supportedToken.contract.toLowerCase() !== BASE_USDC_CONTRACT.toLowerCase()
-  ) {
-    throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_BASE_USDC");
+  // The Worker allowlist must mirror a separately configured Turnkey policy
+  // for this exact network and token contract. Unknown assets remain manual.
+  if (!isTurnkeyEvmAssetAllowed(runtime, chain.network, supportedToken.symbol, supportedToken.contract)) {
+    throw new Error("TURNKEY_POLICY_RESTRICTS_AUTOMATION_TO_ALLOWLISTED_EVM_ASSETS");
   }
 
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
