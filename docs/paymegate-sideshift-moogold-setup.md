@@ -16,6 +16,8 @@ Optional RPC overrides:
 - `PAYMEGATE_EVM_RPC_URLS`: JSON object mapping supported network names (`ETHEREUM`, `BASE`, `ARBITRUM`, `OPTIMISM`, `POLYGON`, `BSC`, `AVALANCHE`) to HTTPS JSON-RPC URLs. Each endpoint is checked against its expected chain ID. All supported chains must be scannable for automatic payout reconciliation.
 - `BASE_RPC_URL`: legacy Base-only RPC override; `PAYMEGATE_EVM_RPC_URLS.BASE` takes precedence.
 - `TRONGRID_API_KEY`: TronGrid API key used for confirmed TRC-20 settlement lookups. A key is required for reliable production use; without it, requests use the public endpoint and may be rate-limited or rejected.
+
+EVM payout receipts are not booked immediately after inclusion in a block. The reconciler waits for a minimum confirmation depth before recognizing the asset: Ethereum 12, Base 20, Arbitrum One 20, Optimism 20, Polygon 128, BNB Smart Chain 15 and Avalanche C-Chain 12 blocks. These are conservative operational thresholds, not a guarantee against every chain reorganization or a substitute for reviewing provider settlement finality.
 - `SIDESHIFT_AUTOMATION_USER_IP`: stable public IPv4/IPv6 address sent in SideShift's `x-user-ip` header for scheduled reload creation. Use a real public IP you control (for example, the public IP of your GCP VM); do not use a private/LAN address.
 
 ## 2. First-stage operation: manual wallet transfer
