@@ -227,7 +227,7 @@ export function getTurnkeyEvmNativeAutomationAssets(runtime: Record<string, unkn
       throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID");
     }
     const value = entry as Record<string, unknown>;
-    const network = String(value.network ?? "").trim().toUpperCase();
+    const network = normalizeEvmNetworkName(value.network);
     const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
     const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
     if (!chain?.nativeAsset || chain.nativeAsset.symbol !== assetSymbol) {
