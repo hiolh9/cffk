@@ -36,7 +36,7 @@ export type EvmChainDefinition = {
 export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   {
     network: "ETHEREUM", label: "Ethereum", chainId: "0x1", minimumConfirmations: 12,
-    rpcUrls: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
+    rpcUrls: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://1rpc.io/eth", "https://eth-mainnet.public.blastapi.io"],
     stablecoins: [
       { symbol: "USDC", contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
       { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
@@ -45,7 +45,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "BASE", label: "Base", chainId: "0x2105", minimumConfirmations: 20,
-    rpcUrls: ["https://mainnet.base.org", "https://base-rpc.publicnode.com"],
+    rpcUrls: ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.drpc.org", "https://1rpc.io/base"],
     stablecoins: [
       { symbol: "USDC", contract: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 },
       { symbol: "USDT", contract: "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2", decimals: 6 },
@@ -54,7 +54,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "ARBITRUM", label: "Arbitrum One", chainId: "0xa4b1", minimumConfirmations: 20,
-    rpcUrls: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com"],
+    rpcUrls: ["https://arb1.arbitrum.io/rpc", "https://arbitrum-one-rpc.publicnode.com", "https://arbitrum.drpc.org", "https://1rpc.io/arb"],
     stablecoins: [
       { symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 },
       { symbol: "USDT", contract: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", decimals: 6 },
@@ -63,7 +63,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "OPTIMISM", label: "Optimism", chainId: "0xa", minimumConfirmations: 20,
-    rpcUrls: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com"],
+    rpcUrls: ["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org", "https://1rpc.io/op"],
     stablecoins: [
       { symbol: "USDC", contract: "0x0b2c639c533813f4aa9d7837caf62653d097ff85", decimals: 6 },
       { symbol: "USDT", contract: "0x94b008aa00579c1307b0ef2c499ad98a8ce58e58", decimals: 6 },
@@ -72,7 +72,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "POLYGON", label: "Polygon", chainId: "0x89", minimumConfirmations: 128,
-    rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org"],
+    rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://1rpc.io/matic", "https://polygon.llamarpc.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
       { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", decimals: 6 },
@@ -81,7 +81,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "BSC", label: "BNB Smart Chain", chainId: "0x38", minimumConfirmations: 15,
-    rpcUrls: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com"],
+    rpcUrls: ["https://bsc-dataseed.bnbchain.org", "https://bsc-rpc.publicnode.com", "https://bsc.drpc.org", "https://1rpc.io/bnb"],
     stablecoins: [
       { symbol: "USDC", contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18 },
       { symbol: "USDT", contract: "0x55d398326f99059ff775485246999027b3197955", decimals: 18 },
@@ -90,7 +90,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "AVALANCHE", label: "Avalanche C-Chain", chainId: "0xa86a", minimumConfirmations: 12,
-    rpcUrls: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com"],
+    rpcUrls: ["https://api.avax.network/ext/bc/C/rpc", "https://avalanche-c-chain-rpc.publicnode.com", "https://public.1rpc.io/avax/c", "https://avalanche.drpc.org", "https://avalanche.api.onfinality.io/public/ext/bc/C/rpc"],
     stablecoins: [
       { symbol: "USDC", contract: "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", decimals: 6 },
       { symbol: "USDT", contract: "0x9702230a8ea53601f5cd2dc00fdbc13d4df4a8c7", decimals: 6 },

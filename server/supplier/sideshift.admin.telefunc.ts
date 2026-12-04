@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
-import { appError } from "@/lib/app-error";
+import { appError, errorCode } from "@/lib/app-error";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
 import { assertStepUp } from "@/server/security/step-up";
 import { writeAuditLog } from "@/server/accounting/audit";
@@ -233,17 +233,35 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
   const network = String(input?.network ?? "").trim().toUpperCase();
   const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
   if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
-  const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
   const testedAt = new Date().toISOString();
-  await writeAuditLog(database, {
-    actorUserId: adminUserId,
-    action: "TURNKEY_EVM_ASSET_SIGNER_PREFLIGHT_SUCCEEDED",
-    entityType: "digitalAssetWallet",
-    entityId: result.walletAddress,
-    after: { network: result.network, chainId: result.chainId, asset: result.asset, tokenContractAddress: result.tokenContractAddress, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
-    note: `Turnkey signed and discarded a zero-amount ${result.network} ${result.asset} self-transfer preflight; no transaction was broadcast.`,
-  });
-  return { ...result, testedAt };
+  try {
+    const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "TURNKEY_EVM_ASSET_SIGNER_PREFLIGHT_SUCCEEDED",
+      entityType: "digitalAssetWallet",
+      entityId: result.walletAddress,
+      after: { network: result.network, chainId: result.chainId, asset: result.asset, tokenContractAddress: result.tokenContractAddress, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
+      note: `Turnkey signed and discarded a zero-amount ${result.network} ${result.asset} self-transfer preflight; no transaction was broadcast.`,
+    });
+    return { ...result, testedAt };
+  } catch (cause) {
+    // A failed preflight is useful operational evidence. Store only the normalized
+    // error code; never log API signatures, private keys or signed transaction bytes.
+    try {
+      await writeAuditLog(database, {
+        actorUserId: adminUserId,
+        action: "TURNKEY_EVM_ASSET_SIGNER_PREFLIGHT_FAILED",
+        entityType: "digitalAssetWallet",
+        entityId: `${network}:${assetSymbol}`,
+        after: { network, assetSymbol, errorCode: errorCode(cause), broadcast: false, testedAt },
+        note: "Turnkey zero-amount signer preflight failed; no transaction was broadcast.",
+      });
+    } catch {
+      // Preserve the original signing/preflight failure if audit storage is unavailable.
+    }
+    throw cause;
+  }
 });
 
 export const onTestTurnkeyBaseUsdcSigner = telefuncAction(async () => {

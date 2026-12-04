@@ -98,7 +98,7 @@ async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T
   }
 }
 
-async function resolveRpc(runtime: Record<string, unknown>, network: string) {
+export async function resolveRpc(runtime: Record<string, unknown>, network: string) {
   const normalizedNetwork = normalizeEvmNetworkName(network);
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
@@ -115,7 +115,12 @@ async function resolveRpc(runtime: Record<string, unknown>, network: string) {
       const parsed = new URL(url);
       if (parsed.protocol !== "https:" || parsed.username || parsed.password) continue;
       const chainId = await rpc<string>(url, "eth_chainId", []);
-      if (chainId.toLowerCase() === chain.chainId.toLowerCase()) return { chain, rpcUrl: url };
+      if (chainId.toLowerCase() !== chain.chainId.toLowerCase()) continue;
+      // Chain ID alone is insufficient: a misconfigured or partially responding
+      // endpoint must also prove it can serve a current canonical block.
+      const latestBlock = await rpc<string>(url, "eth_blockNumber", []);
+      if (!/^0x[0-9a-f]+$/i.test(latestBlock)) continue;
+      return { chain, rpcUrl: url };
     } catch {
       // Try the next chain-specific public endpoint.
     }
