@@ -222,8 +222,8 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
 
   // Legacy supplier-wallet activity is stored in acctGeneralLedger rather than
   // journal lines. Bring only unjournaled rows into the Supplier Prepaid control
-  // account; crypto and Owner Clearing top-ups already have journals and must
-  // not be counted twice.
+  // account; crypto, Owner Clearing, and newly journalized Owner-funded top-ups
+  // already flow through journal lines and must not be counted twice.
   const supplierPrepaidAccount = accounts.find((account) => account.accountId === "SYS-SUPPLIER-PREPAID");
   const supplierPrepaidFrom = supplierPrepaidAccount?.openingBalanceDate?.getTime();
   const legacyPrepaidRows = await db.select({
