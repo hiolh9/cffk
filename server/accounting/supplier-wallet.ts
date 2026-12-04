@@ -6,7 +6,9 @@
  *
  * Top-ups:
  *   Prepayment                  — company bank funds the wallet
- *   Prepayment_Personal_Advance — owner personal funds the wallet (+ Owner Advance liability)
+ *   Prepayment_Personal_Advance — owner personal funds the wallet; balanced
+ *                                 Supplier Prepaid / Owner Current journal
+ * Owner-paid top-up fees are separate balanced Gateway Fee / Owner Current journals.
  * Refunds:
  *   Prepayment_Refund           — supplier credits the prepaid account (not bank cash)
  *
