@@ -103,4 +103,3 @@ test("supplier orders remain blocked until MooGold reload credit is reconciled",
   assert.equal(pendingStatuses.includes("COMPLETED"), false);
   assert.equal(pendingStatuses.includes("FAILED"), false);
 });
-\n
