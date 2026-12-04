@@ -232,7 +232,7 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
   await assertStepUp(database, adminUserId);
   const network = String(input?.network ?? "").trim().toUpperCase();
   const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
-  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
+  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
   const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
   const testedAt = new Date().toISOString();
   await writeAuditLog(database, {
