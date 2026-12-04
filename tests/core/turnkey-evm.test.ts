@@ -173,7 +173,8 @@ test("Turnkey Base USDC preflight requests a zero self-transfer signature and ne
     assert.equal(parameters.signWith, wallet);
     assert.equal(parameters.type, "TRANSACTION_TYPE_ETHEREUM");
     const unsigned = String(parameters.unsignedTransaction);
-    assert.ok(unsigned.startsWith("0x"));
+    assert.match(unsigned, /^[0-9a-f]+$/i, "Turnkey V2 expects the unsigned RLP payload without a 0x prefix");
+    assert.ok(!unsigned.startsWith("0x"));
     assert.ok(unsigned.toLowerCase().includes("833589fcd6edb6e08f4c7c32d4f71b54bda02913"));
     assert.ok(unsigned.toLowerCase().includes("a9059cbb"));
     assert.ok(unsigned.endsWith("8221058080"), "preflight transaction is restricted to Base chain ID 8453");
