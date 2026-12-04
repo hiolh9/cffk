@@ -13,7 +13,7 @@ import { MoogoldAdapter } from "./providers/moogold";
 import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
-import { canAutoFundSideShift, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
+import { canAutoFundSideShift, getTurnkeyEvmAutomationAssets, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
@@ -216,9 +216,12 @@ export const onGetSideShiftReloads = telefuncAction(async () => {
   const rows = await db.select().from(sideShiftSupplierReload)
     .orderBy(desc(sideShiftSupplierReload.createdAt))
     .limit(20);
+  let turnkeyAutomationAssets: ReturnType<typeof getTurnkeyEvmAutomationAssets> = [];
+  try { turnkeyAutomationAssets = getTurnkeyEvmAutomationAssets(context.env ?? {}); } catch { /* Invalid allowlists fail closed and expose no selectable assets. */ }
   return {
     configured: isSideShiftConfigured(context.env ?? {}),
     rows: rows.map(safeReloadRow),
+    turnkeyAutomationAssets,
   };
 });
 export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { network: string; assetSymbol: string }) => {
