@@ -98,5 +98,11 @@ test("allows a MooGold zero-balance checkout only when the saved auto-funding po
   expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, targetBalanceMinor: 2999 } })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, maxReloadMinor: 2999 } })).toBeNull();
   expect(getMooGoldAutoFundingShortfall({ ...common, policy: { ...policy, maxDailyReloadMinor: 2999 } })).toBeNull();
+  expect(getMooGoldAutoFundingShortfall({
+    ...common,
+    totalCostMinor: "100",
+    reserveBalanceMinor: "0",
+    policy: { ...policy, targetBalanceMinor: 30000, maxReloadMinor: 400, maxDailyReloadMinor: 400 },
+  })).toBeNull();
 });
 
