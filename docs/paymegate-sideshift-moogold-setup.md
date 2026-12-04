@@ -18,6 +18,8 @@ Optional RPC overrides:
 - `TRONGRID_API_KEY`: TronGrid API key used for confirmed TRC-20 settlement lookups. A key is required for reliable production use; without it, requests use the public endpoint and may be rate-limited or rejected.
 
 EVM payout receipts are not booked immediately after inclusion in a block. The reconciler waits for a minimum confirmation depth before recognizing the asset: Ethereum 12, Base 20, Arbitrum One 20, Optimism 20, Polygon 128, BNB Smart Chain 15 and Avalanche C-Chain 12 blocks. These are conservative operational thresholds, not a guarantee against every chain reorganization or a substitute for reviewing provider settlement finality. The same per-network thresholds are applied to outgoing SideShift funding transfers before their token and gas ledger entries are confirmed.
+
+**Unknown MooGold submission safety:** before sending either an automatic or manual `reloadBalance` request, the system moves the shared supplier claim to `SUPPLIER_SUBMISSION_UNKNOWN`. It does not expire or release this claim automatically. If the worker times out or stops before persisting the MooGold order ID, the claim remains blocking so a retry cannot create a second supplier reload. An administrator must inspect MooGold order/history and resolve the uncertainty before another reload is attempted. A transport timeout is not proof that MooGold rejected the request.
 - `SIDESHIFT_AUTOMATION_USER_IP`: stable public IPv4/IPv6 address sent in SideShift's `x-user-ip` header for scheduled reload creation. Use a real public IP you control (for example, the public IP of your GCP VM); do not use a private/LAN address.
 
 ## 2. First-stage operation: manual wallet transfer
