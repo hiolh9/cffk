@@ -67,6 +67,8 @@ Turnkey 当前的 EVM Policy Engine 不只是检查链 ID 和合约：它可解�
 
 但 SideShift 每次 reload 都会产生新的动态充值地址。静态 Turnkey 政策可以限制固定地址或静态地址列表，却无法预先知道下一笔订单地址；当前 Worker 仍负责把实际动态接收地址和准确报价数量与 SideShift 实时订单核对。Turnkey 可以独立限制合约/链/方法/最大数量（上传 ABI 后），或原生币链/最大 value/Gas/空 calldata。当前系统尚未实现每笔报价后自动创建并回收一次性 Turnkey 政策，因此仍存在明确的 Worker 动态地址信任边界。
 
+稳定币合约需要在 Turnkey → Security → Smart Contract Interfaces 为每个准确的 Token 合约上传 ERC-20 `transfer(address to,uint256 amount)` ABI；之后 policy 才能读取 `eth.tx.contract_call_args['to']` 与 `['amount']`。Policy 建议同时限制 `eth.tx.from`、`eth.tx.chain_id`、`eth.tx.to`（Token 合约）、`eth.tx.function_name == 'transfer'`、`eth.tx.function_signature == '0xa9059cbb'` 及单笔最大 token base units。原生币则独立限制 `eth.tx.to`、`eth.tx.chain_id`、最大 `eth.tx.value`、Gas 及 `eth.tx.data == '0x'`。还必须检查组织内其他 Active policy：Turnkey 的策略是合并评估，任何适用 DENY 优先，但其他宽泛 ALLOW 可能让过宽交易仍然通过，不能只看新加的那条 policy。
+
 
 ### 链上付款与预付款入账
 
