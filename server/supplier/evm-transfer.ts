@@ -312,7 +312,7 @@ export async function testTurnkeyEvmAssetSigner(
   if (!isEvmAddress(payoutWallet)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
   const turnkey = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!turnkey) throw new Error("TURNKEY_EVM_SIGNER_NOT_CONFIGURED");
-  const normalizedNetwork = String(network ?? "").trim().toUpperCase();
+  const normalizedNetwork = normalizeEvmNetworkName(network);
   const normalizedAsset = String(assetSymbol ?? "").trim().toUpperCase();
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   const token = chain?.stablecoins.find((item) => item.symbol === normalizedAsset);
