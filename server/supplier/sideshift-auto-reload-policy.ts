@@ -73,6 +73,43 @@ export function planSideShiftAutoReload(input: SideShiftAutoReloadPlanInput): Si
   return { eligible: true, requestedMyrMinor, requestedUsdt: (usdtCents / 100).toFixed(2) };
 }
 
+
+
+/**
+ * Plans a supplier top-up for a paid order even when the normal balance
+ * threshold has not been crossed. The normal policy caps, active-claim lock,
+ * cooldown and FX ceiling still apply. Partial funding is refused.
+ */
+export function planSideShiftAutoReloadForRequiredShortfall(
+  input: SideShiftAutoReloadPlanInput,
+  requiredTopupMinor: number,
+): SideShiftAutoReloadPlan {
+  if (!validMinor(requiredTopupMinor) || requiredTopupMinor <= 0
+    || !validMinor(input.currentBalanceMinor)) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+  const requiredTargetBig = BigInt(input.currentBalanceMinor) + BigInt(requiredTopupMinor);
+  if (requiredTargetBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_INVALID" };
+  }
+
+  const forcedMinimum = Math.max(input.policy.minimumBalanceMinor, input.currentBalanceMinor + 1);
+  const forcedTarget = Math.max(input.policy.targetBalanceMinor, Number(requiredTargetBig));
+  const plan = planSideShiftAutoReload({
+    ...input,
+    policy: {
+      ...input.policy,
+      minimumBalanceMinor: forcedMinimum,
+      targetBalanceMinor: forcedTarget,
+    },
+  });
+  if (!plan.eligible) return plan;
+  if (plan.requestedMyrMinor < requiredTopupMinor) {
+    return { eligible: false, reason: "ORDER_SHORTFALL_EXCEEDS_RELOAD_CAP" };
+  }
+  return plan;
+}
+
 export function isPublicIpAddress(value: string) {
   const ip = value.trim().toLowerCase();
   if (ip.includes(".")) {
