@@ -7,7 +7,7 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
+import { getNativeEvmFundingCapacity, getSupportedTurnkeyEvmAutomationAssets, getSupportedTurnkeyEvmNativeAutomationAssets, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
@@ -42,6 +42,41 @@ test("Turnkey EVM automation defaults to Base USDC and only expands to exact con
   assert.throws(() => getTurnkeyEvmAutomationAssets({
     SIDESHIFT_TURNKEY_EVM_ASSETS: "{not-json",
   }), /SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON/);
+});
+
+test("full supported EVM universe can be allow-listed exactly without changing the safe default", () => {
+  const stablecoins = getSupportedTurnkeyEvmAutomationAssets();
+  const nativeAssets = getSupportedTurnkeyEvmNativeAutomationAssets();
+
+  assert.equal(stablecoins.length, 14);
+  assert.equal(nativeAssets.length, 7);
+  assert.equal(new Set(stablecoins.map((asset) => `${asset.network}:${asset.assetSymbol}:${asset.tokenContractAddress}`)).size, 14);
+  assert.equal(new Set(nativeAssets.map((asset) => `${asset.network}:${asset.assetSymbol}`)).size, 7);
+
+  // A new deployment remains safe by default: only the original Base USDC source
+  // is enabled, and no native-coin transfer is enabled.
+  assert.deepEqual(getTurnkeyEvmAutomationAssets({}), [stablecoins.find((asset) => asset.network === "BASE" && asset.assetSymbol === "USDC")]);
+  assert.deepEqual(getTurnkeyEvmNativeAutomationAssets({}), []);
+
+  const configuredStablecoins = { SIDESHIFT_TURNKEY_EVM_ASSETS: JSON.stringify(stablecoins) };
+  const configuredNative = { SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify(nativeAssets) };
+  assert.deepEqual(getTurnkeyEvmAutomationAssets(configuredStablecoins), stablecoins);
+  assert.deepEqual(getTurnkeyEvmNativeAutomationAssets(configuredNative), nativeAssets);
+
+  for (const asset of stablecoins) {
+    assert.equal(
+      isTurnkeyEvmAssetAllowed(configuredStablecoins, asset.network, asset.assetSymbol, asset.tokenContractAddress),
+      true,
+      `stablecoin allowlist should include ${asset.network} ${asset.assetSymbol}`,
+    );
+  }
+  for (const asset of nativeAssets) {
+    assert.equal(
+      isTurnkeyEvmNativeAssetAllowed(configuredNative, asset.network, asset.assetSymbol),
+      true,
+      `native allowlist should include ${asset.network} ${asset.assetSymbol}`,
+    );
+  }
 });
 
 test("native EVM automation is separately allow-listed and BNB preflight reserves gas without broadcasting", async () => {
