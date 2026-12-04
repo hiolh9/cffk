@@ -6,6 +6,7 @@ on:
       - fix/accounting-ledger-completeness
       - payments/sideshift-moogold-topup
       - turnkey-safe-signing-preflight
+      - multi-chain-sideshift-auto-funding
   pull_request:
     branches:
       - main
