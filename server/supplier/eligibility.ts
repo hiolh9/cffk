@@ -193,6 +193,8 @@ export async function assertSupplierSkuOrderable(database: D1Database, productSk
             balanceMinor: connection.balance.amountMinor,
             reserveBalanceMinor: account.reserveBalanceMinor,
             totalCostMinor: purchaseCost.totalCostMinor,
+            accountCurrency: account.currency,
+            balanceCurrency: connection.balance.currency,
             policy: autoReloadPolicy ?? null,
           });
         }
