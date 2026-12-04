@@ -11,7 +11,7 @@ import { canAutoFundSideShift, getNativeEvmFundingCapacity, isTurnkeyEvmAssetAll
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
-import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall } from "./sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_RELOAD_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
@@ -110,7 +110,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
     now: now.getTime(),
     hasActiveClaim: activeClaim || Boolean(activeReload),
   };
-  let plan;
+  let plan: SideShiftAutoReloadPlan;
   if (requiredBalanceMinor !== undefined) {
     if (!Number.isSafeInteger(requiredBalanceMinor) || requiredBalanceMinor <= 0) {
       return { triggered: 0, skipped: "ORDER_REQUIRED_BALANCE_INVALID" };
