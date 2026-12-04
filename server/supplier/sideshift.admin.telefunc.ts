@@ -299,6 +299,17 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     : fx.rate;
   const reservedMyrMinor = Math.ceil(Number(amountUsdt) * budgetRate * 100);
   if (!Number.isSafeInteger(reservedMyrMinor) || reservedMyrMinor <= 0) appError("SIDESHIFT_MANUAL_RELOAD_AMOUNT_INVALID");
+  // Recover a worker/admin request that died before it created the reload row.
+  // This is safe only for the pre-order MANUAL_CREATING state with no reloadId.
+  await db.update(sideShiftAutoReloadClaim).set({
+    status: "FAILED",
+    errorCode: "MANUAL_RELOAD_CLAIM_STALE_WITHOUT_RELOAD",
+    updatedAt: now,
+  }).where(and(
+    eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
+    eq(sideShiftAutoReloadClaim.status, "MANUAL_CREATING"),
+    lt(sideShiftAutoReloadClaim.createdAt, new Date(now.getTime() - 10 * 60_000)),
+  ));
   const manualClaimId = "SSMC-" + crypto.randomUUID();
   const manualIdempotencyKey = "MANUAL:" + account.id + ":" + manualClaimId;
   const manualClaim = await database.prepare(`
