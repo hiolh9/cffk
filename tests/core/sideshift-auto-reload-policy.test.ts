@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { isPublicIpAddress, planSideShiftAutoReload, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES } from "../../server/supplier/sideshift-auto-reload";
 
 const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
@@ -51,4 +52,10 @@ test("accepts only public IPv4 and global-unicast IPv6 addresses for scheduled S
   assert.equal(isPublicIpAddress("192.168.1.10"), false);
   assert.equal(isPublicIpAddress("127.0.0.1"), false);
   assert.equal(isPublicIpAddress("fe80::1"), false);
+});
+
+test("an uncertain MooGold supplier submission remains an active reload lock", () => {
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("SUPPLIER_SUBMISSION_UNKNOWN"));
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("MANUAL_CREATING"));
+  assert.ok(ACTIVE_CLAIM_STATUSES.includes("BROADCAST_UNKNOWN"));
 });
