@@ -368,6 +368,12 @@ export async function reconcileSideShiftEvmWalletTransfer(
   const txHash = reload.walletTransferHash;
   const receipt = await rpc<RpcReceipt & { logs?: unknown } | null>(resolved.rpcUrl, "eth_getTransactionReceipt", [txHash]);
   if (!receipt) return { status: "PENDING" as const };
+  // Wait for the configured depth before treating either success or failure as final.
+  // This prevents a shallow failed receipt from permanently blocking a re-included tx.
+  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations)) {
+    return { status: "PENDING" as const };
+  }
   if (receipt.status !== "0x1") {
     await db.update(sideShiftSupplierReload).set({
       walletTransferStatus: "REVERTED",
@@ -375,12 +381,6 @@ export async function reconcileSideShiftEvmWalletTransfer(
       updatedAt: now,
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     return { status: "REVERTED" as const };
-  }
-  // Do not post the transfer or gas ledger entry until the outgoing payment
-  // has reached the same chain-specific confirmation depth as incoming payouts.
-  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
-  if (!hasSufficientEvmConfirmations(String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations)) {
-    return { status: "PENDING" as const };
   }
   if (
     !reload.depositTokenContractAddress
