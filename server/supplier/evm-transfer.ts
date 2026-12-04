@@ -438,6 +438,7 @@ export async function submitSideShiftEvmDeposit(
     eq(acctAccount.accountId, reload.depositAssetAccountId),
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
     eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
     eq(acctAccount.isActive, true),
   )).limit(1);
   if (!assetAccount || assetAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()) {
@@ -511,6 +512,8 @@ export async function submitSideShiftEvmDeposit(
   } else {
     const gasAccounts = await db.select().from(acctAccount).where(and(
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.assetSymbol, native.symbol),
       eq(acctAccount.network, chain.network),
       eq(acctAccount.isActive, true),
@@ -719,6 +722,7 @@ export async function reconcileSideShiftEvmWalletTransfer(
       eq(acctAccount.accountId, reload.depositAssetAccountId),
       eq(acctAccount.accountType, "DIGITAL_ASSET"),
       eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
       eq(acctAccount.isActive, true),
     )).limit(1);
     if (
