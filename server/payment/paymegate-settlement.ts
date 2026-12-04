@@ -72,7 +72,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
   },
   {
     network: "POLYGON", label: "Polygon", chainId: "0x89", minimumConfirmations: 128,
-    rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://1rpc.io/matic", "https://polygon.llamarpc.com"],
+    rpcUrls: ["https://polygon-bor-rpc.publicnode.com", "https://polygon.drpc.org", "https://1rpc.io/matic", "https://polygon.gateway.tenderly.co", "https://polygon.publicnode.com", "https://137.rpc.thirdweb.com"],
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
       { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", decimals: 6 },
