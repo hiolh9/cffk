@@ -1,5 +1,7 @@
 # Paymegate EVM → SideShift → MooGold setup
 
+本文的中文记账及日常操作说明：[`docs/zh-CN/accounting-and-operations-guide.md`](./zh-CN/accounting-and-operations-guide.md)。
+
 This integration is deliberately fail-closed. Creating a reload does not mean funds have been sent or that MooGold has credited its wallet. Keep automatic signing disabled until the wallet, Turnkey policy, limits, and reconciliation have been independently verified.
 
 ## 1. Required runtime secrets
