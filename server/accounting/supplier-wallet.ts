@@ -85,74 +85,13 @@ export async function recordPrepaymentTopup(
     throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REFERENCE_REQUIRED");
   }
   if (Number.isNaN(input.entryDate.getTime())) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_DATE_INVALID");
+
   const signed = -amount;
   const feeSigned = feeRaw === 0 ? 0 : -feeRaw;
   const fundedBy: PrepayFundedBy = input.fundedBy === "owner" ? "owner" : "company";
-  const glType = fundedBy === "owner" ? "Prepayment_Personal_Advance" : "Prepayment";
-  let bankAccountId: string | null = null;
-  if (fundedBy === "company") {
-    bankAccountId = input.bankAccountId?.trim() || null;
-    if (!bankAccountId) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_BANK_REQUIRED");
-    const [bank] = await db.select({
-      accountId: acctAccount.accountId,
-      accountType: acctAccount.accountType,
-      isActive: acctAccount.isActive,
-    }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
-    if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
-      throw new Error("SUPPLIER_PREPAYMENT_TOPUP_BANK_INVALID");
-    }
-  }
   const entryId = `GL-PREPAYMENT-${supplierKey}-${encodeURIComponent(invoiceRef.toLowerCase())}`;
   const feeEntryId = feeSigned !== 0 ? `${entryId}-FEE` : null;
   const now = new Date();
-  const [existing] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, entryId)).limit(1);
-  if (existing) {
-    const same = existing.type === glType
-      && Math.abs(Number(existing.amountMyr) - signed) < 0.005
-      && existing.description.includes(`[supplier:${supplierKey}]`)
-      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`);
-    const [existingFee] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
-    const expectedFeeType = fundedBy === "owner" ? "Expense_Personal_Advance" : "Expense";
-    const feeMatches = feeEntryId
-      ? Boolean(existingFee && existingFee.type === expectedFeeType && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
-      : !existingFee;
-    const bankLinkMatches = fundedBy === "owner"
-      ? !existing.bankAccountId
-      : (!existing.bankAccountId || existing.bankAccountId === bankAccountId)
-        && (!existingFee?.bankAccountId || existingFee.bankAccountId === bankAccountId);
-    if (!same || !feeMatches || !bankLinkMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
-
-    // Backfill the bank source on a matching legacy top-up when the original
-    // entry predates bank-account tracking. The operator must select the bank
-    // that actually funded the historical transaction.
-    let bankLinkedNow = false;
-    if (fundedBy === "company" && bankAccountId && !existing.bankAccountId) {
-      const nowLinked = new Date();
-      const statements = [
-        database.prepare(
-          "UPDATE acctGeneralLedger SET bankAccountId = ?, updatedAt = ? WHERE entryId = ? AND bankAccountId IS NULL",
-        ).bind(bankAccountId, nowLinked.getTime(), entryId),
-        ...(existingFee && !existingFee.bankAccountId ? [database.prepare(
-          "UPDATE acctGeneralLedger SET bankAccountId = ?, updatedAt = ? WHERE entryId = ? AND bankAccountId IS NULL",
-        ).bind(bankAccountId, nowLinked.getTime(), `${entryId}-FEE`)] : []),
-      ];
-      const linked = await database.batch(statements);
-      bankLinkedNow = (linked[0]?.meta?.changes ?? 0) === 1;
-    }
-    return {
-      entryId,
-      type: glType,
-      fundedBy,
-      bankAccountId,
-      amountMyr: signed,
-      feeEntryId,
-      processingFeeMyr: feeSigned,
-      bankOutflowMyr: fundedBy === "company" ? round2(amount + feeRaw) : 0,
-      ownerAdvanceIncreaseMyr: fundedBy === "owner" ? round2(amount + feeRaw) : 0,
-      bankLinkedNow,
-      alreadyRecorded: true as const,
-    };
-  }
   const channelTag = input.paymentChannel?.trim()
     ? ` [channel:${input.paymentChannel.trim().toLowerCase()}]`
     : "";
@@ -166,216 +105,237 @@ export async function recordPrepaymentTopup(
     ` [invoice-ref:${invoiceRef.toLowerCase()}]` +
     fundTag +
     channelTag;
+
+  // Owner-paid supplier top-ups use balanced journals. Legacy rows are
+  // upgraded in place on an idempotent retry so historic balances do not
+  // disappear when they move from the legacy GL roll-up to journal balances.
+  if (fundedBy === "owner") {
+    const prepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
+    const ownerCurrentAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+    const feeAccountId = feeRaw > 0 ? await ensureSystemAccount(database, "SYS-GATEWAY-FEE") : null;
+    const sourceId = `${supplierKey}:${invoiceRef.toLowerCase()}`;
+    const feeSourceId = `${sourceId}:fee`;
+    const [existing] = await db.select().from(acctGeneralLedger)
+      .where(eq(acctGeneralLedger.entryId, entryId)).limit(1);
+    const [existingFee] = feeEntryId
+      ? await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, feeEntryId)).limit(1)
+      : [undefined];
+
+    if (existing) {
+      const same = existing.type === "Prepayment_Personal_Advance"
+        && Math.abs(Number(existing.amountMyr) - signed) < 0.005
+        && existing.description.includes(`[supplier:${supplierKey}]`)
+        && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`)
+        && !existing.bankAccountId;
+      const feeMatches = feeEntryId
+        ? Boolean(existingFee
+          && existingFee.type === "Expense_Personal_Advance"
+          && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005
+          && !existingFee.bankAccountId)
+        : !existingFee;
+      if (!same || !feeMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
+    }
+
+    const ensureJournal = async (args: {
+      sourceType: string;
+      sourceId: string;
+      description: string;
+      debitAccountId: string;
+      debitAmount: number;
+      creditAccountId: string;
+      creditAmount: number;
+      ledgerEntryId: string;
+      ledgerType: string;
+      ledgerAmount: number;
+      ledgerDescription: string;
+      isTaxDeductible: number;
+    }) => {
+      const [journal] = await db.select({ entryId: acctJournalEntry.entryId })
+        .from(acctJournalEntry)
+        .where(and(
+          eq(acctJournalEntry.sourceType, args.sourceType),
+          eq(acctJournalEntry.sourceId, args.sourceId),
+        )).limit(1);
+      let journalEntryId = journal?.entryId ?? `JRN-${crypto.randomUUID()}`;
+      if (!journal) {
+        await database.batch([
+          database.prepare(
+            "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          ).bind(journalEntryId, input.entryDate.getTime(), args.sourceType, args.sourceId, args.description, now.getTime(), input.createdBy ?? null),
+          database.prepare(
+            "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
+          ).bind(journalEntryId, args.debitAccountId, args.debitAmount, args.description),
+          database.prepare(
+            "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
+          ).bind(journalEntryId, args.creditAccountId, args.creditAmount, args.description),
+        ]);
+      }
+      const lines = await db.select().from(acctJournalLine)
+        .where(eq(acctJournalLine.entryId, journalEntryId));
+      const debit = lines.find((line) => line.accountId === args.debitAccountId);
+      const credit = lines.find((line) => line.accountId === args.creditAccountId);
+      if (
+        lines.length !== 2 ||
+        !debit || !credit ||
+        Math.abs(Number(debit.debitMyr) - args.debitAmount) >= 0.005 ||
+        Number(debit.creditMyr) !== 0 ||
+        Math.abs(Number(credit.creditMyr) - args.creditAmount) >= 0.005 ||
+        Number(credit.debitMyr) !== 0
+      ) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_JOURNAL_CONFLICT");
+
+      const [ledgerRow] = await db.select({
+        journalEntryId: acctGeneralLedger.journalEntryId,
+      }).from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, args.ledgerEntryId)).limit(1);
+      if (ledgerRow && ledgerRow.journalEntryId && ledgerRow.journalEntryId !== journalEntryId) {
+        throw new Error("SUPPLIER_PREPAYMENT_TOPUP_JOURNAL_LINK_CONFLICT");
+      }
+      if (!ledgerRow) {
+        await database.prepare(
+          "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+        ).bind(
+          args.ledgerEntryId, input.entryDate.getTime(), args.ledgerType, args.ledgerDescription,
+          journalEntryId, args.ledgerAmount, args.isTaxDeductible, now.getTime(),
+          input.createdBy ?? null, now.getTime(),
+        ).run();
+      } else if (!ledgerRow.journalEntryId) {
+        await database.prepare(
+          "UPDATE acctGeneralLedger SET journalEntryId = ?, updatedAt = ? WHERE entryId = ? AND journalEntryId IS NULL",
+        ).bind(journalEntryId, now.getTime(), args.ledgerEntryId).run();
+      }
+      return journalEntryId;
+    };
+
+    const journalEntryId = await ensureJournal({
+      sourceType: "OWNER_FUNDED_SUPPLIER_TOPUP",
+      sourceId,
+      description: `Owner-funded supplier prepayment — ${supplierKey} / ${invoiceRef}`,
+      debitAccountId: prepaidAccountId,
+      debitAmount: amount,
+      creditAccountId: ownerCurrentAccountId,
+      creditAmount: amount,
+      ledgerEntryId: entryId,
+      ledgerType: "Prepayment_Personal_Advance",
+      ledgerAmount: signed,
+      ledgerDescription: desc,
+      isTaxDeductible: 0,
+    });
+
+    let feeJournalEntryId: string | null = null;
+    if (feeRaw > 0 && feeAccountId && feeEntryId) {
+      feeJournalEntryId = await ensureJournal({
+        sourceType: "OWNER_FUNDED_SUPPLIER_TOPUP_FEE",
+        sourceId: feeSourceId,
+        description: `Owner-funded supplier top-up fee — ${supplierKey} / ${invoiceRef}`,
+        debitAccountId: feeAccountId,
+        debitAmount: feeRaw,
+        creditAccountId: ownerCurrentAccountId,
+        creditAmount: feeRaw,
+        ledgerEntryId: feeEntryId,
+        ledgerType: "Expense_Personal_Advance",
+        ledgerAmount: feeSigned,
+        ledgerDescription: (
+          `Top-up processing fee Invoice ${invoiceRef} [supplier:${supplierKey}] [Topup_Processing_Fee]` +
+          fundTag + channelTag
+        ).slice(0, 500),
+        isTaxDeductible: 1,
+      });
+    }
+
+    return {
+      entryId,
+      type: "Prepayment_Personal_Advance" as const,
+      fundedBy,
+      bankAccountId: null,
+      amountMyr: signed,
+      feeEntryId,
+      processingFeeMyr: feeSigned,
+      journalEntryId,
+      feeJournalEntryId,
+      bankOutflowMyr: 0,
+      ownerAdvanceIncreaseMyr: round2(amount + feeRaw),
+      alreadyRecorded: Boolean(existing),
+    };
+  }
+
+  let bankAccountId = input.bankAccountId?.trim() || null;
+  if (!bankAccountId) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_BANK_REQUIRED");
+  const [bank] = await db.select({
+    accountId: acctAccount.accountId,
+    accountType: acctAccount.accountType,
+    isActive: acctAccount.isActive,
+  }).from(acctAccount).where(eq(acctAccount.accountId, bankAccountId)).limit(1);
+  if (!bank || bank.accountType !== "BANK" || !bank.isActive) {
+    throw new Error("SUPPLIER_PREPAYMENT_TOPUP_BANK_INVALID");
+  }
+
+  const [existing] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, entryId)).limit(1);
+  if (existing) {
+    const same = existing.type === "Prepayment"
+      && Math.abs(Number(existing.amountMyr) - signed) < 0.005
+      && existing.description.includes(`[supplier:${supplierKey}]`)
+      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`);
+    const [existingFee] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
+    const feeMatches = feeEntryId
+      ? Boolean(existingFee && existingFee.type === "Expense" && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
+      : !existingFee;
+    const bankLinkMatches = (!existing.bankAccountId || existing.bankAccountId === bankAccountId)
+      && (!existingFee?.bankAccountId || existingFee.bankAccountId === bankAccountId);
+    if (!same || !feeMatches || !bankLinkMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
+    let bankLinkedNow = false;
+    if (!existing.bankAccountId) {
+      const linked = await database.batch([
+        database.prepare("UPDATE acctGeneralLedger SET bankAccountId = ?, updatedAt = ? WHERE entryId = ? AND bankAccountId IS NULL")
+          .bind(bankAccountId, now.getTime(), entryId),
+        ...(existingFee && !existingFee.bankAccountId ? [database.prepare(
+          "UPDATE acctGeneralLedger SET bankAccountId = ?, updatedAt = ? WHERE entryId = ? AND bankAccountId IS NULL",
+        ).bind(bankAccountId, now.getTime(), `${entryId}-FEE`)] : []),
+      ]);
+      bankLinkedNow = (linked[0]?.meta?.changes ?? 0) === 1;
+    }
+    return {
+      entryId,
+      type: "Prepayment" as const,
+      fundedBy,
+      bankAccountId,
+      amountMyr: signed,
+      feeEntryId,
+      processingFeeMyr: feeSigned,
+      bankOutflowMyr: round2(amount + feeRaw),
+      ownerAdvanceIncreaseMyr: 0,
+      bankLinkedNow,
+      alreadyRecorded: true as const,
+    };
+  }
+
   const statements = [
     database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, NULL, ?, 0, ?, ?, ?)",
-    ).bind(
-      entryId,
-      input.entryDate.getTime(),
-      glType,
-      desc.slice(0, 500),
-      bankAccountId,
-      signed,
-      now.getTime(),
-      input.createdBy ?? null,
-      now.getTime(),
-    ),
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Prepayment', ?, ?, NULL, ?, 0, ?, ?, ?)",
+    ).bind(entryId, input.entryDate.getTime(), desc.slice(0, 500), bankAccountId, signed, now.getTime(), input.createdBy ?? null, now.getTime()),
     ...(feeSigned !== 0 && feeEntryId ? [database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, ?)",
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense', ?, ?, NULL, ?, 1, ?, ?, ?)",
     ).bind(
       feeEntryId,
       input.entryDate.getTime(),
-      fundedBy === "owner" ? "Expense_Personal_Advance" : "Expense",
       (
         `Top-up processing fee Invoice ${invoiceRef}` +
-        ` [supplier:${supplierKey}]` +
-        ` [Topup_Processing_Fee]` +
-        fundTag +
-        channelTag
+        ` [supplier:${supplierKey}] [Topup_Processing_Fee]` +
+        fundTag + channelTag
       ).slice(0, 500),
-      bankAccountId,
-      feeSigned,
-      now.getTime(),
-      input.createdBy ?? null,
-      now.getTime(),
+      bankAccountId, feeSigned, now.getTime(), input.createdBy ?? null, now.getTime(),
     )] : []),
   ];
   await database.batch(statements);
   return {
     entryId,
-    type: glType,
+    type: "Prepayment" as const,
     fundedBy,
     bankAccountId,
     amountMyr: signed,
     feeEntryId,
     processingFeeMyr: feeSigned,
     alreadyRecorded: false as const,
-    bankOutflowMyr: fundedBy === "company" ? round2(Math.abs(signed) + Math.abs(feeSigned)) : 0,
-    ownerAdvanceIncreaseMyr: fundedBy === "owner" ? round2(Math.abs(signed) + Math.abs(feeSigned)) : 0,
-  };
-}
-
-/**
- * Supplier refund / credit back into the prepaid wallet (not into company bank).
- * Never hits P&L. Increases wallet closing balance.
- */
-
-/**
- * Record a supplier wallet top-up paid from business funds previously
- * transferred to the proprietor's personal account.
- *
- * This remains an ordinary Prepayment asset movement. The journal debits
- * Supplier Prepaid and credits Owner Clearing. Any processing fee is a
- * separate expense paid from the same clearing balance.
- */
-export async function recordPrepaymentTopupFromOwnerClearing(
-  database: D1Database,
-  input: {
-    entryDate: Date;
-    amountMyr: number;
-    invoiceRef: string;
-    supplierKey: string;
-    description?: string;
-    processingFeeMyr?: number;
-    paymentChannel?: string;
-    createdBy?: string | null;
-  },
-) {
-  const amount = round2(Number(input.amountMyr));
-  const fee = round2(Number(input.processingFeeMyr) || 0);
-  const supplierKey = input.supplierKey.trim().toLowerCase();
-  const invoiceRef = input.invoiceRef.trim();
-  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(fee) || fee < 0) {
-    throw new Error("OWNER_CLEARING_TOPUP_AMOUNT_INVALID");
-  }
-  if (!supplierKey || !invoiceRef || invoiceRef.length > 160) {
-    throw new Error("OWNER_CLEARING_TOPUP_REFERENCE_REQUIRED");
-  }
-  if (Number.isNaN(input.entryDate.getTime())) throw new Error("OWNER_CLEARING_TOPUP_DATE_INVALID");
-
-  const db = createDrizzleDb(database);
-  const clearingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
-  const prepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
-  const feeAccountId = fee > 0 ? await ensureSystemAccount(database, "SYS-GATEWAY-FEE") : null;
-  const sourceId = supplierKey + ":" + invoiceRef.toLowerCase();
-  const [existing] = await db.select({ entryId: acctJournalEntry.entryId })
-    .from(acctJournalEntry)
-    .where(and(
-      eq(acctJournalEntry.sourceType, "OWNER_CLEARING_SUPPLIER_TOPUP"),
-      eq(acctJournalEntry.sourceId, sourceId),
-    )).limit(1);
-
-  if (existing) {
-    const lines = await db.select().from(acctJournalLine)
-      .where(eq(acctJournalLine.entryId, existing.entryId));
-    const prepaidLine = lines.find((line) => line.accountId === prepaidAccountId);
-    const clearingLine = lines.find((line) => line.accountId === clearingAccountId);
-    const feeLine = feeAccountId ? lines.find((line) => line.accountId === feeAccountId) : null;
-    const matches = Boolean(
-      prepaidLine && clearingLine &&
-      Math.abs(Number(prepaidLine.debitMyr) - amount) < 0.009 &&
-      Number(prepaidLine.creditMyr) === 0 &&
-      Math.abs(Number(clearingLine.creditMyr) - round2(amount + fee)) < 0.009 &&
-      Number(clearingLine.debitMyr) === 0 &&
-      (fee === 0
-        ? !lines.some((line) => line.accountId === "SYS-GATEWAY-FEE" && Number(line.debitMyr) > 0)
-        : feeLine && Math.abs(Number(feeLine.debitMyr) - fee) < 0.009 && Number(feeLine.creditMyr) === 0)
-    );
-    if (!matches) throw new Error("OWNER_CLEARING_TOPUP_REFERENCE_REUSED");
-    const [glRow] = await db.select({ entryId: acctGeneralLedger.entryId })
-      .from(acctGeneralLedger)
-      .where(and(
-        eq(acctGeneralLedger.journalEntryId, existing.entryId),
-        eq(acctGeneralLedger.type, "Prepayment"),
-      )).limit(1);
-    if (!glRow) throw new Error("OWNER_CLEARING_TOPUP_INCOMPLETE");
-    return {
-      entryId: glRow.entryId,
-      journalEntryId: existing.entryId,
-      type: "Prepayment" as const,
-      fundedBy: "owner-clearing" as const,
-      amountMyr: -amount,
-      feeEntryId: null,
-      processingFeeMyr: -fee,
-      ownerClearingUsedMyr: round2(amount + fee),
-      alreadyRecorded: true,
-    };
-  }
-
-  // Include activity dated on the selected top-up date when checking the
-  // clearing balance, so a back-dated top-up cannot use a later transfer.
-  const accounts = await listAccountingAccounts(database, new Date(input.entryDate.getTime() + 1));
-  const available = round2(Number(accounts.find((account) => account.accountId === clearingAccountId)?.balanceMyr ?? 0));
-  const clearingUsed = round2(amount + fee);
-  if (clearingUsed > available + 0.009) {
-    throw new Error("OWNER_CLEARING_INSUFFICIENT_FUNDS");
-  }
-
-  const entryId = "GL-" + crypto.randomUUID();
-  const feeEntryId = fee > 0 ? "GL-" + crypto.randomUUID() : null;
-  const journalEntryId = "JRN-" + crypto.randomUUID();
-  const now = new Date();
-  const channelTag = input.paymentChannel?.trim()
-    ? " [channel:" + input.paymentChannel.trim().toLowerCase() + "]"
-    : "";
-  const description = (
-    (input.description?.trim() || "Supplier prepayment top-up Invoice " + invoiceRef) +
-    " [supplier:" + supplierKey + "] [funded:owner-clearing]" +
-    channelTag
-  ).slice(0, 500);
-  const feeDescription = (
-    "Top-up processing fee Invoice " + invoiceRef +
-    " [supplier:" + supplierKey + "] [Topup_Processing_Fee] [funded:owner-clearing]" +
-    channelTag
-  ).slice(0, 500);
-
-  const statements: D1PreparedStatement[] = [
-    database.prepare(
-      "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(
-      journalEntryId,
-      input.entryDate.getTime(),
-      "OWNER_CLEARING_SUPPLIER_TOPUP",
-      sourceId,
-      "Supplier prepayment from owner clearing — " + supplierKey + " / " + invoiceRef,
-      now.getTime(),
-      input.createdBy ?? null,
-    ),
-    database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-    ).bind(journalEntryId, prepaidAccountId, amount, "Supplier wallet top-up " + invoiceRef),
-  ];
-  if (fee > 0 && feeAccountId) {
-    statements.push(database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-    ).bind(journalEntryId, feeAccountId, fee, "Top-up payment processing fee " + invoiceRef));
-  }
-  statements.push(
-    database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
-    ).bind(journalEntryId, clearingAccountId, clearingUsed, "Clear business funds paid through proprietor's personal account"),
-    database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Prepayment', ?, NULL, ?, ?, 0, ?, ?, ?)",
-    ).bind(entryId, input.entryDate.getTime(), description, journalEntryId, -amount, now.getTime(), input.createdBy ?? null, now.getTime()),
-  );
-  if (fee > 0 && feeEntryId) {
-    statements.push(database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, bankAccountId, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, 'Expense', ?, NULL, NULL, ?, 1, ?, ?, ?)",
-    ).bind(feeEntryId, input.entryDate.getTime(), feeDescription, -fee, now.getTime(), input.createdBy ?? null, now.getTime()));
-  }
-  await database.batch(statements);
-
-  return {
-    entryId,
-    journalEntryId,
-    type: "Prepayment" as const,
-    fundedBy: "owner-clearing" as const,
-    amountMyr: -amount,
-    feeEntryId,
-    processingFeeMyr: -fee,
-    ownerClearingUsedMyr: clearingUsed,
-    ownerClearingBalanceMyr: round2(available - clearingUsed),
-    alreadyRecorded: false,
+    bankOutflowMyr: round2(amount + feeRaw),
+    ownerAdvanceIncreaseMyr: 0,
   };
 }
 
