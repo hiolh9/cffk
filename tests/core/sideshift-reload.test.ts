@@ -34,3 +34,14 @@ test("SideShift never auto-retries a transfer that may already have been signed,
   assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() + 30_000) }, now), false);
   assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() - 1) }, now), false);
 });
+
+
+import { isMooGoldReloadBalanceDeltaAcceptable } from "../../server/supplier/sideshift-credit";
+
+test("MooGold automatic credit reconciliation accepts only a positive delta within a conservative quote tolerance", () => {
+  assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 398), true);
+  assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 420), true);
+  assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 430), false);
+  assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 0), false);
+  assert.equal(isMooGoldReloadBalanceDeltaAcceptable(0, 400), false);
+});
