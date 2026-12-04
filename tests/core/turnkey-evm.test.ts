@@ -207,6 +207,72 @@ test("generic Turnkey preflight normalizes a SideShift lowercase BSC network and
   }
 });
 
+test("SideShift AVAX network alias resolves to Avalanche C-Chain for native preflight", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const prefix = (publicKey[64]! & 1) === 1 ? "03" : "02";
+  const compressed = prefix + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const privateHex = base64UrlToHex(privateJwk.d!);
+  const calls: string[] = [];
+  let signRequest: Record<string, unknown> | null = null;
+  const runtime = {
+    PAYMEGATE_EVM_PAYOUT_ADDRESS: wallet,
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: privateHex,
+    TURNKEY_ORGANIZATION_ID: "org-avax-preflight",
+    TURNKEY_SIGN_WITH: wallet,
+    PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ AVALANCHE: "https://avax.test" }),
+    SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
+      { network: "AVAX", assetSymbol: "AVAX" },
+    ]),
+  };
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    if (url === "https://avax.test") {
+      const payload = JSON.parse(String(init?.body)) as { method: string };
+      calls.push(payload.method);
+      const results: Record<string, string> = {
+        eth_chainId: "0xa86a",
+        eth_getTransactionCount: "0x2",
+        eth_gasPrice: "0x3b9aca00",
+        eth_estimateGas: "0x5208",
+      };
+      assert.ok(Object.prototype.hasOwnProperty.call(results, payload.method), `unexpected Avalanche RPC method: ${payload.method}`);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: results[payload.method] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    signRequest = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({
+      activity: {
+        id: "avax-preflight-activity",
+        status: "ACTIVITY_STATUS_COMPLETED",
+        result: { signTransactionResult: { signedTransaction: "f86c018504a817c800825208943333333333333333333333333333333333333333808025a0" + "1".repeat(64) + "a0" + "2".repeat(64) } },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const result = await testTurnkeyEvmAssetSigner(runtime, "avax", "avax");
+    assert.equal(result.network, "AVALANCHE");
+    assert.equal(result.chainId, 43114);
+    assert.equal(result.asset, "AVAX");
+    assert.equal(result.tokenContractAddress, null);
+    assert.equal(result.broadcast, false);
+    assert.ok(calls.includes("eth_chainId"));
+    const parameters = signRequest?.parameters as Record<string, unknown>;
+    const unsigned = String(parameters.unsignedTransaction);
+    assert.ok(unsigned.toLowerCase().includes(wallet.slice(2).toLowerCase()));
+    assert.ok(unsigned.endsWith("82a86a8080"), "Avalanche preflight must use chain ID 43114");
+    assert.equal(calls.includes("eth_sendRawTransaction"), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
   assert.equal(
     encodeErc20TransferCalldata(recipient, 1_234_567n),
