@@ -7,7 +7,7 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
+import { getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
@@ -271,6 +271,40 @@ test("SideShift AVAX network alias resolves to Avalanche C-Chain for native pref
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("native EVM transfer matching requires exact tx hash, sender, recipient, value and empty calldata", () => {
+  const hash = "0x" + "a".repeat(64);
+  const amount = 1_000_000_000_000_000_000n;
+  const valid = {
+    hash,
+    from: wallet,
+    to: recipient,
+    value: "0xde0b6b3a7640000",
+    input: "0x",
+  };
+  assert.equal(matchesNativeEvmTransfer(valid, hash, wallet, recipient, amount), true);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, from: recipient }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, to: wallet }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, value: "0x1" }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, input: "0x1234" }, hash, wallet, recipient, amount), false);
+  assert.equal(matchesNativeEvmTransfer({ ...valid, hash: "0x" + "b".repeat(64) }, hash, wallet, recipient, amount), false);
+});
+
+test("EIP-155 native transfer builder encodes exact native value and no calldata", () => {
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce: 7n,
+    gasPrice: 1_000_000_000n,
+    gasLimit: 31_500n,
+    to: recipient,
+    value: 1_000_000_000_000_000_000n,
+    data: "0x",
+    chainId: 56n,
+  });
+  assert.match(unsigned, /^0x[0-9a-f]+$/);
+  assert.ok(unsigned.toLowerCase().includes(recipient.slice(2).toLowerCase()));
+  assert.ok(unsigned.toLowerCase().includes("0de0b6b3a7640000"));
+  assert.ok(unsigned.endsWith("388080"), "native transaction must be encoded for BSC chain ID 56");
 });
 
 test("Turnkey transaction builder creates the ERC-20 transfer selector with the exact SideShift recipient and amount", () => {
