@@ -4,7 +4,9 @@
   "compatibility_date": "2026-08-04",
   "main": "vike:server-entry",
   "vars": {
-    "TURNSTILE_SITE_KEY": "0x4AAAAAAGQOIFkFNgAlU78O"
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGQOIFkFNgAlU78O",
+    "TURNKEY_ORGANIZATION_ID": "215b2d62-6da4-47c8-84d0-2d6748c8ac8f",
+    "TURNKEY_SIGN_WITH": "0x708Ace035dC55e2558AfF6C99f49BA68FF235747"
   },
   "send_email": [
     {
