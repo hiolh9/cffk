@@ -79,7 +79,7 @@ export async function createDigitalAssetAccount(
 ) {
   const accountName = input.accountName.trim();
   const providerKey = input.providerKey.trim().toUpperCase();
-  const custodianKey = String(input.custodianKey ?? (providerKey === "PAYMEGATE" ? "TURNKEY" : providerKey)).trim().toUpperCase();
+  const custodianKey = String(input.custodianKey ?? "").trim().toUpperCase() || (providerKey === "PAYMEGATE" ? "TURNKEY" : providerKey);
   const assetSymbol = validateSymbol(input.assetSymbol);
   const network = validateNetwork(input.network);
   const walletAddress = input.walletAddress?.trim() || null;
