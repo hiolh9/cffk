@@ -123,7 +123,7 @@
       <div class="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 class="text-base font-semibold">4. SideShift 跨链直充 MooGold</h2>
-          <p class="mt-1 text-xs text-muted-foreground">系统会比较已由 Paymegate 入账的白名单 USDC/USDT 资产、SideShift 实时报价与账面余额，自动选择来源数量最低的可用固定汇率路线，最终结算到 MooGold 动态 USDT-TRC20 地址。也可手动指定来源资产。</p>
+          <p class="mt-1 text-xs text-muted-foreground">系统会比较已入账的白名单 USDC/USDT 资产与 SideShift 固定报价。Turnkey 自动签名仅支持 Base USDC；若选中其他网络或 USDT，订单会保留为 MetaMask 手动转账。最终均结算到 MooGold 动态 USDT-TRC20 地址。</p>
         </div>
         <Button size="sm" variant="outline" :disabled="sideShiftLoading" @click="loadSideShiftReloads">刷新状态</Button>
       </div>
@@ -131,9 +131,19 @@
         SideShift 尚未配置。需要在 Cloudflare Worker Secrets 设置 API 凭证、Affiliate ID，以及 Paymegate MetaMask EVM 收款地址。当前不会创建实际交易。
       </div>
       <div class="rounded-lg bg-muted/30 p-3 text-xs">
-        <p class="font-semibold">Turnkey 安全签名器配置完成且明确启用后，系统可自动发送白名单 USDC/USDT。若创建订单时尚未配置，订单会先保留为待人工处理；之后完成签名器配置，系统会定时重试仍在有效期内、且从未签名或广播的订单。若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
+        <p class="font-semibold">自动签名目前只允许 Base 主网 USDC 的 ERC-20 transfer。其他网络或 USDT 路线仍可用于手动 MetaMask 转账，不会通过 Turnkey 自动发送。若创建订单时签名器未启用，订单会保留为待人工处理；若签名结果不明或已有交易 Hash，系统绝不会自动重签，必须先核对原交易。自动报价只比较 SideShift 当前支持的固定汇率路线，不会选用浮动汇率。</p>
         <p class="mt-1">系统会独立核验网络、合约、收款地址和精确金额，并记录实际 Gas 费用。固定报价约 15 分钟失效；钱包必须有对应网络原生 Gas，且账本需要有同一收款地址、同一网络的原生币资产账户与余额记录。若 Gas 是你手动转入的，请先在账本登记期初资产。不要向 MooGold 地址直接发送来源 EVM 资产。</p>
         <p class="mt-1 text-muted-foreground">自动签名须先在 Turnkey 中导入/托管专用钱包，并为签名 API 身份设置交易策略：限制指定钱包、EVM 网络、白名单代币合约及 ERC-20 transfer 调用。仅在策略验证完成后才启用自动转账；不要把助记词或钱包私钥放入 Worker Secrets。</p>
+      </div>
+      <div class="rounded-lg border p-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="space-y-1">
+          <p class="text-sm font-semibold">Turnkey Base USDC 签名器自检</p>
+          <p class="text-xs text-muted-foreground">请求 Turnkey 签署一笔 0 数量、转给同一钱包的 USDC 测试交易；不会广播或保存签名内容，因此不会发生链上转账或 Gas 扣费。此检查会在 Turnkey 中产生一条签名 Activity。</p>
+          <p v-if="turnkeySignerTestAt" class="text-xs" :class="turnkeySignerTestOk ? 'text-emerald-600' : 'text-destructive'">{{ turnkeySignerTestOk ? "最近一次签名成功（未广播）" : "最近一次签名测试失败" }} · {{ turnkeySignerTestAt }}</p>
+        </div>
+        <Button size="sm" variant="outline" :disabled="turnkeySignerTesting" @click="testTurnkeySigner">
+          {{ turnkeySignerTesting ? "签名测试中..." : "测试 Turnkey 签名" }}
+        </Button>
       </div>
       <div class="rounded-lg border p-3 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -154,7 +164,7 @@
           <div class="grid gap-1"><label class="text-xs font-medium">冷却时间 (分钟)</label><Input v-model.number="autoReloadPolicy.cooldownMinutes" type="number" min="1" step="1" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">MYR / USDT 汇率上限</label><Input v-model.number="autoReloadPolicy.maximumUsdtMyrRate" type="number" min="0.01" step="0.01" placeholder="例如 4.80" /></div>
         </div>
-        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。启用前必须配置 Turnkey 自动签名、SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址由 Worker 校验而非 Turnkey 静态白名单独立限制；缺少任一条件、存在多个启用的 MooGold 账户或没有足够 EVM 稳定币/Gas 时不会自动创建充值订单。</p>
+        <p class="text-xs text-muted-foreground">汇率上限必须高于当前 BNM USD/MYR 汇率。系统按此上限向下取整 USDT 数量，宁可略低于目标，也不会因汇率变化突破已批准的 MYR 单笔/每日预算。自动签名仅限 Base USDC；启用自动补充前还必须配置 SIDESHIFT_AUTOMATION_USER_IP、SIDESHIFT_AUTO_MAX_GAS_FEE_MYR，并明确接受动态 SideShift 收款地址和数量由 Worker 后端核验，而非 Turnkey 静态白名单独立限制。缺少任一条件、存在多个启用的 MooGold 账户或没有足够 Base USDC / Base ETH 时不会创建自动充值。</p>
         <p class="text-xs text-muted-foreground">每笔 TRON 到账会自动记供应商预付款；由于 MooGold API 没有单笔充值回执，管理员仍须核对 MooGold 账户历史并确认可见 MYR 余额同步，系统才会允许下一笔自动补充。</p>
         <div v-if="unknownSupplierSubmissions.length" class="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-2">
           <p class="text-sm font-semibold text-amber-700">有 {{ unknownSupplierSubmissions.length }} 笔 MooGold 请求结果不确定，自动及手动充值已被安全锁定。</p>
@@ -296,7 +306,7 @@ import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyBaseUsdcSigner } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -323,6 +333,9 @@ const sideShiftConfigured = ref(false);
 const sideShiftLoading = ref(false), sideShiftCreating = ref(false);
 const sideShiftConfirmingId = ref("");
 const sideShiftPolicySaving = ref(false);
+const turnkeySignerTesting = ref(false);
+const turnkeySignerTestAt = ref("");
+const turnkeySignerTestOk = ref(false);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
 type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; requestedUsdt: string; createdAt: string; errorCode: string | null };
 const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
@@ -408,6 +421,24 @@ async function resolveUnknownSupplierSubmission(claimId: string) {
     await loadSideShiftReloads();
   } catch (e) {
     toast.error(userErrorMessage(e, "解除不确定充值锁失败"));
+  }
+}
+
+async function testTurnkeySigner() {
+  if (!window.confirm("将请求 Turnkey 签署一笔零数量 Base USDC 自转测试交易。不会广播，也不会转出资产或消耗链上 Gas；Turnkey 会新增一条签名 Activity。是否继续？")) return;
+  turnkeySignerTesting.value = true;
+  try {
+    const result = await runTelefunc(() => onTestTurnkeyBaseUsdcSigner());
+    turnkeySignerTestOk.value = result.status === "SIGNED_NOT_BROADCAST" && result.broadcast === false;
+    turnkeySignerTestAt.value = new Date(result.testedAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
+    if (!turnkeySignerTestOk.value) throw new Error("TURNKEY_PREFLIGHT_RESULT_INVALID");
+    toast.success("Turnkey 签名成功；测试交易没有广播，自动转账仍保持关闭");
+  } catch (e) {
+    turnkeySignerTestOk.value = false;
+    turnkeySignerTestAt.value = new Date().toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" });
+    toast.error(userErrorMessage(e, "Turnkey 签名测试失败；自动转账没有开启"));
+  } finally {
+    turnkeySignerTesting.value = false;
   }
 }
 
