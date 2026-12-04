@@ -192,7 +192,7 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   ).run();
   if ((claim.meta?.changes ?? 0) !== 1) return { triggered: 0, skipped: "AUTO_RELOAD_BUDGET_OR_IDEMPOTENCY_CLAIMED" };
 
-  let reloadId = "SSR-" + crypto.randomUUID();
+  const reloadId = "SSR-" + crypto.randomUUID();
   let moogoldOrderId: string | null = null;
   let moogoldReload: { orderId: string; paymentAddress: string; amount: string; walletCurrency: string; requestedAmount: string } | null = null;
   try {
