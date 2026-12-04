@@ -163,7 +163,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
   if (!raw) return DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS.map((item) => ({ ...item }));
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON"); }
-  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 14) {
+  if (!Array.isArray(parsed) || parsed.length > 14) {
     throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
   }
   const seen = new Set<string>();
@@ -218,7 +218,7 @@ export function getTurnkeyEvmNativeAutomationAssets(runtime: Record<string, unkn
   if (!raw) return [];
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID_JSON"); }
-  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 7) {
+  if (!Array.isArray(parsed) || parsed.length > 7) {
     throw new Error("SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS_INVALID");
   }
   const seen = new Set<string>();
