@@ -38,7 +38,7 @@ EVM payout receipts are not booked immediately after inclusion in a block. The r
 
 ## 3. Optional Turnkey signing — keep disabled until independently secured
 
-Automatic signing is OFF unless `SIDESHIFT_AUTO_TRANSFER_ENABLED=true`, `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`, a valid Turnkey signer is present, and the operator accepts that dynamic SideShift recipients are verified by Worker code rather than a static Turnkey destination allowlist.
+Automatic signing is OFF unless `SIDESHIFT_AUTO_TRANSFER_ENABLED=true`, `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`, a valid Turnkey signer is present, and the operator accepts that dynamic SideShift recipients are verified by Worker code rather than a static Turnkey destination allowlist. The Worker supports allow-listed USDC/USDT ERC-20 source assets on the seven Paymegate EVM networks; it does not automatically send native ETH/BNB/POL/AVAX in this release.
 
 Turnkey secrets:
 
@@ -47,14 +47,23 @@ Turnkey secrets:
 - `TURNKEY_ORGANIZATION_ID`: Turnkey organization ID.
 - `TURNKEY_SIGN_WITH`: exact wallet address to sign with; it must equal `PAYMEGATE_EVM_PAYOUT_ADDRESS`.
 - `TURNKEY_API_URL`: optional HTTPS API origin; defaults to `https://api.turnkey.com`.
+- `SIDESHIFT_TURNKEY_EVM_ASSETS`: JSON array of exact EVM stablecoin sources that the Worker is allowed to quote and sign. Each entry has `network`, `assetSymbol` and `tokenContractAddress`. If omitted, the backward-compatible default is Base USDC only. Example to add Ethereum USDT and BSC USDT after creating and testing their Turnkey policies:
+```json
+[
+  { "network": "BASE", "assetSymbol": "USDC", "tokenContractAddress": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
+  { "network": "ETHEREUM", "assetSymbol": "USDT", "tokenContractAddress": "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+  { "network": "BSC", "assetSymbol": "USDT", "tokenContractAddress": "0x55d398326f99059ff775485246999027b3197955" }
+]
+```
+  Do not add an entry until its exact chain/token policy is Active in Turnkey and the no-broadcast preflight succeeds for that pair. The Worker validates the contract against the hard-coded Paymegate asset registry and current chain ID. The maximum list size is 14 stablecoins (USDC/USDT across seven networks).
 
-Before enabling, create a dedicated Turnkey wallet and restricted API identity. Configure Turnkey policies to restrict the API user, wallet account, chain, token contract and ERC-20 transfer selector. For the current Sparkpay policy, that means Base mainnet (chain ID 8453), the Base USDC contract, and the ERC-20 `transfer` method only. Turnkey's policy language does not expose the ERC-20 recipient or transfer quantity as first-class decoded fields, so it cannot independently enforce a per-transfer token amount or a dynamic recipient allowlist. The Worker therefore verifies the exact recipient and amount against the live SideShift fixed-shift details, and separately enforces the configured single/daily MYR reload budgets and gas ceiling before signing. The acknowledgement flag explicitly accepts this Worker-level trust boundary and does not create, inspect, or enforce Turnkey policies. If you require Turnkey itself to independently whitelist every destination, keep automatic signing disabled and use manual wallet transfer. Never place a MetaMask seed phrase or private key in Worker secrets.
+Before enabling, create a dedicated Turnkey wallet and restricted API identity. Configure a matching Turnkey policy for each network/token pair you intend to automate. Each policy must be restricted to the exact API identity, signing wallet, EVM chain ID, token contract and ERC-20 `transfer` selector. The Worker allowlist does not create or inspect Turnkey policies; adding an asset to the Worker list before its matching Turnkey policy exists must fail safely at signing time. Turnkey's policy language does not expose the ERC-20 recipient or transfer quantity as first-class decoded fields, so it cannot independently enforce a per-transfer token amount or a dynamic recipient allowlist. The Worker therefore verifies the exact recipient and amount against the live SideShift fixed-shift details, and separately enforces the configured single/daily MYR reload budgets and gas ceiling before signing. The acknowledgement flag explicitly accepts this Worker-level trust boundary and does not create, inspect, or enforce Turnkey policies. If you require Turnkey itself to independently whitelist every destination, keep automatic signing disabled and use manual wallet transfer. Never place a MetaMask seed phrase or private key in Worker secrets.
 
 Additional guard:
 
-- `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` must be configured to a conservative positive MYR ceiling. The implementation rejects an estimated/actual gas fee above this limit.
-- Automatic signing is restricted to Base USDC ERC-20 transfers only, matching the current Turnkey policy. Other networks/tokens and native-coin source transfers remain manual.
-- Do not enable signing until Turnkey policy tests and a low-value end-to-end test have passed. If signing times out or the broadcast result is unknown, inspect the wallet and Turnkey activity before any retry.
+- `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` must be configured to a conservative positive MYR ceiling. The implementation rejects an estimated gas fee above this limit.
+- The code supports allow-listed USDC/USDT on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche. The default configuration still enables Base USDC only; each additional pair requires a matching Active Turnkey policy and an individual preflight test. Native ETH/BNB/POL/AVAX source transfers remain manual.
+- Do not enable signing until every configured Turnkey policy has passed its no-broadcast preflight and a low-value end-to-end test has passed. If signing times out or the broadcast result is unknown, inspect the wallet and Turnkey activity before any retry.
 
 ## 4. Cron and reconciliation
 
@@ -84,7 +93,7 @@ After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal
 - Apply the repository's D1 migrations before deploying the Worker code. From the repository root, run `bun run db:migrate:remote`, then `bun run build`, then `bunx wrangler deploy`. Do not run the remote seed script just to deploy this feature; migration 0045 does not require seeding.
 - Configure and verify the Paymegate receiving wallet and SideShift credentials.
 - Confirm the correct supplier account is enabled and is a MooGold account with MYR wallet currency.
-- Confirm the Base USDC ledger balance and the Base ETH gas reserve belong to the configured payout wallet.
+- Confirm each enabled source token balance and its same-network native gas reserve belong to the configured payout wallet. Each network needs its own native gas asset account and sufficient on-chain gas.
 - Run readiness, then a low-value manual Base USDC transfer first; verify the EVM receipt, SideShift shift, TRON settlement, MooGold account history, and accounting journals independently. Do not treat the Turnkey policy approval event as proof that a live signature and broadcast test passed.
 - Review gateway settlement statements and reconcile the automatically posted Paymegate deduction. The journal uses one consolidated, unclassified settlement-fee/variance amount; it does not claim to split platform, provider, network and conversion components. Reclassify it if the provider statement shows a different treatment.
 - Keep automatic signing disabled until Turnkey policies and all operational limits have been reviewed and tested.
@@ -92,7 +101,7 @@ After the exact TRON USDT transfer is confirmed, the supplier-prepayment journal
 
 ## Current limitations
 
-- Automatic replenishment is opt-in and requires the owner to provision Turnkey, its restricted signing policy, `SIDESHIFT_AUTOMATION_USER_IP`, and a positive `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR`. A MetaMask address by itself cannot sign from the Worker.
+- Automatic replenishment is opt-in and requires the owner to provision Turnkey, matching restricted policies for each enabled EVM network/token pair, the `SIDESHIFT_TURNKEY_EVM_ASSETS` allowlist, `SIDESHIFT_AUTOMATION_USER_IP`, and a positive `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR`. A MetaMask address by itself cannot sign from the Worker.
 - MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address and triggers supplier-prepayment accounting, but does not independently prove internal wallet posting. An administrator must confirm the visible wallet balance sync before the next automatic reload can run.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.
