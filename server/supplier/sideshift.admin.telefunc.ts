@@ -299,17 +299,9 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     : fx.rate;
   const reservedMyrMinor = Math.ceil(Number(amountUsdt) * budgetRate * 100);
   if (!Number.isSafeInteger(reservedMyrMinor) || reservedMyrMinor <= 0) appError("SIDESHIFT_MANUAL_RELOAD_AMOUNT_INVALID");
-  // Recover a worker/admin request that died before it created the reload row.
-  // This is safe only for the pre-order MANUAL_CREATING state with no reloadId.
-  await db.update(sideShiftAutoReloadClaim).set({
-    status: "FAILED",
-    errorCode: "MANUAL_RELOAD_CLAIM_STALE_WITHOUT_RELOAD",
-    updatedAt: now,
-  }).where(and(
-    eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
-    eq(sideShiftAutoReloadClaim.status, "MANUAL_CREATING"),
-    lt(sideShiftAutoReloadClaim.createdAt, new Date(now.getTime() - 10 * 60_000)),
-  ));
+  // Do not auto-release a stale pre-reload claim. The worker may have died
+  // after MooGold accepted the request but before the order ID was persisted.
+  // An administrator must verify MooGold order history before any retry.
   const manualClaimId = "SSMC-" + crypto.randomUUID();
   const manualIdempotencyKey = "MANUAL:" + account.id + ":" + manualClaimId;
   const manualClaim = await database.prepare(`
@@ -318,7 +310,7 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
     SELECT ?, ?, ?, ?, ?, ?, 'MANUAL_CREATING', ?, ?
     WHERE NOT EXISTS (
       SELECT 1 FROM sideShiftAutoReloadClaim
-      WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
+      WHERE supplierAccountId = ? AND status IN ('CLAIMED', 'MANUAL_CREATING', 'SUPPLIER_SUBMISSION_UNKNOWN', 'CREATED', 'BROADCAST', 'BROADCAST_UNKNOWN', 'SIGNING', 'MANUAL_REQUIRED', 'PAYMENT_CONFIRMED')
     )
     AND NOT EXISTS (
       SELECT 1 FROM sideShiftSupplierReload
@@ -334,11 +326,16 @@ export const onCreateSideShiftMooGoldReload = telefuncAction(async (input: { sup
   if ((manualClaim.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_RELOAD_ALREADY_IN_PROGRESS");
   let reload: Awaited<ReturnType<typeof adapter.reloadBalance>>;
   try {
+    await db.update(sideShiftAutoReloadClaim).set({
+      status: "SUPPLIER_SUBMISSION_UNKNOWN",
+      errorCode: "MOO_GOLD_REQUEST_IN_FLIGHT_VERIFY_BEFORE_RETRY",
+      updatedAt: new Date(),
+    }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     reload = await adapter.reloadBalance(amountUsdt);
   } catch (cause) {
     await db.update(sideShiftAutoReloadClaim).set({
-      status: "FAILED",
-      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "MOOGOLD_RELOAD_CREATE_FAILED",
+      status: "SUPPLIER_SUBMISSION_UNKNOWN",
+      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "MOOGOLD_RELOAD_CREATE_RESULT_UNKNOWN",
       updatedAt: new Date(),
     }).where(eq(sideShiftAutoReloadClaim.claimId, manualClaimId));
     throw cause;
