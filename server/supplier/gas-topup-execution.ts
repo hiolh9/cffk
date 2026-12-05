@@ -142,6 +142,7 @@ export async function prepareSideShiftGasTopup(
         assetSymbol: supportedSource.symbol,
         network,
         tokenContractAddress: supportedSource.contract,
+        expectedDecimals: supportedSource.decimals,
         maxDepositAmount: sourceBalance,
       },
       gasNetwork: network,
