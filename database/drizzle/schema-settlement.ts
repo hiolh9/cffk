@@ -11,7 +11,7 @@ export const acctAccount = sqliteTable(
     accountId: text("accountId").primaryKey(),
     accountType: text("accountType", {
       enum: [
-        "BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CURRENT", "OWNER_CLEARING",
+        "BANK", "GATEWAY_CLEARING", "SUPPLIER_PREPAID", "OWNER_CURRENT", "OWNER_CLEARING", "OWNER_CAPITAL",
         "SALES_REVENUE", "SALES_DISCOUNT", "COGS", "GATEWAY_FEE",
         "OPERATING_EXPENSE", "OTHER_INCOME", "FX_GAIN", "FX_LOSS", "DIGITAL_ASSET",
       ],
@@ -221,6 +221,7 @@ export const acctAdjustment = sqliteTable(
  * Cogs_Personal_Advance        — personal pay for inventory/COGS → P&L COGS + Owner Advance
  * Prepayment                   — company funds supplier prepaid wallet (asset only, never P&L)
  * Prepayment_Personal_Advance  — owner funds supplier prepaid → asset + Owner Advance (never P&L)
+ * Prepayment_Owner_Capital     — owner permanently contributes personal funds for supplier prepaid → asset + equity (never P&L)
  * Prepayment_Refund            — supplier credits prepaid wallet (asset ↑, never P&L)
  * Reimburse_Owner              — company repays owner → clear liability only (never P&L)
  */
@@ -241,6 +242,7 @@ export const acctGeneralLedger = sqliteTable(
         "Cogs_Personal_Advance",
         "Reimburse_Owner",
         "Prepayment_Personal_Advance",
+        "Prepayment_Owner_Capital",
         "Prepayment_Refund",
         "Prepayment_Consumption",
       ],
