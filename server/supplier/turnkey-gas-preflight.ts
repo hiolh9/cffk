@@ -68,13 +68,14 @@ export async function getTurnkeyGasSourcePreflightStatus(
       };
     }
     const passed = item.action === "TURNKEY_GAS_SOURCE_SIGNER_PREFLIGHT_SUCCEEDED";
+    const fresh = item.createdAt.getTime() >= now.getTime() - 24 * 60 * 60_000;
     const cooldownMs = String(item.after.errorCode ?? "").includes("429") ? 60 * 60_000 : 5 * 60_000;
     const retryAt = passed ? null : new Date(item.createdAt.getTime() + cooldownMs).toISOString();
     return {
       network: asset.network,
       assetSymbol: asset.assetSymbol,
       tokenContractAddress: asset.tokenContractAddress,
-      status: passed ? "PASSED" : "FAILED",
+      status: passed && fresh ? "PASSED" : passed ? "NOT_TESTED" : "FAILED",
       testedAt: item.createdAt.toISOString(),
       errorCode: passed ? null : String(item.after.errorCode ?? "TURNKEY_GAS_SIGNER_PREFLIGHT_FAILED"),
       retryAt,
