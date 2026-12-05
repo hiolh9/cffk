@@ -1022,6 +1022,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
 
 function parseGasReserveUnits(value: unknown) {
   const text = String(value ?? "").trim();
+  if (text.length > 43) return null;
   const match = /^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.exec(text);
   if (!match) return null;
   const [whole, fraction = ""] = text.split(".");
