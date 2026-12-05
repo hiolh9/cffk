@@ -6,6 +6,7 @@ import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import {
+  canAutoFundSideShift,
   getEvmErc20Balance,
   getEvmNativeBalance,
   getTurnkeyEvmAutomationAssets,
@@ -13,7 +14,6 @@ import {
 import { planGasReserveTopup } from "./gas-reserve-policy";
 import { createGasTopupIntent, attachGasTopupQuote, transitionGasTopup } from "./gas-topup-lifecycle";
 import { createSideShiftFixedGasTopup } from "./sideshift";
-import { canAutoFundSideShift } from "./evm-transfer";
 import { isPublicIpAddress } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_TOPUP_STATUSES = [
