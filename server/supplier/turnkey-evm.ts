@@ -221,7 +221,9 @@ export async function signEvmTransactionWithTurnkey(
 ): Promise<string> {
   const unsigned = unsignedTransaction.startsWith("0x") ? unsignedTransaction.slice(2) : unsignedTransaction;
   if (!/^(?:[0-9a-f]{2})+$/i.test(unsigned)) throw new Error("TURNKEY_EVM_UNSIGNED_TRANSACTION_INVALID");
-  const initial = await turnkeyRequest<TurnkeyActivityResponse>(config, "/public/v1/submit/sign_transaction", {
+  let initial: TurnkeyActivityResponse;
+  try {
+    initial = await turnkeyRequest<TurnkeyActivityResponse>(config, "/public/v1/submit/sign_transaction", {
     type: "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
     timestampMs: String(Date.now()),
     organizationId: config.organizationId,
@@ -230,7 +232,15 @@ export async function signEvmTransactionWithTurnkey(
       type: "TRANSACTION_TYPE_ETHEREUM",
       unsignedTransaction: unsigned,
     },
-  });
+    });
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const status = /^TURNKEY_EVM_API_(4\d{2})(?:_|$)/.exec(message)?.[1];
+    if (status && status !== "408" && status !== "425") {
+      throw new Error("TURNKEY_EVM_SUBMIT_REJECTED_" + message);
+    }
+    throw new Error("TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN");
+  }
   let activity = initial.activity;
   if (!activity?.id) throw new Error("TURNKEY_EVM_ACTIVITY_ID_MISSING");
   for (let attempt = 0; attempt < 30; attempt += 1) {
