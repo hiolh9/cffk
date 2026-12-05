@@ -2,12 +2,13 @@
   <section class="rounded-xl border bg-card p-4 space-y-3">
     <div>
       <h2 class="text-sm font-semibold">淘宝采购成本与资金来源</h2>
-      <p class="text-xs text-muted-foreground">个人资金垫付会形成 Owner Current 欠款，可报销；Owner Clearing 使用公司已转给老板保管的资金，不形成新的老板垫款；公司银行直接付款则扣减所选银行账户。</p>
+      <p class="text-xs text-muted-foreground">OWNER 会形成 Owner Current 欠款，可报销；OWNER_CAPITAL 是老板永久投入，不形成公司欠款；Owner Clearing 是公司已转给老板保管的资金；BUSINESS 则扣减公司银行账户。</p>
     </div>
     <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
       <select v-model="form.paidBy" class="h-9 rounded-md border bg-background px-2 text-sm">
         <option value="OWNER">老板个人资金（形成 Owner Advance，可报销）</option>
         <option value="OWNER_CLEARING">Owner Clearing（已转给老板的公司资金）</option>
+        <option value="OWNER_CAPITAL">老板个人资金永久投入（Owner Capital，不形成公司欠款）</option>
         <option value="BUSINESS">公司银行直接付款</option>
       </select>
       <select v-if="form.paidBy === 'BUSINESS'" v-model="form.bankAccountId" class="h-9 rounded-md border bg-background px-2 text-sm">
@@ -84,7 +85,7 @@ import { Button } from "@/components/ui/button";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts, onListPersonalPurchases, onCreatePersonalPurchase, onReimbursePersonalPurchase } from "@/server/accounting/settlement.admin.telefunc";
 
-type FundingSource = "OWNER" | "OWNER_CLEARING" | "BUSINESS";
+type FundingSource = "OWNER" | "OWNER_CLEARING" | "OWNER_CAPITAL" | "BUSINESS";
 type Purchase = { purchaseId:string; orderNo:string; supplierName:string; purchaseDate:string; currency:string; originalAmount:number; amountMyr:number; paymentFeeMyr:number; reimbursementMyr:number; paidBy:FundingSource };
 type AccountRow = { accountId:string; accountName:string; accountType:string; isActive:boolean; balanceMyr:number };
 const purchases = ref<Purchase[]>([]);
@@ -137,7 +138,9 @@ async function create() {
       ? "个人垫付采购已入账：已计入 Owner Current，可按实际付款申请报销"
       : fundingSource==="OWNER_CLEARING"
         ? "采购已从 Owner Clearing 扣账：已计入 COGS，不会形成新的老板垫款"
-        : "采购已从所选公司银行账户扣账：已计入 COGS");
+        : fundingSource==="OWNER_CAPITAL"
+          ? "采购已作为老板资本投入记账：已计入 COGS，不形成 Owner Advance 欠款"
+          : "采购已从所选公司银行账户扣账：已计入 COGS");
     form.orderReference="";form.originalAmount=0;form.amountMyr=0;form.paymentFeeMyr=0;form.invoiceRef="";form.supplierOrderRef="";
     await load();
   } catch(e) { toast.error(userErrorMessage(e,"记录个人采购失败")); }
@@ -145,6 +148,7 @@ async function create() {
 }
 function fundingLabel(value: FundingSource) {
   if (value === "OWNER_CLEARING") return "Owner Clearing（公司资金）";
+  if (value === "OWNER_CAPITAL") return "老板永久投入资本";
   if (value === "BUSINESS") return "公司银行";
   return "老板个人垫付";
 }
