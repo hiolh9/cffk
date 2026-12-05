@@ -376,7 +376,7 @@ The scanner can create a persisted `PLANNED` intent, request a fixed SideShift q
 
 - `SIDESHIFT_AUTO_TRANSFER_ENABLED=true` and `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`.
 - `SIDESHIFT_GAS_AUTO_CREATE_ENABLED=true`.
-- `SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK=TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED`. Set this only after the configured Turnkey stablecoin signer preflights have succeeded on every network intended for automation. This is an operator acknowledgement, not a substitute for actually running the preflight.
+- `SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK=TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED`. Set this only after the admin page reports every configured stablecoin source signer passed within the last 24 hours. The backend independently checks the persisted audit results as well as this operator acknowledgement; setting the variable alone cannot bypass a failed or stale preflight.
 - `SIDESHIFT_AUTOMATION_USER_IP` is a public IP address.
 - `SIDESHIFT_EVM_GAS_RESERVES` contains a positive native-gas reserve for every configured EVM network.
 - `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` is a positive MYR limit.
@@ -404,3 +404,5 @@ A task is first persisted as `PLANNED` before requesting a remote shift. If quot
 
 
 The per-network policies are managed in the admin menu **供应商 → EVM Gas 储备**. Saving a policy requires administrator step-up authentication. The page also provides an explicit read-only scan and displays the recent top-up lifecycle. The preview button never creates quotes or shifts, even if production auto-create flags are enabled. A policy can be configured while automation gates remain off; this is the recommended setup sequence.
+
+The **稳定币 Turnkey 签名预检** panel tests only one USDC/USDT/PYUSD asset per click. A Turnkey/API 429 result automatically blocks further tests for one hour; other failures have a shorter cooldown. This avoids a burst of repeated signer requests when the organization quota is exhausted. Native-coin signer preflights are not required for this stablecoin-funded gas top-up flow.
