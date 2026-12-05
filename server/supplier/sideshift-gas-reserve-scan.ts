@@ -202,9 +202,7 @@ export async function scanSideShiftGasReserveDeficits(
         cooldownActive,
         hasActiveTopup: active || Boolean(gasAccountLock),
         gasAccountLocked: Boolean(gasAccountLock),
-        plan: gasAccountLock
-          ? { eligible: false as const, reason: "GAS_ACCOUNT_LOCKED_BY_OTHER_WORKFLOW", spendableQuantity: plan.spendableQuantity }
-          : plan,
+        plan,
         sourceCandidates,
         status: plan.eligible && sourceCandidates.length ? "DEFICIT_WITH_FUNDED_SOURCE" : plan.eligible ? "DEFICIT_NO_FUNDED_SOURCE" : "NO_TOPUP_REQUIRED",
       });
