@@ -1051,7 +1051,7 @@ function parseGasReserveUnits(value: unknown) {
 }
 
 export const onGetSideShiftGasReserveDashboard = telefuncAction(async () => {
-  const { db, context } = requireAdmin();
+  const { database, db, context } = requireAdmin();
   const runtime = context.env ?? {};
   const [policies, topups] = await Promise.all([
     db.select().from(sideShiftGasReservePolicy),
@@ -1069,7 +1069,7 @@ export const onGetSideShiftGasReserveDashboard = telefuncAction(async () => {
     errorCode: string;
   };
   try {
-    signerPreflightStatus = await getTurnkeyGasSourcePreflightStatus(context.env?.DB as D1Database, runtime);
+    signerPreflightStatus = await getTurnkeyGasSourcePreflightStatus(database, runtime);
   } catch (cause) {
     signerPreflightStatus = {
       walletAddress: String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? ""),
