@@ -170,12 +170,14 @@ export async function attachGasTopupQuote(
     depositAmount: string;
     sourceDecimals: number;
     quotedSourceCostMyrMinor: number;
+    destinationBalanceBefore: string;
   },
   now = new Date(),
 ) {
   if (!topupId || !input.quoteId || !input.shiftId
     || !/^0x[0-9a-f]{40}$/i.test(input.depositAddress)
     || !validGasDecimal(input.depositAmount, 36) || Number(input.depositAmount) <= 0
+    || !validGasDecimal(input.destinationBalanceBefore, 18)
     || !Number.isInteger(input.sourceDecimals) || input.sourceDecimals < 0 || input.sourceDecimals > 36
     || !Number.isSafeInteger(input.quotedSourceCostMyrMinor) || input.quotedSourceCostMyrMinor <= 0
     || !(input.quoteExpiresAt instanceof Date) || !Number.isFinite(input.quoteExpiresAt.getTime())
@@ -203,6 +205,7 @@ export async function attachGasTopupQuote(
     sourceAmount: input.depositAmount,
     sourceDecimals: input.sourceDecimals,
     quotedSourceCostMyrMinor: input.quotedSourceCostMyrMinor,
+    destinationBalanceBefore: input.destinationBalanceBefore,
     status: "QUOTED",
     updatedAt: now,
   }).where(and(
