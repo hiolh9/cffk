@@ -91,7 +91,7 @@ export const acctPersonalPurchase = sqliteTable(
     amountMyr: real("amountMyr").notNull(),
     /** MYR-only payment / conversion fee included in amountMyr; defaults to zero for legacy rows. */
     paymentFeeMyr: real("paymentFeeMyr").notNull().default(0),
-    paidBy: text("paidBy", { enum: ["OWNER", "BUSINESS"] }).notNull(),
+    paidBy: text("paidBy", { enum: ["OWNER", "OWNER_CLEARING", "BUSINESS"] }).notNull(),
     paymentChannel: text("paymentChannel"),
     bankAccountId: text("bankAccountId").references(() => acctAccount.accountId, { onDelete: "restrict" }),
     invoiceRef: text("invoiceRef"),
