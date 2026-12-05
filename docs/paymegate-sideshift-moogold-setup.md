@@ -336,3 +336,20 @@ For the approved automatic refill design, the future worker must:
 5. Verify the source-chain transaction and SideShift settlement transaction independently, then verify the native balance increase on the destination chain.
 6. Post the source-asset disposal, conversion fee/FX result, native-asset receipt and gas-reserve ledger movement idempotently. A gas refill must never create a MooGold Supplier Prepayment journal.
 7. Keep the network paused on unknown broadcast outcomes, chain/ledger mismatch, expired quote, unavailable fixed route, or missing gas price. Never automatically repeat an ambiguous signature or broadcast.
+
+
+The transfer guard also requires `SIDESHIFT_EVM_GAS_RESERVES`, a JSON object mapping each enabled EVM network to its minimum native reserve quantity (18-decimal native units), for example:
+
+```json
+{
+  "ETHEREUM": "<operator-approved ETH reserve>",
+  "BASE": "<operator-approved ETH reserve>",
+  "ARBITRUM": "<operator-approved ETH reserve>",
+  "OPTIMISM": "<operator-approved ETH reserve>",
+  "POLYGON": "<operator-approved POL reserve>",
+  "BSC": "<operator-approved BNB reserve>",
+  "AVALANCHE": "<operator-approved AVAX reserve>"
+}
+```
+
+Do not copy the placeholders literally. The operator must choose each value from measured gas estimates, expected transaction frequency and an MYR risk budget. For ERC-20 source transfers, the code requires both the on-chain and ledger Gas balances to cover the estimated current transaction fee **plus** the configured reserve. For native-coin source transfers, the spendable quote quantity is reduced by both the estimated current transaction fee and the configured reserve. Missing or malformed reserve configuration blocks automatic funding.
