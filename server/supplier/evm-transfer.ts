@@ -1133,3 +1133,142 @@ export async function submitSideShiftGasTopupDeposit(
     throw error;
   }
 }
+
+
+/** Confirms the exact ERC-20 deposit and books the actual native network fee once. */
+export async function reconcileSideShiftGasTopupSource(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  topupId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [topup] = await db.select().from(sideShiftGasTopup)
+    .where(eq(sideShiftGasTopup.topupId, topupId)).limit(1);
+  if (!topup || !topup.sourceTxHash || !topup.depositAddress) return { status: "NOT_READY" as const };
+  if (topup.status === "SOURCE_CONFIRMED" || ["SETTLING", "RECONCILING", "COMPLETED"].includes(topup.status)) {
+    return { status: topup.status as string };
+  }
+  if (topup.status !== "BROADCAST") return { status: topup.status as string };
+
+  const network = normalizeEvmNetworkName(topup.network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const token = chain?.stablecoins.find((item) =>
+    item.symbol === topup.sourceAssetSymbol
+    && item.contract.toLowerCase() === topup.sourceTokenContractAddress.toLowerCase(),
+  );
+  if (!chain?.nativeAsset || !token || token.decimals !== topup.sourceDecimals) {
+    throw new Error("GAS_TOPUP_SOURCE_RECEIPT_METADATA_INVALID");
+  }
+  const resolved = await resolveRpc(runtime, network);
+  const txHash = topup.sourceTxHash;
+  const receipt = await rpc<RpcReceipt & { logs?: unknown } | null>(
+    resolved.rpcUrl, "eth_getTransactionReceipt", [txHash],
+  );
+  if (!receipt) return { status: "PENDING" as const };
+  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(
+    String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations,
+  )) return { status: "PENDING" as const };
+
+  const [transaction] = await Promise.all([
+    rpc<RpcTransaction | null>(resolved.rpcUrl, "eth_getTransactionByHash", [txHash]),
+  ]);
+  const amount = decimalUnits(String(topup.depositAmount), token.decimals);
+  const walletAddress = topup.walletAddress;
+  const expectedCalldata = amount === null ? "" : encodeErc20TransferCalldata(topup.depositAddress, amount);
+  const transferMatches = Boolean(
+    receipt.status === "0x1"
+    && amount !== null && amount > 0n
+    && transaction?.hash?.toLowerCase() === txHash.toLowerCase()
+    && transaction.from?.toLowerCase() === walletAddress.toLowerCase()
+    && transaction.to?.toLowerCase() === token.contract.toLowerCase()
+    && transaction.value === "0x0"
+    && transaction.input?.toLowerCase() === expectedCalldata.toLowerCase()
+    && parseReceiptTransfer(
+      receipt,
+      walletAddress,
+      topup.depositAddress,
+      token.contract,
+      token.decimals,
+      amount,
+    ),
+  );
+
+  const gasUsed = parseHexQuantity(receipt.gasUsed);
+  const effectiveGasPrice = receipt.effectiveGasPrice
+    ? parseHexQuantity(receipt.effectiveGasPrice)
+    : parseHexQuantity(transaction?.gasPrice);
+  const feeWei = gasUsed * effectiveGasPrice;
+  if (feeWei <= 0n) throw new Error("GAS_TOPUP_ACTUAL_NETWORK_FEE_INVALID");
+
+  const [gasAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, topup.gasAccountId),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!gasAccount || gasAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()
+    || gasAccount.assetSymbol?.toUpperCase() !== chain.nativeAsset.symbol
+    || gasAccount.network.toUpperCase() !== network) {
+    throw new Error("GAS_TOPUP_GAS_ACCOUNT_MISMATCH");
+  }
+
+  let eventDate = now;
+  if (typeof receipt.blockNumber === "string") {
+    try {
+      const block = await rpc<{ timestamp?: unknown } | null>(
+        resolved.rpcUrl, "eth_getBlockByNumber", [receipt.blockNumber, false],
+      );
+      if (typeof block?.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)) {
+        eventDate = new Date(Number(BigInt(block.timestamp)) * 1000);
+      }
+    } catch {
+      // Confirmation time is the fallback when a public RPC cannot serve the block.
+    }
+  }
+  const feeQuantity = formatUnits(feeWei, 18);
+  const feeExternalRef = `SIDESHIFT-GAS-TOPUP-FEE:${topup.topupId}`;
+  const [existingFee] = await db.select({
+    eventId: acctDigitalAssetEvent.eventId,
+    outputValueMyr: acctDigitalAssetEvent.outputValueMyr,
+  }).from(acctDigitalAssetEvent)
+    .where(eq(acctDigitalAssetEvent.externalRef, feeExternalRef)).limit(1);
+  if (!existingFee) {
+    const nativeUsd = await historicalNativeUsdPrice(chain.nativeAsset.marketPair, eventDate);
+    if (!nativeUsd) throw new Error("GAS_TOPUP_HISTORICAL_GAS_PRICE_UNAVAILABLE");
+    const fx = await resolveTransactionFxRate(database, "USD", eventDate.getTime());
+    const feeMyr = Math.round(Number(feeQuantity) * nativeUsd * fx.rate * 100) / 100;
+    if (!Number.isFinite(feeMyr) || feeMyr <= 0) throw new Error("GAS_TOPUP_GAS_FEE_VALUE_INVALID");
+    await createDigitalAssetEvent(database, {
+      eventDate,
+      eventType: "FEE",
+      sourceAccountId: gasAccount.accountId,
+      quantity: feeQuantity,
+      outputValueMyr: feeMyr,
+      externalRef: feeExternalRef,
+      txHash,
+      counterpartyAddress: topup.depositAddress,
+      exchangeRateSource: `${chain.nativeAsset.symbol}/USDT Binance historical price ${nativeUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
+      evidenceRef: topup.shiftId ?? topupId,
+      notes: `Actual network fee for SideShift gas top-up source deposit; receipt gasUsed × effectiveGasPrice.`,
+      createdBy: "SIDESHIFT_GAS_TOPUP",
+    });
+  }
+
+  if (!transferMatches) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      sourceTxBlockNumber: Number(BigInt(String(receipt.blockNumber))),
+      failureCode: "GAS_TOPUP_SOURCE_RECEIPT_MISMATCH",
+      operatorNote: "The confirmed source transaction did not match the exact SideShift ERC-20 deposit. Verify the chain and SideShift order manually.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const, feeQuantity, feeAsset: chain.nativeAsset.symbol };
+  }
+
+  await transitionGasTopup(database, topupId, "SOURCE_CONFIRMED", {
+    sourceTxBlockNumber: Number(BigInt(String(receipt.blockNumber))),
+    operatorNote: "Exact ERC-20 source deposit confirmed at the network's configured confirmation depth; actual network fee booked.",
+  }, now);
+  return { status: "SOURCE_CONFIRMED" as const, feeQuantity, feeAsset: chain.nativeAsset.symbol };
+}
