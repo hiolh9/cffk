@@ -305,3 +305,34 @@ The order-triggered planner may top up to the configured target balance, not jus
 - MooGold's balance endpoint is not a reload-specific credit receipt. Chain verification confirms payment to the unique MooGold reload address but does not itself post Supplier Prepaid. The Worker must also confirm the visible MYR balance increase against the pre-reload snapshot. A matching delta automatically posts the existing FIFO/Supplier Prepaid entries and releases pending supplier orders; exceptions require admin review.
 - Turnkey credentials and policies must be provisioned by the account owner; code configuration alone is not sufficient.
 - No real-money end-to-end production transaction is implied by passing automated tests.
+
+## 7. Per-network EVM gas treasury (reserve foundation)
+
+The seven supported EVM networks require independent native-gas balances. ETH on Ethereum cannot pay Base, Arbitrum or Optimism gas; each network has its own balance and ledger account.
+
+Migration `0049_sideshift_gas_reserve_policy.sql` creates seven zero-opening-balance digital-asset ledger accounts for the configured Turnkey wallet:
+
+| Network | Gas asset | Ledger account |
+|---|---|---|
+| Ethereum | ETH | `GAS-ETH-ETHEREUM` |
+| Base | ETH | `GAS-ETH-BASE` |
+| Arbitrum | ETH | `GAS-ETH-ARBITRUM` |
+| Optimism | ETH | `GAS-ETH-OPTIMISM` |
+| Polygon | POL | `GAS-POL-POLYGON` |
+| BSC | BNB | `GAS-BNB-BSC` |
+| Avalanche | AVAX | `GAS-AVAX-AVALANCHE` |
+
+The migration does not invent or seed wallet balances. Reconcile actual on-chain deposits into these accounts before using them. It also creates one disabled-by-default `sideShiftGasReservePolicy` row space per network (policies are inserted by the administrator workflow).
+
+The pure gas-reserve planner uses the lesser of on-chain and ledger balances, preserves the minimum reserve, targets a configured reserve quantity, and obeys per-top-up and daily MYR caps, cooldown, and active-top-up locks. It fails closed when price, budget, decimal values, or policy inputs are invalid.
+
+**Important deployment boundary:** this migration and planner establish the accounting and policy foundation; they do not by themselves create a SideShift gas-top-up quote, sign/broadcast a gas conversion, or reconcile a gas-top-up receipt. Do not enable an automatic gas-top-up policy or assume automatic gas replenishment is live until the dedicated gas-treasury execution/reconciliation worker, admin controls, per-network Turnkey policies and end-to-end tests are implemented. Keep the existing automatic EVM transfer switch disabled while that work remains outstanding.
+
+For the approved automatic refill design, the future worker must:
+1. Select only a configured, verified USDC/USDT/PYUSD source account on the same network (or a separately approved source network with an explicit bridge route).
+2. Create a SideShift fixed quote whose settlement asset/network is the native Gas asset/network for that reserve.
+3. Bind the quote to the exact gas-wallet destination address, source asset account, amount, expiry and network.
+4. Sign only the source-asset transfer using the existing per-token Turnkey constraints; native source assets must retain their own gas reserve.
+5. Verify the source-chain transaction and SideShift settlement transaction independently, then verify the native balance increase on the destination chain.
+6. Post the source-asset disposal, conversion fee/FX result, native-asset receipt and gas-reserve ledger movement idempotently. A gas refill must never create a MooGold Supplier Prepayment journal.
+7. Keep the network paused on unknown broadcast outcomes, chain/ledger mismatch, expired quote, unavailable fixed route, or missing gas price. Never automatically repeat an ambiguous signature or broadcast.
