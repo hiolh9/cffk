@@ -512,7 +512,7 @@ async function testAllTurnkeySigners() {
     };
     let startIndex = 0;
     while (startIndex < aggregate.total) {
-      const batch = await runTelefunc(() => onTestAllTurnkeyEvmAssetSigners({ startIndex, limit: 7 }));
+      const batch = await runTelefunc(() => onTestAllTurnkeyEvmAssetSigners({ startIndex, limit: 1 }));
       if (batch.broadcast !== false || batch.startIndex !== startIndex || batch.tested !== batch.results.length
         || batch.succeeded + batch.failed !== batch.tested || batch.nextIndex <= startIndex) {
         throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INVALID");
