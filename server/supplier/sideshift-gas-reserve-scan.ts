@@ -146,7 +146,7 @@ export async function scanSideShiftGasReserveDeficits(
         )), 0);
       const maxDailyMinor = policy.maxDailyTopupMyrMinor;
       const dailyRemainingMyr = Math.max(0, maxDailyMinor - dailySpentMinor) / 100;
-      const plan = planGasReserveTopup({
+      const reservePlan = planGasReserveTopup({
         enabled: policy.enabled,
         minimumReserveQuantity: policy.minimumReserveQuantity,
         targetReserveQuantity: policy.targetReserveQuantity,
@@ -158,6 +158,14 @@ export async function scanSideShiftGasReserveDeficits(
         cooldownActive,
         hasActiveTopup: active || Boolean(gasAccountLock),
       });
+      const networkGasFeeCap = Number(policy.maximumGasFeeMyr ?? 0);
+      const plan = Number.isFinite(networkGasFeeCap) && networkGasFeeCap > 0
+        ? reservePlan
+        : {
+          eligible: false as const,
+          reason: "GAS_TOPUP_NETWORK_FEE_CAP_REQUIRED",
+          spendableQuantity: reservePlan.spendableQuantity,
+        };
       if (plan.eligible) deficits += 1;
       else skipped += 1;
 
