@@ -1180,11 +1180,11 @@ export async function reconcileSideShiftGasTopupSource(
   const transferMatches = Boolean(
     receipt.status === "0x1"
     && amount !== null && amount > 0n
-    && transaction?.hash?.toLowerCase() === txHash.toLowerCase()
-    && transaction.from?.toLowerCase() === walletAddress.toLowerCase()
-    && transaction.to?.toLowerCase() === token.contract.toLowerCase()
-    && transaction.value === "0x0"
-    && transaction.input?.toLowerCase() === expectedCalldata.toLowerCase()
+    && typeof transaction?.hash === "string" && transaction.hash.toLowerCase() === txHash.toLowerCase()
+    && typeof transaction.from === "string" && transaction.from.toLowerCase() === walletAddress.toLowerCase()
+    && typeof transaction.to === "string" && transaction.to.toLowerCase() === token.contract.toLowerCase()
+    && typeof transaction.value === "string" && BigInt(transaction.value) === 0n
+    && typeof transaction.input === "string" && transaction.input.toLowerCase() === expectedCalldata.toLowerCase()
     && parseReceiptTransfer(
       receipt,
       walletAddress,
