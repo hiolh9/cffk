@@ -71,7 +71,7 @@ export async function scanSideShiftGasReserveDeficits(
   const policies = await db.select().from(sideShiftGasReservePolicy)
     .where(eq(sideShiftGasReservePolicy.enabled, true));
   if (!policies.length) {
-    return { checked: 0, deficits: 0, eligible: 0, skipped: 0, errors: 0, networks: [] as unknown[] };
+    return { checked: 0, deficits: 0, eligible: 0, skipped: 0, errors: 0, networks: [] as Array<Record<string, unknown>> };
   }
 
   const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
