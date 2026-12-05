@@ -22,7 +22,7 @@ type TronGridTransfer = {
 
 export function parseConfirmedTronUsdtTransfer(
   rows: unknown,
-  input: { transactionId: string; destinationAddress: string; expectedAmount: string },
+  input: { transactionId: string; destinationAddress: string; expectedAmount: string; minTimestamp?: Date },
 ): VerifiedTronUsdtTransfer | null {
   const transactionId = input.transactionId.trim().replace(/^0x/i, "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(transactionId)) throw new Error("SIDESHIFT_TRON_TX_HASH_INVALID");
@@ -47,6 +47,13 @@ export function parseConfirmedTronUsdtTransfer(
   if (typeof row.value !== "string" || !/^\d{1,40}$/.test(row.value) || BigInt(row.value) !== expected) return null;
   const timestamp = Number(row.block_timestamp);
   if (!Number.isSafeInteger(timestamp) || timestamp <= 0) return null;
+  if (input.minTimestamp) {
+    const minimumTimestamp = input.minTimestamp.getTime();
+    if (!Number.isFinite(minimumTimestamp)) throw new Error("SIDESHIFT_TRON_MIN_TIMESTAMP_INVALID");
+    // Keep the same five-minute tolerance as the TRON Grid query, but enforce it
+    // locally as well in case an upstream/cache ignores the min_timestamp filter.
+    if (timestamp < minimumTimestamp - 5 * 60_000) return null;
+  }
   const from = typeof row.from === "string" ? row.from : "";
   if (!/^T[1-9A-HJ-NP-Za-km-z]{25,36}$/.test(from)) return null;
   return { transactionId, from, to: input.destinationAddress, quantity: input.expectedAmount, blockTimestamp: new Date(timestamp), contractAddress: TRON_USDT_CONTRACT };
