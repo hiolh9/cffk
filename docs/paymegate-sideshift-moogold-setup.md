@@ -366,3 +366,38 @@ Migration 0050 adds `sideShiftGasTopup`, a durable state/audit record for a futu
 - an idempotency key and explicit state, including `PAUSED_MANUAL_REVIEW`.
 
 The migration does not start a worker, create a quote, sign a transfer, or enable automatic top-ups. Do not manually insert `COMPLETED` rows or treat a SideShift status alone as proof of native-coin receipt. The future worker must only mark completion after source transaction confirmation, SideShift settlement confirmation, observed destination balance delta, and an idempotent digital-asset ledger event all reconcile.
+
+
+## 7. EVM native-gas reserve automation (separate from MooGold reload)
+
+The gas reserve scanner runs every five minutes for rows in `sideShiftGasReservePolicy` where `enabled=1`. It compares the native-coin balance on-chain with the matching Turnkey ledger account and uses the lower balance. It also checks configured stablecoin balances on-chain and in the ledger, excluding any source or native-gas account held by the shared SideShift account lock.
+
+The scanner can create a persisted `PLANNED` intent, request a fixed SideShift quote/shift, and bind the quote only when all of the following independent gates are satisfied:
+
+- `SIDESHIFT_AUTO_TRANSFER_ENABLED=true` and `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`.
+- `SIDESHIFT_GAS_AUTO_CREATE_ENABLED=true`.
+- `SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK=TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED`. Set this only after the configured Turnkey stablecoin signer preflights have succeeded on every network intended for automation. This is an operator acknowledgement, not a substitute for actually running the preflight.
+- `SIDESHIFT_AUTOMATION_USER_IP` is a public IP address.
+- `SIDESHIFT_EVM_GAS_RESERVES` contains a positive native-gas reserve for every configured EVM network.
+- `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` is a positive MYR limit.
+- An enabled `sideShiftGasReservePolicy` row exists for the network, and a configured stablecoin source account has both chain and ledger balance.
+
+**Keep all three automation gates off until the Turnkey quota/signing issue is resolved and every relevant policy is reviewed.** The production `wrangler.jsonc` deliberately sets `SIDESHIFT_AUTO_TRANSFER_ENABLED=false` and `SIDESHIFT_GAS_AUTO_CREATE_ENABLED=false`. Do not set the signer-preflight acknowledgement while Turnkey reports an organization quota error.
+
+The seven policy network keys and native assets are:
+
+| Network key | Native gas asset |
+| --- | --- |
+| `ETHEREUM` | ETH |
+| `BASE` | ETH |
+| `ARBITRUM` | ETH |
+| `OPTIMISM` | ETH |
+| `POLYGON` | POL |
+| `BSC` | BNB |
+| `AVALANCHE` | AVAX |
+
+Each policy row must be deliberately configured with `minimumReserveQuantity`, `targetReserveQuantity`, `maxTopupMyrMinor`, `maxDailyTopupMyrMinor`, `cooldownMinutes`, and `maximumGasFeeMyr`. The minimum and target are native-coin quantities, not MYR. Do not copy one chain's gas thresholds to another chain without checking current fees and expected transaction volume.
+
+Only stablecoins listed in `SIDESHIFT_TURNKEY_EVM_ASSETS` are considered as sources. Current production configuration lists the supported USDC/USDT assets and PYUSD on Ethereum, Arbitrum and Polygon. The scanner ranks funded sources USDC, then USDT, then PYUSD; the final signing path rechecks both ledger and live chain balances. Missing ledger accounts are skipped, not auto-created or assigned fabricated opening balances.
+
+A task is first persisted as `PLANNED` before requesting a remote shift. If quote creation or persistence is ambiguous, it is moved to `PAUSED_MANUAL_REVIEW`; the scheduler does not create a second shift. An unbound `PLANNED` task that remains stale is also paused for manual SideShift inspection. A successfully bound quote enters `QUOTED`; actual transfer signing remains separately gated and the source/native-gas account lock is held until end-to-end reconciliation.
