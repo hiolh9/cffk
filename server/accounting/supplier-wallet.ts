@@ -136,11 +136,13 @@ export async function recordPrepaymentTopup(
         && Math.abs(Number(existing.amountMyr) - signed) < 0.005
         && existing.description.includes(`[supplier:${supplierKey}]`)
         && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`)
+        && existing.description.includes(fundTag)
         && !existing.bankAccountId;
       const feeMatches = feeEntryId
         ? Boolean(existingFee
           && existingFee.type === feeGlType
           && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005
+          && existingFee.description.includes(fundTag)
           && !existingFee.bankAccountId)
         : !existingFee;
       if (!same || !feeMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
@@ -296,10 +298,11 @@ export async function recordPrepaymentTopup(
     const same = existing.type === "Prepayment"
       && Math.abs(Number(existing.amountMyr) - signed) < 0.005
       && existing.description.includes(`[supplier:${supplierKey}]`)
-      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`);
+      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`)
+      && existing.description.includes("[funded:company]");
     const [existingFee] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
     const feeMatches = feeEntryId
-      ? Boolean(existingFee && existingFee.type === "Expense" && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
+      ? Boolean(existingFee && existingFee.type === "Expense" && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005 && existingFee.description.includes("[funded:company]"))
       : !existingFee;
     const bankLinkMatches = (!existing.bankAccountId || existing.bankAccountId === bankAccountId)
       && (!existingFee?.bankAccountId || existingFee.bankAccountId === bankAccountId);
