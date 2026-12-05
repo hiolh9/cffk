@@ -60,7 +60,7 @@ test("Turnkey quota rejection pauses automatic reloads until an administrator re
   const input = {
     latestClaimStatus: "CANCELLED",
     latestClaimErrorCode: "TURNKEY_EVM_SUBMIT_REJECTED_TURNKEY_EVM_API_429_8_RESOURCE_EXHAUSTED",
-    latestClaimUpdatedAt: rejectedAt,
+    latestSigningAttemptAt: rejectedAt,
     policyUpdatedAt: policySavedBeforeRejection,
   };
   assert.equal(requiresOperatorAcknowledgementAfterTurnkeySubmitRejection(input), true);
