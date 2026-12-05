@@ -6,7 +6,7 @@ import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
-import { getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
+import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
 import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
@@ -541,6 +541,10 @@ export async function submitSideShiftEvmDeposit(
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
 
   if (!reload.quoteId) throw new Error("SIDESHIFT_RELOAD_QUOTE_ID_MISSING");
+  const configuredRefundAddress = getSideShiftConfig(runtime).refundAddress;
+  if (!reload.refundAddress || reload.refundAddress.toLowerCase() !== configuredRefundAddress.toLowerCase()) {
+    throw new Error("SIDESHIFT_RELOAD_REFUND_ADDRESS_MISMATCH");
+  }
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
   if (!matchesSideShiftReloadBinding(liveShift, {
     reloadId: reload.reloadId,
@@ -552,6 +556,7 @@ export async function submitSideShiftEvmDeposit(
     depositNetwork: String(reload.depositNetwork),
     depositAssetDecimals: reload.depositAssetDecimals,
     settleAddress: reload.moogoldPaymentAddress,
+    refundAddress: configuredRefundAddress,
     settleAmount: String(reload.settleAmount),
     expiresAt: reload.expiresAt,
   }, now)) {
@@ -654,6 +659,7 @@ export async function submitSideShiftEvmDeposit(
       depositNetwork: String(reload.depositNetwork),
       depositAssetDecimals: reload.depositAssetDecimals,
       settleAddress: reload.moogoldPaymentAddress,
+    refundAddress: configuredRefundAddress,
       settleAmount: String(reload.settleAmount),
       expiresAt: reload.expiresAt,
     }, new Date())) {
