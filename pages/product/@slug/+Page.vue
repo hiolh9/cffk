@@ -1,5 +1,5 @@
 <template>
-  <main class="flex h-dvh flex-col overflow-hidden bg-muted/30 text-foreground dark:bg-background">
+  <main class="flex h-dvh flex-col overflow-hidden bg-muted text-foreground dark:bg-background">
     <header class="fixed inset-x-0 top-0 z-50 border-b border-border bg-background">
       <div class="mx-auto flex h-12 max-w-6xl items-center justify-between gap-2 px-3 sm:h-14 sm:px-5">
         <StorefrontBrand />
@@ -10,70 +10,68 @@
     <div class="relative mt-12 flex min-h-0 flex-1 flex-col overflow-y-auto max-lg:pb-[calc(5rem_+_env(safe-area-inset-bottom))] sm:mt-14">
       <!-- 左栏：商品、金额、订单信息、描述；右栏：支付和总计。整个网格就是一个表单 -->
       <form id="product-checkout-form" class="relative mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 content-start gap-x-8 gap-y-4 px-3 pb-10 pt-4 sm:px-5 sm:pt-7 lg:grid-cols-[minmax(0,1fr)_23rem] lg:grid-rows-[auto_auto_auto_1fr]" novalidate @submit.prevent="submit">
-        <!-- 商品头部：不套卡片，直接放在页面上 -->
-        <div class="flex min-w-0 items-start gap-4 sm:gap-5 lg:col-start-1 lg:pb-2">
-          <button type="button" class="relative size-20 shrink-0 overflow-hidden rounded-xl border border-border bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand sm:size-24" :aria-label="displayName" @click="previewImage = { src: data.coverImage || defaultProductImage, alt: displayName }">
-            <div v-if="!coverLoaded" class="absolute inset-0 animate-pulse bg-muted" aria-hidden="true" />
-            <img :src="data.coverImage || defaultProductImage" :alt="displayName" width="96" height="96" loading="eager" decoding="async" fetchpriority="high" class="h-full w-full object-cover transition-opacity duration-300" :class="coverLoaded ? 'opacity-100' : 'opacity-0'" @load="coverLoaded = true" @error="coverLoaded = true" />
-          </button>
-          <div class="min-w-0 flex-1">
-            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>{{ data.categoryName || messages.productCheckout.defaultCategory }}</span>
-              <span v-if="selectedSku.deliveryType === 'EXPRESS'" class="inline-flex items-center gap-1"><TruckIcon class="size-3.5" aria-hidden="true" />{{ ui.express }}</span>
-              <span v-if="isOutOfStock" class="font-medium text-destructive">{{ messages.storefront.outOfStock }}</span>
-              <span v-else-if="isLowStock" class="font-medium text-amber-700 dark:text-amber-400">{{ ui.onlyLeft }}</span>
+        <!-- 商品展台：品牌色打底，叠一层封面的明暗纹理；封面是什么颜色都不会发灰发浑 -->
+        <div class="relative isolate -mx-3 -mt-4 min-w-0 overflow-hidden bg-brand p-5 text-white sm:mx-0 sm:mt-0 sm:rounded-3xl sm:p-6 lg:col-start-1">
+          <img :src="data.coverImage || defaultProductImage" alt="" aria-hidden="true" class="pointer-events-none absolute inset-0 -z-20 h-full w-full scale-150 object-cover opacity-40 mix-blend-luminosity blur-2xl" />
+          <div class="absolute inset-0 -z-10 bg-gradient-to-r from-black/55 via-black/40 to-black/20" aria-hidden="true" />
+          <div class="flex items-center gap-4 sm:gap-6">
+            <button type="button" class="relative size-24 shrink-0 overflow-hidden rounded-2xl bg-white/10 shadow-xl shadow-black/40 ring-1 ring-white/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:size-32" :aria-label="displayName" @click="previewImage = { src: data.coverImage || defaultProductImage, alt: displayName }">
+              <div v-if="!coverLoaded" class="absolute inset-0 animate-pulse bg-white/10" aria-hidden="true" />
+              <img :src="data.coverImage || defaultProductImage" :alt="displayName" width="128" height="128" loading="eager" decoding="async" fetchpriority="high" class="h-full w-full object-cover transition-opacity duration-300" :class="coverLoaded ? 'opacity-100' : 'opacity-0'" @load="coverLoaded = true" @error="coverLoaded = true" />
+            </button>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80">
+                <span>{{ data.categoryName || messages.productCheckout.defaultCategory }}</span>
+                <span v-if="selectedSku.deliveryType === 'EXPRESS'" class="inline-flex items-center gap-1"><TruckIcon class="size-3.5" aria-hidden="true" />{{ ui.express }}</span>
+                <span v-if="isOutOfStock" class="font-semibold text-red-300">{{ messages.storefront.outOfStock }}</span>
+                <span v-else-if="isLowStock" class="font-semibold text-amber-300">{{ ui.onlyLeft }}</span>
+              </div>
+              <h1 class="mt-1.5 break-words text-xl font-bold leading-tight tracking-tight sm:text-[2rem]">{{ displayName }}</h1>
+              <p v-if="displaySubtitle" class="mt-2 line-clamp-2 max-w-xl text-[13px] leading-5 text-white/80 sm:text-sm sm:leading-6">{{ displaySubtitle }}</p>
+              <!-- 有多个规格时价格已经显示在规格卡和总计里，这里不再重复 -->
+              <p v-if="!hasSkuPanel" class="mt-3 text-3xl font-bold tabular-nums leading-none"><span class="mr-1 text-base text-white/70">{{ priceSymbol }}</span>{{ selectedSku.price }}</p>
+              <p v-if="priceCurrencyFallbackNotice" class="mt-1.5 text-xs leading-5 text-white/70">{{ priceCurrencyFallbackNotice }}</p>
+              <p v-if="selectedSku.deliveryType === 'SUPPLIER'" class="mt-1.5 text-xs leading-5 text-white/70">{{ preferEn ? "Supplier stock is checked live before payment is created." : "提交订单时会先实时向供应商确认库存，通过后才创建付款订单。" }}</p>
             </div>
-            <h1 class="mt-1 break-words text-xl font-semibold leading-tight tracking-tight sm:text-2xl">{{ displayName }}</h1>
-            <p v-if="displaySubtitle" class="mt-1 line-clamp-2 max-w-2xl text-[13px] leading-5 text-muted-foreground sm:text-sm">{{ displaySubtitle }}</p>
-            <!-- 有多个规格时价格已经显示在规格卡和总计里，这里不再重复 -->
-            <p v-if="!hasSkuPanel" class="mt-2 text-2xl font-semibold tabular-nums leading-none"><span class="mr-0.5 text-sm text-muted-foreground">{{ priceSymbol }}</span>{{ selectedSku.price }}</p>
-            <p v-if="priceCurrencyFallbackNotice" class="mt-1.5 text-xs leading-5 text-muted-foreground">{{ priceCurrencyFallbackNotice }}</p>
-            <p v-if="selectedSku.deliveryType === 'SUPPLIER'" class="mt-1.5 text-xs leading-5 text-muted-foreground">{{ preferEn ? "Supplier stock is checked live before payment is created." : "提交订单时会先实时向供应商确认库存，通过后才创建付款订单。" }}</p>
-            <!-- 手机端支付区在下方，这里提前告诉用户能怎么付 -->
-            <PaymentMarks v-if="requiresPayment && allBrands.length" :brands="allBrands.slice(0, 4)" class="mt-2.5 lg:hidden" :aria-label="messages.productCheckout.paymentMethod" />
           </div>
+          <!-- 手机端支付区在下方，这里提前告诉用户能怎么付 -->
+          <PaymentMarks v-if="requiresPayment && allBrands.length" :brands="allBrands.slice(0, 4)" size="lg" class="mt-4 lg:hidden" :aria-label="messages.productCheckout.paymentMethod" />
         </div>
 
         <!-- 左侧：第 1 步 选择金额。DOM 顺序保证手机端是 SKU → 订单 → 描述 -->
-        <section v-if="hasSkuPanel" :class="[panelClass, 'min-w-0 self-start p-4 sm:p-5 lg:col-start-1']">
+        <section v-if="hasSkuPanel" class="min-w-0 self-start py-2 lg:col-start-1">
           <div class="flex items-center justify-between gap-3">
-            <h2 class="flex items-center gap-2.5 text-[15px] font-semibold"><span :class="stepClass">1</span>{{ messages.productCheckout.selectSku || 'Select option' }}</h2>
+            <h2 class="flex items-center gap-2.5 text-base font-bold"><span :class="stepClass">1</span>{{ messages.productCheckout.selectSku || 'Select option' }}</h2>
             <span class="text-xs tabular-nums text-muted-foreground">{{ ui.optionCount }}</span>
           </div>
           <!-- 手机端超过 SKU_COLLAPSED_COUNT 个时默认折叠，桌面端全部显示 -->
-          <div class="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3" role="group" :aria-label="messages.productCheckout.selectSku || 'Select option'">
+          <div class="mt-3.5 grid grid-cols-2 gap-3 sm:grid-cols-3" role="group" :aria-label="messages.productCheckout.selectSku || 'Select option'">
             <button
               v-for="(sku, index) in data.skus"
               :key="sku.id"
               type="button"
-              class="relative flex min-h-[5.25rem] min-w-0 flex-col justify-between gap-3 rounded-lg border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-              :class="[
-                String(sku.id) === selectedSkuId ? 'border-brand bg-brand-soft ring-1 ring-brand' : 'border-border bg-background hover:border-foreground/30',
-                sku.availableStock === 0 ? 'opacity-55' : '',
-                isSkuCollapsed(sku, index) ? 'max-lg:hidden' : '',
-              ]"
+              class="relative flex min-h-[6.25rem] min-w-0 flex-col justify-between gap-3 rounded-2xl border p-3.5 text-left transition-[background-color,border-color,box-shadow,transform] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand active:scale-[0.98] motion-reduce:transition-none"
+              :class="[skuTileClass(sku), isSkuCollapsed(sku, index) ? 'max-lg:hidden' : '']"
               :aria-pressed="String(sku.id) === selectedSkuId"
               @click="selectedSkuId = String(sku.id)"
             >
               <span class="flex items-start justify-between gap-2">
                 <span class="min-w-0 break-words text-[13px] font-medium leading-5">{{ sku.name }}</span>
-                <span v-if="sku.availableStock === 0" class="shrink-0 text-xs leading-5 text-muted-foreground">{{ preferEn ? "Sold out" : "售罄" }}</span>
-                <CheckIcon v-else-if="String(sku.id) === selectedSkuId" class="mt-0.5 size-4 shrink-0 text-brand" :stroke-width="2.5" aria-hidden="true" />
+                <span v-if="sku.availableStock === 0" class="shrink-0 text-xs leading-5">{{ preferEn ? "Sold out" : "售罄" }}</span>
+                <span v-else-if="String(sku.id) === selectedSkuId" class="grid size-5 shrink-0 place-items-center rounded-full bg-white text-brand" aria-hidden="true"><CheckIcon class="size-3.5" :stroke-width="3.5" /></span>
               </span>
-              <span class="text-lg font-semibold tabular-nums leading-none" :class="sku.availableStock === 0 ? 'text-muted-foreground line-through' : ''"><span class="mr-0.5 text-xs font-medium text-muted-foreground">{{ skuPriceSymbol(sku) }}</span>{{ sku.price }}</span>
+              <span class="text-[1.65rem] font-bold tabular-nums leading-none tracking-tight"><span class="mr-1 text-xs font-semibold tracking-normal opacity-70">{{ skuPriceSymbol(sku) }}</span><span :class="sku.availableStock === 0 ? 'line-through decoration-2' : ''">{{ sku.price }}</span></span>
             </button>
           </div>
-          <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="mt-2 h-10 w-full gap-1.5 text-sm font-medium text-muted-foreground lg:hidden" :aria-expanded="skuExpanded" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}<ChevronDownIcon class="size-4 transition-transform" :class="skuExpanded ? 'rotate-180' : ''" aria-hidden="true" /></Button>
+          <Button v-if="data.skus.length > SKU_COLLAPSED_COUNT" type="button" variant="ghost" class="mt-2 h-10 w-full gap-1.5 text-sm font-medium text-brand lg:hidden" :aria-expanded="skuExpanded" @click="skuExpanded = !skuExpanded">{{ skuToggleLabel }}<ChevronDownIcon class="size-4 transition-transform" :class="skuExpanded ? 'rotate-180' : ''" aria-hidden="true" /></Button>
         </section>
 
-        <section :class="[panelClass, 'grid min-w-0 content-start gap-3.5 self-start p-4 sm:p-5 lg:col-start-1']">
-          <h2 class="flex items-center gap-2.5 text-[15px] font-semibold"><span :class="stepClass">{{ infoStep }}</span>{{ orderInfoTitle }}</h2>
-          <div v-if="!user" class="flex items-start gap-2.5 rounded-lg bg-brand-soft p-3 text-sm leading-6">
-            <UserRoundIcon class="mt-1 size-4 shrink-0 text-brand" aria-hidden="true" />
-            <p>
-              <a :href="loginHref" class="font-semibold text-brand underline underline-offset-2">{{ messages.productCheckout.signInLink || 'Sign in' }}</a>
-              — {{ messages.productCheckout.loginToCheckoutHint || 'Sign in to place an order.' }}
-            </p>
+        <section :class="[panelClass, 'grid min-w-0 content-start gap-4 self-start p-4 sm:p-6 lg:col-start-1']">
+          <h2 class="flex items-center gap-2.5 text-base font-bold"><span :class="stepClass">{{ infoStep }}</span>{{ orderInfoTitle }}</h2>
+          <div v-if="!user" class="flex items-center gap-3 rounded-xl bg-brand-soft p-3 text-sm leading-5">
+            <UserRoundIcon class="size-5 shrink-0 text-brand" aria-hidden="true" />
+            <p class="min-w-0 flex-1">{{ messages.productCheckout.loginToCheckoutHint || 'Sign in to place an order.' }}</p>
+            <a :href="loginHref" class="shrink-0 rounded-lg bg-brand px-3.5 py-2 font-semibold text-white">{{ messages.productCheckout.signInLink || 'Sign in' }}</a>
           </div>
           <label class="grid min-w-0 gap-1.5 text-sm font-medium sm:max-w-md"><span class="flex items-center gap-1">{{ messages.productCheckout.contactEmail }}<span class="text-destructive">*</span></span><Input id="checkout-contactEmail" v-model="contactValue" type="email" inputmode="email" autocomplete="email" required class="h-11 bg-background shadow-none" /></label>
           <FieldSet v-if="selectedSku.deliveryType === 'EXPRESS'" class="min-w-0 gap-4 border-t border-border pt-4">
@@ -117,28 +115,28 @@
 
         <!-- 右栏：支付方式 + 总计。屏幕够高时吸顶，付款方式很多时只滚动列表，总计和按钮保持可见 -->
         <aside class="min-w-0 self-start lg:col-start-2 lg:row-span-4 lg:row-start-1" :class="stickyClass">
-          <div :class="[panelClass, 'flex min-w-0 flex-col', stickyMaxClass]">
+          <div :class="[panelClass, 'flex min-w-0 flex-col shadow-xl shadow-black/5', stickyMaxClass]">
             <section class="grid min-w-0 content-start gap-3.5 p-4 sm:p-5" :class="stickyScrollClass">
-              <h2 class="flex items-center gap-2.5 text-[15px] font-semibold"><span :class="stepClass">{{ payStep }}</span>{{ requiresPayment ? ui.pay : ui.confirm }}</h2>
+              <h2 class="flex items-center gap-2.5 text-base font-bold"><span :class="stepClass">{{ payStep }}</span>{{ requiresPayment ? ui.pay : ui.confirm }}</h2>
               <p v-if="requiresPayment && !methods.length" class="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{{ messages.productCheckout.noPaymentMethod }}</p>
-              <div v-if="requiresPayment && methods.length" class="divide-y divide-border overflow-hidden rounded-lg border border-border" role="radiogroup" :aria-label="messages.productCheckout.paymentMethod">
+              <div v-if="requiresPayment && methods.length" class="grid gap-2.5" role="radiogroup" :aria-label="messages.productCheckout.paymentMethod">
                 <label
                   v-for="item in methodOptions"
                   :key="item.key"
-                  class="relative flex cursor-pointer gap-3 p-3.5 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-brand"
-                  :class="selectedMethod === item.key ? 'bg-brand-soft' : 'bg-background hover:bg-muted/40'"
+                  class="relative flex cursor-pointer gap-3 rounded-xl border-2 p-3 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand"
+                  :class="selectedMethod === item.key ? 'border-brand bg-brand-soft' : 'border-border bg-card hover:border-foreground/25'"
                 >
                   <input v-model="selectedMethod" type="radio" name="paymentMethod" :value="item.key" class="sr-only" />
-                  <span class="mt-0.5 size-4 shrink-0 rounded-full bg-background" :class="selectedMethod === item.key ? 'border-[5px] border-brand' : 'border border-foreground/30'" aria-hidden="true" />
+                  <span class="mt-0.5 size-4 shrink-0 rounded-full bg-card" :class="selectedMethod === item.key ? 'border-[5px] border-brand' : 'border-2 border-foreground/25'" aria-hidden="true" />
                   <span class="min-w-0 flex-1">
                     <span class="flex items-start justify-between gap-3">
                       <span class="min-w-0 break-words text-sm font-semibold leading-5">{{ item.name }}</span>
                       <!-- 只有产生手续费时才显示金额，避免每一行都重复总价 -->
                       <span v-if="item.feeMinor > 0" class="shrink-0 text-xs leading-5 tabular-nums text-muted-foreground">{{ preferEn ? "Fee" : "手续费" }} +{{ priceSymbol }}{{ formatMinorAmount(item.feeMinor) }}</span>
                     </span>
-                    <PaymentMarks v-if="item.brands.length" :brands="item.brands" class="mt-2" />
+                    <PaymentMarks v-if="item.brands.length" :brands="item.brands" size="lg" class="mt-2" />
                     <span v-else class="mt-0.5 block text-xs text-muted-foreground">{{ item.channel ? channelLabel(item.channel) : item.currency }}</span>
-                    <span v-if="selectedMethod === item.key && hasDeviceWallet(item.brands)" class="mt-2 block text-xs leading-5 text-muted-foreground">{{ ui.walletHint }}</span>
+                    <span v-if="selectedMethod === item.key && hasDeviceWallet(item.brands)" class="mt-2 flex items-start gap-1.5 text-xs leading-5 text-muted-foreground"><SmartphoneIcon class="mt-0.5 size-3.5 shrink-0 text-brand" aria-hidden="true" />{{ ui.walletHint }}</span>
                   </span>
                 </label>
               </div>
@@ -153,36 +151,46 @@
               </div>
             </section>
 
-            <div class="shrink-0 border-t border-border p-4 sm:p-5">
+            <div class="relative shrink-0 border-t-2 border-dashed border-border p-4 sm:p-5">
+              <!-- 撕线两端的半圆缺口，颜色与页面背景一致 -->
+              <span class="absolute -left-[11px] -top-[11px] size-5 rounded-full border border-border bg-muted [clip-path:inset(0_0_0_50%)] dark:bg-background" aria-hidden="true" />
+              <span class="absolute -right-[11px] -top-[11px] size-5 rounded-full border border-border bg-muted [clip-path:inset(0_50%_0_0)] dark:bg-background" aria-hidden="true" />
               <div class="grid gap-1.5 text-sm">
                 <template v-if="discountPreview || selectedPaymentFeeMinor > 0">
                   <div class="flex justify-between gap-4"><span class="text-muted-foreground">{{ discountPreview ? messages.productCheckout.originalAmount : ui.subtotal }}</span><span class="tabular-nums">{{ priceSymbol }}{{ discountPreview ? discountPreview.originalAmount : selectedSku.price }}</span></div>
                   <div v-if="discountPreview" class="flex justify-between gap-4"><span class="text-muted-foreground">{{ t(messages.productCheckout.appliedDiscount, { code: discountPreview.code }) }}</span><span class="tabular-nums text-emerald-700 dark:text-emerald-400">-{{ priceSymbol }}{{ discountPreview.discountAmount }}</span></div>
                   <div v-if="selectedPaymentFeeMinor > 0" class="flex justify-between gap-4"><span class="text-muted-foreground">{{ preferEn ? "Payment method fee" : "支付方式手续费" }}</span><span class="tabular-nums">{{ priceSymbol }}{{ selectedPaymentFeeAmount }}</span></div>
                 </template>
-                <div class="flex items-baseline justify-between gap-4" :class="discountPreview || selectedPaymentFeeMinor > 0 ? 'mt-1.5 border-t border-border pt-3' : ''">
-                  <span class="font-medium">{{ messages.productCheckout.amountDue }}</span>
-                  <span class="text-2xl font-semibold tabular-nums"><span class="mr-0.5 text-sm text-muted-foreground">{{ priceSymbol }}</span>{{ payableAmount }}</span>
+                <div class="flex items-end justify-between gap-4" :class="discountPreview || selectedPaymentFeeMinor > 0 ? 'mt-1.5 border-t border-border pt-3' : ''">
+                  <span class="pb-0.5 font-semibold">{{ messages.productCheckout.amountDue }}</span>
+                  <span class="text-[2rem] font-bold tabular-nums leading-none tracking-tight"><span class="mr-1 text-sm font-semibold tracking-normal text-muted-foreground">{{ priceSymbol }}</span>{{ payableAmount }}</span>
                 </div>
               </div>
               <p v-if="eligibilityMessage" class="mt-2 text-sm text-destructive" role="alert">{{ eligibilityMessage }}</p>
               <!-- 桌面端：提交按钮；手机端由底部固定栏代替 -->
-              <Button type="submit" class="mt-4 h-12 w-full rounded-lg text-[15px] font-semibold shadow-none max-lg:hidden" :disabled="submitDisabled">{{ submitLabel }}</Button>
-              <p class="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground"><LockIcon class="size-3.5" aria-hidden="true" />{{ ui.secure }} · {{ ui.records }}</p>
+              <Button type="submit" :class="[payButtonClass, 'mt-4 w-full max-lg:hidden']" :disabled="submitDisabled">{{ submitLabel }}</Button>
+              <ul class="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <li class="flex items-center gap-1"><ShieldCheckIcon class="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />{{ ui.secure }}</li>
+                <li class="flex items-center gap-1"><ReceiptTextIcon class="size-3.5" aria-hidden="true" />{{ ui.records }}</li>
+              </ul>
             </div>
           </div>
         </aside>
 
-        <div :class="[panelClass, 'min-w-0 divide-y divide-border self-start lg:col-start-1']">
-          <section v-if="displayDescription" class="p-4 sm:p-5">
-            <h2 class="text-[15px] font-semibold">{{ messages.productCheckout.productDetails }}</h2>
+        <div class="grid min-w-0 content-start gap-4 self-start lg:col-start-1">
+          <section v-if="displayDescription" :class="[panelClass, 'p-4 sm:p-6']">
+            <h2 class="text-base font-bold">{{ messages.productCheckout.productDetails }}</h2>
             <!-- eslint-disable vue/no-v-html -->
             <div ref="descriptionRef" class="product-rich-content mt-3 break-words text-sm leading-7 text-foreground [&_a]:text-primary [&_a]:underline [&_blockquote]:my-2 [&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_h1]:mb-2 [&_h1]:mt-4 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mb-2 [&_h3]:mt-3 [&_h3]:text-[1.1rem] [&_h3]:font-semibold [&_img]:my-4 [&_img]:block [&_img]:h-auto [&_img]:max-w-full [&_img]:cursor-zoom-in [&_img]:rounded-md [&_img]:border [&_li]:my-1 [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:my-2 [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6" @click="previewDescriptionImage" v-html="displayDescription" />
             <!-- eslint-enable vue/no-v-html -->
           </section>
-          <section class="p-4 text-sm leading-6 sm:p-5">
-            <h2 class="text-[15px] font-semibold">{{ messages.productCheckout.purchaseInstructions }}</h2>
-            <p class="mt-2 whitespace-pre-wrap text-muted-foreground">{{ purchaseNote }}</p>
+          <!-- 付款前需要看的内容，用提示色区分于普通详情 -->
+          <section class="flex gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950 sm:p-5 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+            <InfoIcon class="mt-0.5 size-5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <div class="min-w-0">
+              <h2 class="font-bold">{{ messages.productCheckout.purchaseInstructions }}</h2>
+              <p class="mt-1 whitespace-pre-wrap">{{ purchaseNote }}</p>
+            </div>
           </section>
         </div>
       </form>
@@ -190,12 +198,12 @@
     </div>
 
     <!-- 手机端底部固定结算栏：左边金额，右边按钮，通过 form 属性提交上面的表单 -->
-    <div class="fixed inset-x-0 bottom-0 z-40 flex items-center gap-4 border-t border-border bg-background px-4 pt-2.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom))] lg:hidden">
+    <div class="fixed inset-x-0 bottom-0 z-40 flex items-center gap-4 border-t border-border bg-card px-4 pt-2.5 pb-[calc(0.625rem_+_env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-12px_rgb(0_0_0/0.18)] lg:hidden">
       <div class="shrink-0">
         <p class="text-xs text-muted-foreground">{{ messages.productCheckout.amountDue }}</p>
-        <p class="text-lg font-semibold tabular-nums leading-6">{{ priceSymbol }}{{ payableAmount }}</p>
+        <p class="text-xl font-bold tabular-nums leading-6 tracking-tight">{{ priceSymbol }}{{ payableAmount }}</p>
       </div>
-      <Button type="submit" form="product-checkout-form" class="h-12 min-w-0 flex-1 rounded-lg text-[15px] font-semibold shadow-none" :disabled="submitDisabled">{{ submitLabel }}</Button>
+      <Button type="submit" form="product-checkout-form" :class="[payButtonClass, 'min-w-0 flex-1']" :disabled="submitDisabled">{{ submitLabel }}</Button>
     </div>
 
     <Dialog :open="Boolean(previewImage)" @update:open="(open) => { if (!open) previewImage = null; }">
@@ -227,7 +235,7 @@ import { ref, computed, watch, onMounted, nextTick } from "vue";
 import { toTypedSchema } from "@vee-validate/zod";
 import { Field as VeeField, useForm } from "vee-validate";
 import { z } from "zod";
-import { CheckIcon, ChevronDownIcon, LockIcon, TicketPercentIcon, TruckIcon, UserRoundIcon, XIcon } from "@lucide/vue";
+import { CheckIcon, ChevronDownIcon, InfoIcon, ReceiptTextIcon, ShieldCheckIcon, SmartphoneIcon, TicketPercentIcon, TruckIcon, UserRoundIcon, XIcon } from "@lucide/vue";
 import { toast } from "vue-sonner";
 import { useData } from "vike-vue/useData";
 import { usePageContext } from "vike-vue/usePageContext";
@@ -312,8 +320,15 @@ function skuPriceSymbol(sku: Data["skus"][number]): string {
 }
 
 // 统一的面板 / 步骤编号样式，集中在这里改
-const panelClass = "rounded-xl border border-border bg-card";
-const stepClass = "grid size-5 shrink-0 place-items-center rounded-full bg-foreground text-[11px] font-semibold tabular-nums text-background";
+const panelClass = "rounded-2xl border border-border bg-card";
+const stepClass = "grid size-6 shrink-0 place-items-center rounded-lg bg-brand text-xs font-bold tabular-nums text-white";
+const payButtonClass = "h-13 rounded-xl bg-brand text-base font-semibold text-white shadow-lg shadow-brand/30 hover:bg-brand/90 disabled:shadow-none";
+
+function skuTileClass(sku: Data["skus"][number]) {
+  if (String(sku.id) === selectedSkuId.value) return "border-brand bg-brand text-white shadow-lg shadow-brand/25";
+  if (sku.availableStock === 0) return "border-dashed border-foreground/20 bg-transparent text-muted-foreground";
+  return "border-border bg-card hover:border-brand/60 hover:shadow-md";
+}
 
 // 只有一个 SKU 时不显示「选择金额」面板，后面的步骤编号顺延
 const hasSkuPanel = computed(() => data.skus.length > 1);
