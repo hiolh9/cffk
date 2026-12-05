@@ -15,8 +15,8 @@
         <option v-for="b in banks" :key="b.accountId" :value="b.accountId">{{ b.accountName }}</option>
       </select>
       <div v-if="form.paidBy === 'OWNER_CLEARING'" class="rounded-md border bg-muted/30 px-3 py-2 text-xs">
-        <div>Owner Clearing 可用余额：<strong>RM {{ (clearingBalance ?? 0).toFixed(2) }}</strong></div>
-        <div class="text-muted-foreground">必须先在“Owner Clearing 转账”记录公司银行转给老板的款项。</div>
+        <div>Owner Clearing 当前账面余额：<strong>RM {{ (clearingBalance ?? 0).toFixed(2) }}</strong></div>
+        <div class="text-muted-foreground">必须先记录公司银行转入；实际是否足额以采购日期的账面余额为准，提交时由服务器核对。</div>
       </div>
       <input v-model="form.orderReference" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="顾客订单号 / Invoice No." />
       <input v-model="form.supplierName" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="供应商" />
@@ -45,7 +45,7 @@
       </p>
     </div>
     <label class="flex items-center gap-2 text-xs"><input v-model="form.isTaxDeductible" type="checkbox" /> 标记为可抵税（需保留业务凭证）</label>
-    <div class="flex gap-2"><Button size="sm" :disabled="saving || (form.paidBy === 'BUSINESS' && !form.bankAccountId) || (form.paidBy === 'OWNER_CLEARING' && totalPaidMyr > (clearingBalance ?? 0) + 0.009)" @click="create">{{ saving ? "保存中..." : "记录采购与 COGS" }}</Button><Button size="sm" variant="outline" :disabled="loading" @click="load">刷新</Button></div>
+    <div class="flex gap-2"><Button size="sm" :disabled="saving || (form.paidBy === 'BUSINESS' && !form.bankAccountId)" @click="create">{{ saving ? "保存中..." : "记录采购与 COGS" }}</Button><Button size="sm" variant="outline" :disabled="loading" @click="load">刷新</Button></div>
     <div class="overflow-x-auto border-t pt-2">
       <table class="w-full text-xs">
         <thead class="text-left text-muted-foreground"><tr><th class="py-2">订单</th><th>供应商</th><th>资金来源</th><th>商品原币金额</th><th>商品成本 MYR</th><th>手续费 MYR</th><th>实际扣款 MYR</th><th>已报销</th><th>待报销</th><th></th></tr></thead>
@@ -117,7 +117,6 @@ async function create() {
   if(!Number.isFinite(totalPaidMyr.value)||totalPaidMyr.value<=0||safeFeeMyr.value<0||productAmountMyr.value<=0){toast.error("MYR 实际扣款必须大于手续费，且商品成本必须大于 0");return;}
   if(form.currency==="MYR"&&Math.abs(productAmountMyr.value-Number(form.originalAmount))>0.01){toast.error("MYR 商品金额必须等于扣除手续费后的商品成本");return;}
   if(form.paidBy==="BUSINESS"&&!form.bankAccountId){toast.error("公司银行直接付款必须选择实际扣款账户");return;}
-  if(form.paidBy==="OWNER_CLEARING"&&totalPaidMyr.value>(clearingBalance.value??0)+0.009){toast.error("Owner Clearing 可用余额不足，请先记录公司银行转入老板账户的款项");return;}
   saving.value=true;
   try {
     const fundingSource = form.paidBy;
