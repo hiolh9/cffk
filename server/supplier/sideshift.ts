@@ -614,7 +614,7 @@ export async function createSideShiftFixedGasTopup(
   if (!normalizedSource.contract || !["USDC", "USDT", "PYUSD"].includes(normalizedSource.asset)) {
     throw new Error("SIDESHIFT_GAS_SOURCE_MUST_BE_ALLOWLISTED_STABLECOIN");
   }
-  if (!/^(?:0|[1-9]\\d{0,17})(?:\\.\\d{1,18})?$/.test(input.gasAmount) || Number(input.gasAmount) <= 0) {
+  if (!/^(?:0|[1-9]\d{0,17})(?:\.\d{1,18})?$/.test(input.gasAmount) || Number(input.gasAmount) <= 0) {
     throw new Error("SIDESHIFT_GAS_SETTLE_AMOUNT_INVALID");
   }
 
