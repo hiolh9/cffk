@@ -539,7 +539,7 @@ test("signed transaction verifier accepts Turnkey's standard EIP-155 legacy resp
     data: "0x",
     chainId,
   });
-  const signed = "0xf864018504a817c80082520894" + to.slice(2) + "8025a0"
+  const signed = "0xf864018504a817c80082520894" + to.slice(2) + "808025a0"
     + "1".repeat(64) + "a0" + "2".repeat(64);
   assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, signed, chainId));
 });
