@@ -190,9 +190,11 @@ async function request<T>(
       method,
       headers,
       ...(body ? { body } : {}),
-      redirect: "follow",
+      // Never forward SideShift signatures or account secrets to redirect targets.
+      redirect: "manual",
       signal: controller.signal,
     });
+    if (response.status >= 300 && response.status < 400) throw new Error("SIDESHIFT_REDIRECT_REJECTED");
     text = await response.text();
   } finally {
     clearTimeout(timeout);
