@@ -527,6 +527,23 @@ test("Turnkey signed EIP-155 transaction must preserve the exact unsigned payloa
   assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, "0x1234", input.chainId));
 });
 
+test("signed transaction verifier accepts Turnkey's standard EIP-155 legacy response shape", () => {
+  const to = "0x3333333333333333333333333333333333333333";
+  const chainId = 1n;
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce: 1n,
+    gasPrice: 20_000_000_000n,
+    gasLimit: 21_000n,
+    to,
+    value: 0n,
+    data: "0x",
+    chainId,
+  });
+  const signed = "0xf86c018504a817c80082520894" + to.slice(2) + "8025a0"
+    + "1".repeat(64) + "a0" + "2".repeat(64);
+  assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, signed, chainId));
+});
+
 test("Turnkey signer refuses incomplete or mismatched EVM wallet configuration", () => {
   assert.equal(getTurnkeyEvmConfig({}, wallet), null);
   assert.throws(() => getTurnkeyEvmConfig({
