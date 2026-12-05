@@ -304,12 +304,16 @@ test("Alipay treats a missing provider trade as verified pending", async () => {
 
 test("Alipay keeps other query errors unverified", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({
+  let redirectMode: RequestRedirect | undefined;
+  globalThis.fetch = async (_input, init) => {
+    redirectMode = init?.redirect;
+    return new Response(JSON.stringify({
     alipay_trade_query_response: {
       code: "40002",
       sub_code: "isv.invalid-signature",
     },
   }), { status: 200 });
+  };
   try {
     const adapter = createProviderAdapter("ALIPAY", {
       schemaVersion: 1,
