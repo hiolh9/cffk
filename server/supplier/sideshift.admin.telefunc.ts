@@ -935,6 +935,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       && existingEvent.outputQuantity === settledQuantity
       && existingEvent.externalRef === reload.shiftId
       && existingEvent.txHash === (reload.walletTransferHash || supplierShift.depositHash)
+      && (!existingEvent.evidenceRef || normalizeHash(existingEvent.evidenceRef) === verifiedTronTransfer.transactionId)
       && Boolean(existingEvent.journalEntryId);
     if (!matches || Number(existingEvent.outputValueMyr) <= 0) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
     event = {
@@ -964,7 +965,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       txHash: reload.walletTransferHash,
       counterpartyAddress: reload.depositAddress,
       exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
-      evidenceRef: supplierShift.settleHash,
+      evidenceRef: verifiedTronTransfer.transactionId,
       notes: `SideShift settled ${reload.depositAmount} ${reload.depositCoin}/${reload.depositNetwork} → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}. SideShift sweep hash: ${supplierShift.depositHash}.`,
       createdBy: adminUserId,
     });
@@ -985,7 +986,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     sourceAssetCostMyr: event.inputCostMyr,
     supplierCreditStatus: "BALANCE_CONFIRMED",
     supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
-    supplierCreditTxHash: supplierShift.settleHash,
+    supplierCreditTxHash: verifiedTronTransfer.transactionId,
     sideShiftStatus: supplierShift.status,
     depositHash: supplierShift.depositHash,
     settleHash: supplierShift.settleHash,
