@@ -298,6 +298,7 @@ test("Alipay keeps other query errors unverified", async () => {
     assert.equal(result.verified, false);
     assert.equal(result.status, "PENDING");
     assert.equal(result.message, "ALIPAY_QUERY_FAILED");
+    assert.equal(redirectMode, "manual", "Alipay signed queries must never follow redirects");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -327,6 +328,7 @@ test("Alipay web and face-to-face modes create signed provider requests", async 
     const faceToFace = await adapter.create({ orderNo: "ORD-5", amount: 1234, subject: "Order", channel: "face_to_face", notifyUrl: "https://shop.example/notify", returnUrl: "https://shop.example/result" });
     assert.deepEqual(faceToFace, { mode: "qr", qrCode: "https://qr.example/code", paymentOrderNo: "ORD-5" });
     assert.equal(requests.length, 1);
+    assert.equal(requests[0]!.redirect, "manual", "Alipay signed requests must never follow redirects");
     const faceUrl = new URL(requests[0]!.url);
     assert.equal(faceUrl.searchParams.get("method"), "alipay.trade.precreate");
     assert.equal(JSON.parse(faceUrl.searchParams.get("biz_content")!).product_code, "QR_CODE_OFFLINE");
@@ -347,7 +349,11 @@ test("Alipay callbacks require the configured application and seller IDs", async
 
 test("Alipay active query rejects a response for another merchant order", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ alipay_trade_query_response: { code: "10000", out_trade_no: "ORD-other", trade_no: "TRADE-5", total_amount: "12.34", trade_status: "TRADE_SUCCESS" } }), { status: 200 });
+  let redirectMode: RequestRedirect | undefined;
+  globalThis.fetch = async (_input, init) => {
+    redirectMode = init?.redirect;
+    return new Response(JSON.stringify({ alipay_trade_query_response: { code: "10000", out_trade_no: "ORD-other", trade_no: "TRADE-5", total_amount: "12.34", trade_status: "TRADE_SUCCESS" } }), { status: 200 });
+  };
   try {
     const adapter = createProviderAdapter("ALIPAY", { schemaVersion: 1, modes: ["web"], baseUrl: "https://openapi.alipay.example", appId: "app-1", sellerId: "seller-1", privateKey: testPrivateKey, alipayPublicKey: testPublicKey, notifyUrl: "https://shop.example/notify", returnUrl: "https://shop.example/result" });
     const result = await adapter.query!({ orderNo: "ORD-5", amount: 1234 });
