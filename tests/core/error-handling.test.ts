@@ -93,3 +93,19 @@ test("expected business errors are not reported as unexpected errors", () => {
   }
   assert.equal(entries.length, 0);
 });
+
+
+test("errorCode preserves sanitized Turnkey provider errors", () => {
+  assert.equal(
+    errorCode(new Error("TURNKEY_EVM_API_403_7_You dont have sufficient permissions to take this action")),
+    "TURNKEY_EVM_API_403_7_You dont have sufficient permissions to take this action",
+  );
+});
+
+test("errorCode preserves RPC provider codes", () => {
+  assert.equal(errorCode(new Error("SIDESHIFT_EVM_RPC_HTTP_429")), "SIDESHIFT_EVM_RPC_HTTP_429");
+});
+
+test("errorCode does not expose arbitrary unexpected error messages", () => {
+  assert.equal(errorCode(new Error("fetch failed with secret token abc123")), "REQUEST_FAILED");
+});
