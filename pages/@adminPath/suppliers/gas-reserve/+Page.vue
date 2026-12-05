@@ -31,7 +31,7 @@
           </div>
           <div class="flex items-center gap-2">
             <Label :for="'enabled-' + row.network">启用扫描</Label>
-            <Switch :id="'enabled-' + row.network" v-model:checked="row.enabled" :disabled="savingNetwork === row.network" />
+            <Switch :id="'enabled-' + row.network" v-model:model-value="row.enabled" :disabled="savingNetwork === row.network" />
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
