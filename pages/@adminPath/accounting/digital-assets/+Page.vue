@@ -500,9 +500,13 @@ async function testAllTurnkeySigners() {
   try {
     const aggregate = {
       testedAt: new Date().toISOString(),
+      startIndex: 0,
+      nextIndex: 0,
       total: turnkeyAutomationAssets.value.length + turnkeyNativeAutomationAssets.value.length,
+      tested: 0,
       succeeded: 0,
       failed: 0,
+      complete: true,
       broadcast: false as const,
       results: [] as Array<{ network: string; assetSymbol: string; status: "SIGNED_NOT_BROADCAST" | "FAILED"; errorCode?: string; broadcast: false }>,
     };
@@ -515,8 +519,10 @@ async function testAllTurnkeySigners() {
       }
       aggregate.succeeded += batch.succeeded;
       aggregate.failed += batch.failed;
+      aggregate.tested += batch.tested;
       aggregate.results.push(...batch.results);
       startIndex = batch.nextIndex;
+      aggregate.nextIndex = startIndex;
     }
     if (aggregate.results.length !== aggregate.total) throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INCOMPLETE");
     turnkeyBatchResult.value = aggregate;
