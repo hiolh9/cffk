@@ -384,7 +384,7 @@ async function sourceAssetUsdPrice(
   cache: Map<string, Promise<number>>,
 ) {
   const asset = source.assetSymbol.trim().toUpperCase();
-  if (["USDC", "USDT"].includes(asset)) return 1;
+  if (["USDC", "USDT", "PYUSD"].includes(asset)) return 1;
   const network = source.network.trim().toUpperCase();
   const normalizedNetwork = network === "AVAX" ? "AVALANCHE" : network;
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
