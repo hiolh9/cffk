@@ -141,14 +141,14 @@ export function planSideShiftAutoReloadForRequiredShortfall(
 export function requiresOperatorAcknowledgementAfterTurnkeySubmitRejection(input: {
   latestClaimStatus: string | null;
   latestClaimErrorCode: string | null;
-  latestClaimUpdatedAt: Date | null;
+  latestSigningAttemptAt: Date | null;
   policyUpdatedAt: Date | null;
 }) {
   return input.latestClaimStatus === "CANCELLED"
     && Boolean(input.latestClaimErrorCode?.startsWith("TURNKEY_EVM_SUBMIT_REJECTED_"))
-    && input.latestClaimUpdatedAt !== null
+    && input.latestSigningAttemptAt !== null
     && input.policyUpdatedAt !== null
-    && input.policyUpdatedAt.getTime() <= input.latestClaimUpdatedAt.getTime();
+    && input.policyUpdatedAt.getTime() <= input.latestSigningAttemptAt.getTime();
 }
 
 export function isPublicIpAddress(value: string) {
