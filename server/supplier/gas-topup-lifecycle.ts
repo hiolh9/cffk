@@ -1,3 +1,7 @@
+import { and, eq } from "drizzle-orm";
+import { createDrizzleDb } from "@/database/drizzle";
+import { sideShiftGasTopup } from "@/database/drizzle/schema-sideshift";
+
 export const GAS_TOPUP_STATUSES = [
   "PLANNED",
   "QUOTED",
@@ -79,10 +83,6 @@ export function gasTopupMustPauseForManualReview(input: {
     || input.settlementMismatch || input.destinationBalanceMismatch || input.quoteExpired);
 }
 
-
-import { and, eq } from "drizzle-orm";
-import { createDrizzleDb } from "@/database/drizzle";
-import { sideShiftGasTopup } from "@/database/drizzle/schema-sideshift";
 
 export type CreateGasTopupIntentInput = {
   idempotencyKey: string;
