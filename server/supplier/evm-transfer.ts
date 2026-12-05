@@ -1144,8 +1144,14 @@ export async function submitSideShiftGasTopupDeposit(
     || nativeBalance < maximumGasWei + reserve) {
     throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
   }
-  const maxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
-  if (!Number.isFinite(maxGasMyr) || maxGasMyr <= 0) throw new Error("SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED");
+  const globalMaxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  const networkMaxGasMyr = Number(gasPolicy.maximumGasFeeMyr ?? 0);
+  const maxGasMyr = Math.min(globalMaxGasMyr, networkMaxGasMyr);
+  if (!Number.isFinite(globalMaxGasMyr) || globalMaxGasMyr <= 0
+    || !Number.isFinite(networkMaxGasMyr) || networkMaxGasMyr <= 0
+    || !Number.isFinite(maxGasMyr) || maxGasMyr <= 0) {
+    throw new Error("SIDESHIFT_GAS_NETWORK_AND_GLOBAL_FEE_LIMITS_REQUIRED");
+  }
   const nativeUsd = await binanceNativeUsdPrice(chain.nativeAsset.marketPair);
   const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
   const estimatedGasMyr = Number(maximumGasWei) / 1e18 * nativeUsd * fx.rate;
