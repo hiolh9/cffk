@@ -66,6 +66,7 @@ export async function scanSideShiftGasReserveDeficits(
   database: D1Database,
   runtime: Record<string, unknown>,
   now = new Date(),
+  allowTaskCreation = true,
 ) {
   const db = createDrizzleDb(database);
   const policies = await db.select().from(sideShiftGasReservePolicy)
@@ -80,8 +81,8 @@ export async function scanSideShiftGasReserveDeficits(
   }
   const assets = getTurnkeyEvmAutomationAssets(runtime);
   const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
-  const autoCreateRequested = runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED === true
-    || String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true";
+  const autoCreateRequested = allowTaskCreation && (runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED === true
+    || String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true");
   const signerPreflightAcknowledged = String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "")
     === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED";
   const signerReadiness = autoCreateRequested && signerPreflightAcknowledged && isPublicIpAddress(userIp)
