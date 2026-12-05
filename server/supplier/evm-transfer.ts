@@ -520,6 +520,7 @@ export async function assertNoConflictingSideShiftSourceTransfers(
   database: D1Database,
   sourceAccountId: string,
   currentGasTopupId?: string,
+  currentReloadId?: string,
 ) {
   const db = createDrizzleDb(database);
   const reloads = await db.select({
@@ -528,7 +529,8 @@ export async function assertNoConflictingSideShiftSourceTransfers(
   }).from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.depositAssetAccountId, sourceAccountId));
   const terminalReloadStatuses = new Set(["COMPLETED", "FAILED", "REFUNDED", "EXPIRED", "CANCELLED", "REJECTED"]);
-  if (reloads.some((row) => !terminalReloadStatuses.has(String(row.status).toUpperCase()))) {
+  if (reloads.some((row) => row.reloadId !== currentReloadId
+    && !terminalReloadStatuses.has(String(row.status).toUpperCase()))) {
     throw new Error("SIDESHIFT_SOURCE_ACCOUNT_HAS_ACTIVE_SUPPLIER_RELOAD");
   }
   const gasTopups = await db.select({
@@ -557,7 +559,7 @@ export async function submitSideShiftEvmDeposit(
   const [reload] = await db.select().from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
-  await assertNoConflictingSideShiftSourceTransfers(database, reload.depositAssetAccountId);
+  await assertNoConflictingSideShiftSourceTransfers(database, reload.depositAssetAccountId, undefined, reloadId);
   if (reload.walletTransferHash || ["BROADCAST", "CONFIRMED", "BROADCAST_UNKNOWN", "SIGNING", "REJECTED"].includes(reload.walletTransferStatus)) {
     throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   }
