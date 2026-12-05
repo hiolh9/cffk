@@ -8,7 +8,7 @@ import {
   getTurnkeyEvmConfig,
   signEvmTransactionWithTurnkey,
 } from "../../server/supplier/turnkey-evm";
-import { getNativeEvmFundingCapacity, getSupportedTurnkeyEvmAutomationAssets, getSupportedTurnkeyEvmNativeAutomationAssets, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, resolveRpc, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
+import { classifySideShiftWalletTransferFailure, getNativeEvmFundingCapacity, getSupportedTurnkeyEvmAutomationAssets, getSupportedTurnkeyEvmNativeAutomationAssets, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, isTurnkeyEvmAssetAllowed, isTurnkeyEvmNativeAssetAllowed, matchesNativeEvmTransfer, resolveRpc, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "../../server/supplier/evm-transfer";
 
 const wallet = "0x1111111111111111111111111111111111111111";
 const recipient = "0x2222222222222222222222222222222222222222";
@@ -17,6 +17,17 @@ const EVM_CHAIN_IDS: Record<string, string> = {
   ETHEREUM: "0x1", BASE: "0x2105", ARBITRUM: "0xa4b1", OPTIMISM: "0xa",
   POLYGON: "0x89", BSC: "0x38", AVALANCHE: "0xa86a",
 };
+
+test("SideShift transfer errors distinguish rejected signer submissions from unknown on-chain outcomes", () => {
+  assert.equal(
+    classifySideShiftWalletTransferFailure("TURNKEY_EVM_SUBMIT_REJECTED_TURNKEY_EVM_API_429_8_RESOURCE_EXHAUSTED", false),
+    "REJECTED",
+  );
+  assert.equal(classifySideShiftWalletTransferFailure("TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN", false), "BROADCAST_UNKNOWN");
+  assert.equal(classifySideShiftWalletTransferFailure("TURNKEY_EVM_API_429_ACTIVITY_QUERY", false), "BROADCAST_UNKNOWN");
+  assert.equal(classifySideShiftWalletTransferFailure("D1_WRITE_FAILED_AFTER_RPC_ACCEPTED", true), "BROADCAST_UNKNOWN");
+  assert.equal(classifySideShiftWalletTransferFailure("SIDESHIFT_LIVE_SHIFT_CHANGED_BEFORE_BROADCAST", false), "FAILED");
+});
 
 test("all seven EVM networks have multi-provider RPC pools and fail over after a bad configured endpoint", async () => {
   const originalFetch = globalThis.fetch;
