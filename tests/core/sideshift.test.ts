@@ -509,6 +509,7 @@ test("SideShift gas top-up creates a fixed same-network Base USDC to ETH shift",
       source: {
         accountId: "asset-base-usdc", assetSymbol: "USDC", network: "BASE",
         tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        expectedDecimals: 6,
         maxDepositAmount: "10",
       },
       gasNetwork: "BASE", gasAssetSymbol: "ETH", gasAmount: "0.001",
@@ -526,6 +527,16 @@ test("SideShift gas top-up creates a fixed same-network Base USDC to ETH shift",
     assert.deepEqual(Object.keys(shiftBody ?? {}).sort(), ["affiliateId", "quoteId", "refundAddress", "settleAddress"].sort());
     assert.equal(shiftBody?.quoteId, "gas-quote-123");
     assert.equal(shiftBody?.settleAddress, "0x708Ace035dC55e2558AfF6C99F49BA68FF235747");
+    await assert.rejects(() => createSideShiftFixedGasTopup(runtime, {
+      source: {
+        assetSymbol: "USDC", network: "BASE",
+        tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        expectedDecimals: 18,
+      },
+      gasNetwork: "BASE", gasAssetSymbol: "ETH", gasAmount: "0.001",
+      walletAddress: "0x708Ace035dC55e2558AfF6C99F49BA68FF235747",
+      userIp: "203.0.113.10", externalId: "GAS-test-decimals",
+    }), /SIDESHIFT_GAS_SOURCE_TOKEN_CONTRACT_UNSUPPORTED/);
   } finally {
     globalThis.fetch = originalFetch;
   }
