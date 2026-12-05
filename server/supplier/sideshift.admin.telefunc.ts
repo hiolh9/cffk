@@ -16,6 +16,7 @@ import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConf
 import { canAutoFundSideShift, getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
+import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -752,14 +753,18 @@ export const onAttachSideShiftWalletTransferHash = telefuncAction(async (input: 
   if (reload.walletTransferHash || !["MANUAL_REQUIRED", "NOT_SENT", "FAILED", "REJECTED", "BROADCAST_UNKNOWN"].includes(reload.walletTransferStatus)) {
     appError("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   }
-  await db.update(sideShiftSupplierReload).set({
-    walletTransferHash: txHash,
-    walletTransferStatus: "BROADCAST",
-    walletTransferAttemptedAt: new Date(),
-    walletTransferErrorCode: null,
-    updatedAt: new Date(),
-    notes: "Manual MetaMask transaction hash supplied by admin; awaiting independent on-chain recipient, token and amount verification.",
-  }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+  const attachedAt = new Date();
+  const attach = await database.prepare(
+    "UPDATE sideShiftSupplierReload SET walletTransferHash = ?, walletTransferStatus = ?, walletTransferAttemptedAt = ?, walletTransferErrorCode = NULL, updatedAt = ?, notes = ? WHERE reloadId = ? AND walletTransferHash IS NULL AND walletTransferStatus IN ('MANUAL_REQUIRED', 'NOT_SENT', 'FAILED', 'REJECTED', 'BROADCAST_UNKNOWN')",
+  ).bind(
+    txHash,
+    "BROADCAST",
+    attachedAt.getTime(),
+    attachedAt.getTime(),
+    "Manual MetaMask transaction hash supplied by admin; awaiting independent on-chain recipient, token and amount verification.",
+    reloadId,
+  ).run();
+  if ((attach.meta?.changes ?? 0) !== 1) appError("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "SIDESHIFT_EVM_WALLET_TRANSFER_HASH_ATTACHED",
@@ -783,6 +788,17 @@ export const onPreviewSideShiftSupplierCredit = telefuncAction(async (input: { r
   if (reload.walletTransferStatus !== "CONFIRMED" || !reload.walletTransferHash) appError("SIDESHIFT_WALLET_TRANSFER_NOT_CONFIRMED");
   const shift = await getSideShiftShift(context.env ?? {}, reload.shiftId);
   if (shift.status !== "settled" || !shift.depositHash || !shift.settleHash) appError("SIDESHIFT_RELOAD_NOT_SETTLED");
+  const normalizeHash = (value: string) => value.trim().replace(/^0x/i, "").toLowerCase();
+  if (normalizeHash(shift.depositHash) !== normalizeHash(reload.walletTransferHash)) {
+    appError("SIDESHIFT_EVM_DEPOSIT_HASH_MISMATCH");
+  }
+  const verifiedTronTransfer = await verifyMooGoldTronUsdtSettlement(context.env ?? {}, {
+    transactionId: shift.settleHash,
+    destinationAddress: reload.moogoldPaymentAddress,
+    expectedAmount: String(reload.settleAmount),
+    minTimestamp: reload.createdAt,
+  });
+  if (!verifiedTronTransfer) appError("SIDESHIFT_TRON_TRANSFER_NOT_CONFIRMED");
   if (
     shift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
     || shift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
@@ -848,6 +864,25 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   if (supplierShift.status !== "settled" || !supplierShift.depositHash || !supplierShift.settleHash) {
     appError("SIDESHIFT_RELOAD_NOT_SETTLED");
   }
+  const normalizeHash = (value: string) => value.trim().replace(/^0x/i, "").toLowerCase();
+  if (normalizeHash(supplierShift.depositHash) !== normalizeHash(reload.walletTransferHash)) {
+    appError("SIDESHIFT_EVM_DEPOSIT_HASH_MISMATCH");
+  }
+  if (
+    supplierShift.depositCoin?.toUpperCase() !== reload.depositCoin?.toUpperCase()
+    || supplierShift.depositNetwork?.toLowerCase() !== reload.depositNetwork?.toLowerCase()
+    || supplierShift.settleCoin?.toUpperCase() !== "USDT"
+    || supplierShift.settleNetwork?.toLowerCase() !== "tron"
+    || supplierShift.settleAddress !== reload.moogoldPaymentAddress
+    || Number(supplierShift.settleAmount) !== Number(reload.settleAmount)
+  ) appError("SIDESHIFT_SETTLEMENT_DETAILS_MISMATCH");
+  const verifiedTronTransfer = await verifyMooGoldTronUsdtSettlement(runtime, {
+    transactionId: supplierShift.settleHash,
+    destinationAddress: reload.moogoldPaymentAddress,
+    expectedAmount: String(reload.settleAmount),
+    minTimestamp: reload.createdAt,
+  });
+  if (!verifiedTronTransfer) appError("SIDESHIFT_TRON_TRANSFER_NOT_CONFIRMED");
   const [account] = await db.select().from(supplierAccount).where(eq(supplierAccount.id, reload.supplierAccountId)).limit(1);
   if (!account || account.provider !== "moogold") appError("SUPPLIER_ACCOUNT_NOT_FOUND");
   const adapter = await createSupplierAdapterFromAccount(account);
@@ -858,12 +893,15 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
   if (!Number.isSafeInteger(input.expectedBalanceAfterMinor) || after.balance.currency !== "MYR" || after.balance.amountMinor !== input.expectedBalanceAfterMinor) appError("SIDESHIFT_MOOGOLD_BALANCE_CHANGED_RECHECK_REQUIRED");
   if (!Number.isFinite(creditedMinor) || creditedMinor <= 0) appError("SIDESHIFT_MOOGOLD_CREDIT_NOT_VISIBLE");
 
+  const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim().toLowerCase();
   const [assetAccount] = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountId, reload.depositAssetAccountId ?? ""),
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
     eq(acctAccount.isActive, true),
   )).limit(1);
-  if (!assetAccount || !assetAccount.assetSymbol || !assetAccount.network) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISSING");
+  if (!assetAccount || !assetAccount.assetSymbol || !assetAccount.network
+    || !payoutWallet || assetAccount.walletAddress?.toLowerCase() !== payoutWallet) appError("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISSING");
   if (
     assetAccount.assetSymbol !== reload.depositCoin
     || assetAccount.network.toLowerCase() !== String(reload.depositNetwork ?? "").toLowerCase()
@@ -897,6 +935,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       && existingEvent.outputQuantity === settledQuantity
       && existingEvent.externalRef === reload.shiftId
       && existingEvent.txHash === (reload.walletTransferHash || supplierShift.depositHash)
+      && (!existingEvent.evidenceRef || normalizeHash(existingEvent.evidenceRef) === verifiedTronTransfer.transactionId)
       && Boolean(existingEvent.journalEntryId);
     if (!matches || Number(existingEvent.outputValueMyr) <= 0) appError("SIDESHIFT_ACCOUNTING_EVENT_CONFLICT");
     event = {
@@ -926,7 +965,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
       txHash: reload.walletTransferHash,
       counterpartyAddress: reload.depositAddress,
       exchangeRateSource: "MooGold user/balance before-after; actual credited MYR",
-      evidenceRef: supplierShift.settleHash,
+      evidenceRef: verifiedTronTransfer.transactionId,
       notes: `SideShift settled ${reload.depositAmount} ${reload.depositCoin}/${reload.depositNetwork} → ${reload.settleAmount} USDT/Tron; MooGold balance increased by MYR ${(creditedMinor / 100).toFixed(2)}. SideShift sweep hash: ${supplierShift.depositHash}.`,
       createdBy: adminUserId,
     });
@@ -947,7 +986,7 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     sourceAssetCostMyr: event.inputCostMyr,
     supplierCreditStatus: "BALANCE_CONFIRMED",
     supplierCreditConfirmedAt: reload.supplierCreditConfirmedAt ?? now,
-    supplierCreditTxHash: supplierShift.settleHash,
+    supplierCreditTxHash: verifiedTronTransfer.transactionId,
     sideShiftStatus: supplierShift.status,
     depositHash: supplierShift.depositHash,
     settleHash: supplierShift.settleHash,
