@@ -48,7 +48,6 @@ export type GlType =
   | "Cogs_Personal_Advance"
   | "Reimburse_Owner"
   | "Prepayment_Personal_Advance"
-  | "Prepayment_Owner_Capital"
   | "Prepayment_Refund";
 
 export const GL_TYPES: readonly GlType[] = [
@@ -62,7 +61,6 @@ export const GL_TYPES: readonly GlType[] = [
   "Cogs_Personal_Advance",
   "Reimburse_Owner",
   "Prepayment_Personal_Advance",
-  "Prepayment_Owner_Capital",
   "Prepayment_Refund",
 ] as const;
 
@@ -234,10 +232,6 @@ export async function computeMonthlyPnL(database: D1Database, yearMonth: string)
         // Owner-funded prepaid: asset + liability — never P&L
         prepaymentsMyr += Math.abs(amt);
         ownerAdvanceMyr += Math.abs(amt);
-        break;
-      case "Prepayment_Owner_Capital":
-        // Permanently owner-funded prepaid asset — equity, not liability, never P&L.
-        prepaymentsMyr += Math.abs(amt);
         break;
       case "Prepayment_Refund":
         // Supplier credits wallet — asset up, never P&L
@@ -444,7 +438,7 @@ export async function createGlEntry(
   const positiveOnly: GlType[] = ["Other_Income", "Capital_Injection", "Prepayment_Refund"];
   const negativeOnly: GlType[] = [
     "Owner_Drawing", "Expense", "Prepayment", "Expense_Personal_Advance",
-    "Cogs_Personal_Advance", "Reimburse_Owner", "Prepayment_Personal_Advance", "Prepayment_Owner_Capital",
+    "Cogs_Personal_Advance", "Reimburse_Owner", "Prepayment_Personal_Advance",
   ];
   if (positiveOnly.includes(type) && input.amountMyr < 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
   if (negativeOnly.includes(type) && input.amountMyr > 0) throw new Error("GL_AMOUNT_SIGN_INVALID");
@@ -478,7 +472,6 @@ export async function createGlEntry(
     type === "Owner_Drawing" ||
     type === "Prepayment" ||
     type === "Prepayment_Personal_Advance" ||
-    type === "Prepayment_Owner_Capital" ||
     type === "Prepayment_Refund" ||
     type === "Other_Income" ||
     type === "Capital_Injection" ||
@@ -550,12 +543,6 @@ export async function createGlEntry(
       journalLines = [
         { accountId: supplierPrepaidAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
         { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: "Owner personally funded supplier wallet" },
-      ];
-      break;
-    case "Prepayment_Owner_Capital":
-      journalLines = [
-        { accountId: supplierPrepaidAccountId, debitMyr: absoluteAmount, creditMyr: 0, memo: desc },
-        { accountId: ownerCapitalAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: "Owner permanently contributed personal funds as proprietor capital" },
       ];
       break;
     case "Asset_Transfer":
