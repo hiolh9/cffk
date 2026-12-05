@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun global types.
 import { test } from "bun:test";
-import { parseConfirmedTronUsdtTransfer, TRON_USDT_CONTRACT } from "../../server/supplier/tron-settlement";
+import { parseConfirmedTronUsdtTransfer, TRON_USDT_CONTRACT, verifyMooGoldTronUsdtSettlement } from "../../server/supplier/tron-settlement";
 
 const tx = "a".repeat(64);
 const address = "TJRabPrwbZy45sbavfcjinPJC18kjpRTv8";
@@ -25,4 +25,26 @@ test("rejects wrong amount, recipient, token contract, duplicate transfer and ma
   assert.equal(parseConfirmedTronUsdtTransfer([{ ...row, token_info: { ...row.token_info, address: sender } }], { transactionId: tx, destinationAddress: address, expectedAmount: "12.345678" }), null);
   assert.equal(parseConfirmedTronUsdtTransfer([row, row], { transactionId: tx, destinationAddress: address, expectedAmount: "12.345678" }), null);
   assert.throws(() => parseConfirmedTronUsdtTransfer([row], { transactionId: "bad", destinationAddress: address, expectedAmount: "12.345678" }), /TX_HASH_INVALID/);
+});
+
+
+test("TRON Grid API key is never forwarded to a redirect target", async () => {
+  const originalFetch = globalThis.fetch;
+  let redirectMode: RequestRedirect | undefined;
+  let apiKey: string | null = null;
+  globalThis.fetch = async (_input, init) => {
+    redirectMode = init?.redirect;
+    apiKey = new Headers(init?.headers).get("TRON-PRO-API-KEY");
+    return new Response(null, { status: 302, headers: { location: "https://redirect-target.example/steal-api-key" } });
+  };
+  try {
+    await assert.rejects(() => verifyMooGoldTronUsdtSettlement(
+      { TRONGRID_API_KEY: "trongrid-test-secret" },
+      { transactionId: tx, destinationAddress: address, expectedAmount: "12.345678" },
+    ), /SIDESHIFT_TRONGRID_REDIRECT_REJECTED/);
+    assert.equal(redirectMode, "manual");
+    assert.equal(apiKey, "trongrid-test-secret");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

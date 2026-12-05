@@ -117,7 +117,8 @@ export async function createAlipayPayment(input: {
     return { mode: "web" as const, redirectUrl, paymentOrderNo: input.orderNo };
   }
 
-  const response = await fetch(`${gateway}?${new URLSearchParams(parameters).toString()}`);
+  const response = await fetch(`${gateway}?${new URLSearchParams(parameters).toString()}`, { redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) throw new AlipayError("ALIPAY_REDIRECT_REJECTED");
   const body = await response.json() as Record<string, unknown>;
   const result = body.alipay_trade_precreate_response as { code?: string; msg?: string; out_trade_no?: string; qr_code?: string } | undefined;
   if (!response.ok || result?.code !== "10000" || !result.qr_code || !result.out_trade_no) {
@@ -138,7 +139,8 @@ export async function queryAlipayPayment(configJson: string, orderNo: string, _a
     biz_content: JSON.stringify({ out_trade_no: orderNo }),
   };
   parameters.sign = await sign(parameters, config);
-  const response = await fetch(alipayGateway(config.baseUrl), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(parameters) });
+  const response = await fetch(alipayGateway(config.baseUrl), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(parameters), redirect: "manual" });
+  if (response.status >= 300 && response.status < 400) throw new AlipayError("ALIPAY_REDIRECT_REJECTED");
   const body = await response.json() as Record<string, unknown>;
   const result = body.alipay_trade_query_response as { code?: string; sub_code?: string; out_trade_no?: string; trade_status?: string; trade_no?: string; total_amount?: string } | undefined;
   const returnedAmount = result?.total_amount === undefined ? undefined : Number(result.total_amount);
