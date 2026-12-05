@@ -224,14 +224,14 @@ export async function signEvmTransactionWithTurnkey(
   let initial: TurnkeyActivityResponse;
   try {
     initial = await turnkeyRequest<TurnkeyActivityResponse>(config, "/public/v1/submit/sign_transaction", {
-    type: "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
-    timestampMs: String(Date.now()),
-    organizationId: config.organizationId,
-    parameters: {
-      signWith: config.signWith,
-      type: "TRANSACTION_TYPE_ETHEREUM",
-      unsignedTransaction: unsigned,
-    },
+      type: "ACTIVITY_TYPE_SIGN_TRANSACTION_V2",
+      timestampMs: String(Date.now()),
+      organizationId: config.organizationId,
+      parameters: {
+        signWith: config.signWith,
+        type: "TRANSACTION_TYPE_ETHEREUM",
+        unsignedTransaction: unsigned,
+      },
     });
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : String(cause);
@@ -242,7 +242,7 @@ export async function signEvmTransactionWithTurnkey(
     throw new Error("TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN");
   }
   let activity = initial.activity;
-  if (!activity?.id) throw new Error("TURNKEY_EVM_ACTIVITY_ID_MISSING");
+  if (!activity?.id) throw new Error("TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN");
   for (let attempt = 0; attempt < 30; attempt += 1) {
     const signed = signedTransactionFrom(activity);
     if (signed) return signed;
@@ -252,7 +252,7 @@ export async function signEvmTransactionWithTurnkey(
       activityId: activity.id,
     });
     activity = current.activity;
-    if (!activity) throw new Error("TURNKEY_EVM_ACTIVITY_MISSING");
+    if (!activity) throw new Error("TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN");
   }
   // Do not automatically re-sign on timeout: the original signing activity may have completed.
   throw new Error("TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN");
