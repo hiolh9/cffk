@@ -6,7 +6,7 @@ import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
-import { getSideShiftShift } from "./sideshift";
+import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
 import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
@@ -540,20 +540,27 @@ export async function submitSideShiftEvmDeposit(
     || accountContract !== expectedContract
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
 
+  if (!reload.quoteId) throw new Error("SIDESHIFT_RELOAD_QUOTE_ID_MISSING");
+  const configuredRefundAddress = getSideShiftConfig(runtime).refundAddress;
+  if (!reload.refundAddress || reload.refundAddress.toLowerCase() !== configuredRefundAddress.toLowerCase()) {
+    throw new Error("SIDESHIFT_RELOAD_REFUND_ADDRESS_MISMATCH");
+  }
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
-  if (
-    liveShift.status !== "waiting"
-    || liveShift.depositAddress?.toLowerCase() !== reload.depositAddress.toLowerCase()
-    || liveShift.depositCoin?.toUpperCase() !== assetSymbol
-    || liveShift.depositNetwork?.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
-    || liveShift.settleCoin?.toUpperCase() !== "USDT"
-    || liveShift.settleNetwork?.toLowerCase() !== "tron"
-    || liveShift.settleAddress !== reload.moogoldPaymentAddress
-    || String(liveShift.depositAmount) !== String(reload.depositAmount)
-    || String(liveShift.settleAmount) !== String(reload.settleAmount)
-  ) throw new Error("SIDESHIFT_LIVE_SHIFT_DETAILS_MISMATCH");
-  if (reload.expiresAt && reload.expiresAt.getTime() <= now.getTime() + 30_000) {
-    throw new Error("SIDESHIFT_QUOTE_EXPIRED_OR_TOO_CLOSE");
+  if (!matchesSideShiftReloadBinding(liveShift, {
+    reloadId: reload.reloadId,
+    shiftId: reload.shiftId,
+    quoteId: reload.quoteId,
+    depositAddress: reload.depositAddress,
+    depositAmount: String(reload.depositAmount),
+    depositCoin: assetSymbol,
+    depositNetwork: String(reload.depositNetwork),
+    depositAssetDecimals: reload.depositAssetDecimals,
+    settleAddress: reload.moogoldPaymentAddress,
+    refundAddress: configuredRefundAddress,
+    settleAmount: String(reload.settleAmount),
+    expiresAt: reload.expiresAt,
+  }, now)) {
+    throw new Error("SIDESHIFT_LIVE_SHIFT_DETAILS_MISMATCH");
   }
 
   const decimals = supportedToken?.decimals ?? 18;
@@ -638,6 +645,26 @@ export async function submitSideShiftEvmDeposit(
 
   try {
     const signed = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
+    // Signing may take time. Re-check the dynamic SideShift order immediately before
+    // broadcasting; if its quote expired or any provider field changed, discard the
+    // signed bytes and fail closed rather than funding a stale or substituted shift.
+    const latestShift = await getSideShiftShift(runtime, reload.shiftId);
+    if (!matchesSideShiftReloadBinding(latestShift, {
+      reloadId: reload.reloadId,
+      shiftId: reload.shiftId,
+      quoteId: reload.quoteId,
+      depositAddress: reload.depositAddress,
+      depositAmount: String(reload.depositAmount),
+      depositCoin: assetSymbol,
+      depositNetwork: String(reload.depositNetwork),
+      depositAssetDecimals: reload.depositAssetDecimals,
+      settleAddress: reload.moogoldPaymentAddress,
+    refundAddress: configuredRefundAddress,
+      settleAmount: String(reload.settleAmount),
+      expiresAt: reload.expiresAt,
+    }, new Date())) {
+      throw new Error("SIDESHIFT_LIVE_SHIFT_CHANGED_BEFORE_BROADCAST");
+    }
     let txHash: string;
     try {
       txHash = await rpc<string>(rpcUrl, "eth_sendRawTransaction", [signed]);

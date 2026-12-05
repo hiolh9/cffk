@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { createSideShiftFixedReload, resolveSideShiftDepositRoute } from "../../server/supplier/sideshift";
+import { createSideShiftFixedReload, matchesSideShiftReloadBinding, resolveSideShiftDepositRoute } from "../../server/supplier/sideshift";
 
 const runtime = {
   SIDESHIFT_ACCOUNT_SECRET: "legacy-test-secret",
@@ -46,6 +46,8 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
       status: "waiting",
       type: "fixed",
       quoteId: "quote-123",
+      externalId: "SSR-test-1",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDC",
       depositNetwork: "base",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -144,6 +146,8 @@ test("SideShift ranks stablecoin and native coin routes by estimated USD value, 
       status: "waiting",
       type: "fixed",
       quoteId: "quote-usdc",
+      externalId: "SSR-cross-asset-rank",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDC",
       depositNetwork: "base",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -362,6 +366,8 @@ test("SideShift automatically chooses the cheapest funded fixed EVM route", asyn
       id: "shift-ethereum-12345678",
       status: "waiting",
       quoteId: "quote-ethereum-best",
+      externalId: "SSR-auto-select-1",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDT",
       depositNetwork: "ethereum",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -409,4 +415,56 @@ test("SideShift automatically chooses the cheapest funded fixed EVM route", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("SideShift live shift is bound to the exact reload, quote, dynamic recipient, amount and expiry", () => {
+  const now = new Date("2026-12-05T06:00:00.000Z");
+  const expiry = new Date(now.getTime() + 5 * 60_000);
+  const expected = {
+    reloadId: "SSR-binding-1",
+    shiftId: "shift-binding-1234",
+    quoteId: "quote-binding-1",
+    depositAddress: "0x2222222222222222222222222222222222222222",
+    depositAmount: "12.340000",
+    depositCoin: "USDC",
+    depositNetwork: "base",
+    depositAssetDecimals: 6,
+    settleAddress: "T1111111111111111111111111111111111",
+    refundAddress: "0x1111111111111111111111111111111111111111",
+    settleAmount: "10.00",
+    expiresAt: expiry,
+  };
+  const live = {
+    id: expected.shiftId,
+    type: "fixed",
+    externalId: expected.reloadId,
+    status: "waiting",
+    depositCoin: "USDC",
+    depositNetwork: "base",
+    depositAddress: expected.depositAddress,
+    depositAmount: "12.34",
+    settleCoin: "USDT",
+    settleNetwork: "tron",
+    settleAddress: expected.settleAddress,
+    refundAddress: expected.refundAddress,
+    settleAmount: "10.000000",
+    quoteId: expected.quoteId,
+    expiresAt: expiry.toISOString(),
+    rate: "0.810372",
+  };
+
+  assert.equal(matchesSideShiftReloadBinding(live, expected, now), true);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, settleAmount: undefined }, expected, now), true);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, id: "shift-other-1234" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, quoteId: "quote-other" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, externalId: "SSR-other" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, refundAddress: "0x3333333333333333333333333333333333333333" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, depositAddress: "0x3333333333333333333333333333333333333333" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, depositAmount: "12.340001" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, settleAmount: "10.01" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, expiresAt: new Date(expiry.getTime() + 1).toISOString() }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, expiresAt: new Date(now.getTime() + 20_000).toISOString() }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, status: "processing" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, type: "variable" }, expected, now), false);
 });

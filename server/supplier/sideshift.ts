@@ -16,6 +16,8 @@ export type SideShiftQuote = {
 
 export type SideShiftShift = {
   id: string;
+  type?: string;
+  externalId?: string;
   status: string;
   depositCoin: string;
   depositNetwork: string;
@@ -24,6 +26,7 @@ export type SideShiftShift = {
   settleCoin: string;
   settleNetwork: string;
   settleAddress: string;
+  refundAddress?: string;
   settleAmount?: string;
   quoteId: string;
   expiresAt: string;
@@ -229,6 +232,73 @@ function parseDecimalUnits(value: string, decimals: number): bigint | null {
     + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
 }
 
+
+export type SideShiftReloadBinding = {
+  reloadId: string;
+  shiftId: string;
+  quoteId: string;
+  depositAddress: string;
+  depositAmount: string;
+  depositCoin: string;
+  depositNetwork: string;
+  depositAssetDecimals: number | null;
+  settleAddress: string;
+  refundAddress: string;
+  settleAmount: string;
+  expiresAt: Date | null;
+};
+
+/** Verifies that a live SideShift shift is still the exact fixed shift persisted for this reload. */
+export function matchesSideShiftReloadBinding(
+  shift: SideShiftShift,
+  expected: SideShiftReloadBinding,
+  now = new Date(),
+) {
+  const liveExpiry = Date.parse(shift.expiresAt);
+  const expectedExpiry = expected.expiresAt?.getTime() ?? Number.NaN;
+  const depositDecimals = expected.depositAssetDecimals;
+  const expectedDeposit = depositDecimals === null
+    ? null
+    : parseDecimalUnits(expected.depositAmount, depositDecimals);
+  const actualDeposit = depositDecimals === null
+    ? null
+    : parseDecimalUnits(shift.depositAmount, depositDecimals);
+  const expectedSettle = parseDecimalUnits(expected.settleAmount, 6);
+  const actualSettle = parseDecimalUnits(String(shift.settleAmount ?? ""), 6);
+  // SideShift's GET schema omits settleAmount for some waiting fixed shifts.
+  // The amount was validated and persisted from the create response; if GET
+  // does include it, it must still match exactly.
+  const settleAmountConsistent = shift.settleAmount === undefined
+    ? true
+    : actualSettle === expectedSettle;
+
+  return Boolean(
+    shift.id === expected.shiftId
+    && shift.type === "fixed"
+    && shift.quoteId === expected.quoteId
+    && shift.externalId === expected.reloadId
+    && shift.status === "waiting"
+    && EVM_ADDRESS.test(shift.depositAddress)
+    && shift.depositAddress.toLowerCase() === expected.depositAddress.toLowerCase()
+    && shift.depositCoin?.toUpperCase() === expected.depositCoin.toUpperCase()
+    && shift.depositNetwork?.toLowerCase() === expected.depositNetwork.toLowerCase()
+    && shift.settleCoin?.toUpperCase() === "USDT"
+    && shift.settleNetwork?.toLowerCase() === "tron"
+    && shift.settleAddress === expected.settleAddress
+    && shift.refundAddress?.toLowerCase() === expected.refundAddress.toLowerCase()
+    && expectedDeposit !== null
+    && expectedDeposit > 0n
+    && actualDeposit === expectedDeposit
+    && expectedSettle !== null
+    && expectedSettle > 0n
+    && settleAmountConsistent
+    && Number.isFinite(liveExpiry)
+    && Number.isFinite(expectedExpiry)
+    && liveExpiry === expectedExpiry
+    && liveExpiry > now.getTime() + 30_000
+  );
+}
+
 function normalizeSideShiftSource(source: SideShiftDepositSource): { network: string; asset: string; contract: string | null } {
   const asset = source.assetSymbol.trim().toUpperCase();
   const configuredNetwork = source.network.trim().toUpperCase();
@@ -393,15 +463,18 @@ export async function createSideShiftFixedReload(
       affiliateId: config.affiliateId,
     }, { userIp: input.userIp });
     const depositAmount = Number(quote.depositAmount);
-    const settleAmount = Number(quote.settleAmount);
     const expiresAt = new Date(quote.expiresAt);
+    const quoteDepositUnits = parseDecimalUnits(quote.depositAmount, route.depositDecimals);
+    const quoteSettleUnits = parseDecimalUnits(quote.settleAmount, 6);
+    const requestedSettleUnits = parseDecimalUnits(input.settleAmount, 6);
     if (
       !quote.id
       || !Number.isFinite(depositAmount) || depositAmount <= 0
-      || !Number.isFinite(settleAmount) || settleAmount <= 0
+      || quoteDepositUnits === null || quoteDepositUnits <= 0n
+      || quoteSettleUnits === null || quoteSettleUnits <= 0n
+      || requestedSettleUnits === null || quoteSettleUnits !== requestedSettleUnits
       || !Number.isFinite(expiresAt.getTime())
       || expiresAt.getTime() <= Date.now() + 30_000
-      || Math.abs(settleAmount - Number(input.settleAmount)) > 0.00000001
       || (quote.depositNetwork && quote.depositNetwork.toLowerCase() !== route.depositNetwork)
       || (quote.settleNetwork && quote.settleNetwork.toLowerCase() !== route.settleNetwork)
     ) {
@@ -455,16 +528,28 @@ export async function createSideShiftFixedReload(
     externalId: input.externalId,
   }, { userIp: input.userIp });
 
+  const shiftExpiresAt = new Date(shift.expiresAt);
+  const shiftDepositUnits = parseDecimalUnits(shift.depositAmount, route.depositDecimals);
+  const shiftSettleUnits = parseDecimalUnits(String(shift.settleAmount ?? ""), 6);
+  const quoteDepositUnits = parseDecimalUnits(quote.depositAmount, route.depositDecimals);
+  const quoteSettleUnits = parseDecimalUnits(quote.settleAmount, 6);
   if (
     !shift.id
-    || !shift.depositAddress
+    || shift.type !== "fixed"
+    || shift.quoteId !== quote.id
+    || shift.externalId !== input.externalId
+    || !EVM_ADDRESS.test(shift.depositAddress)
     || shift.depositCoin?.toUpperCase() !== route.depositAssetSymbol
     || shift.depositNetwork?.toLowerCase() !== route.depositNetwork
     || shift.settleCoin?.toUpperCase() !== "USDT"
     || shift.settleNetwork?.toLowerCase() !== "tron"
     || shift.settleAddress !== input.settleAddress
-    || Math.abs(Number(shift.depositAmount) - depositAmount) > 0.00000001
-    || Math.abs(Number(shift.settleAmount) - Number(input.settleAmount)) > 0.00000001
+    || shift.refundAddress?.toLowerCase() !== config.refundAddress.toLowerCase()
+    || shiftDepositUnits === null || shiftDepositUnits !== quoteDepositUnits
+    || shiftSettleUnits === null || shiftSettleUnits !== quoteSettleUnits
+    || quoteSettleUnits !== parseDecimalUnits(input.settleAmount, 6)
+    || !Number.isFinite(shiftExpiresAt.getTime())
+    || shiftExpiresAt.getTime() <= Date.now() + 30_000
   ) {
     throw new Error("SIDESHIFT_SHIFT_RESPONSE_MISMATCH");
   }
