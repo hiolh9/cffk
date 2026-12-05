@@ -101,9 +101,9 @@ test("full supported EVM universe can be allow-listed exactly without changing t
   const stablecoins = getSupportedTurnkeyEvmAutomationAssets();
   const nativeAssets = getSupportedTurnkeyEvmNativeAutomationAssets();
 
-  assert.equal(stablecoins.length, 14);
+  assert.equal(stablecoins.length, 15);
   assert.equal(nativeAssets.length, 7);
-  assert.equal(new Set(stablecoins.map((asset) => `${asset.network}:${asset.assetSymbol}:${asset.tokenContractAddress}`)).size, 14);
+  assert.equal(new Set(stablecoins.map((asset) => `${asset.network}:${asset.assetSymbol}:${asset.tokenContractAddress}`)).size, 15);
   assert.equal(new Set(nativeAssets.map((asset) => `${asset.network}:${asset.assetSymbol}`)).size, 7);
 
   // A new deployment remains safe by default: only the original Base USDC source
@@ -115,6 +115,13 @@ test("full supported EVM universe can be allow-listed exactly without changing t
   const configuredNative = { SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify(nativeAssets) };
   assert.deepEqual(getTurnkeyEvmAutomationAssets(configuredStablecoins), stablecoins);
   assert.deepEqual(getTurnkeyEvmNativeAutomationAssets(configuredNative), nativeAssets);
+
+  const pyusd = stablecoins.find((asset) => asset.network === "ETHEREUM" && asset.assetSymbol === "PYUSD");
+  assert.deepEqual(pyusd, {
+    network: "ETHEREUM",
+    assetSymbol: "PYUSD",
+    tokenContractAddress: "0x6c3ea9036406852006290770bedfcaba0e23a0e8",
+  });
 
   for (const asset of stablecoins) {
     assert.equal(
