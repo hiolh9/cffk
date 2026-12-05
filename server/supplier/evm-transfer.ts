@@ -423,9 +423,13 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   const config = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
   try {
-    if (!getTurnkeyEvmAutomationAssets(runtime).length && !getTurnkeyEvmNativeAutomationAssets(runtime).length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+    const stableAssets = getTurnkeyEvmAutomationAssets(runtime);
+    const nativeAssets = getTurnkeyEvmNativeAutomationAssets(runtime);
+    if (!stableAssets.length && !nativeAssets.length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+    const networks = new Set([...stableAssets, ...nativeAssets].map((asset) => asset.network));
+    for (const network of networks) getConfiguredEvmGasReserveUnits(runtime, network);
   } catch {
-    return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_INVALID" };
+    return { enabled: false, reason: "SIDESHIFT_EVM_ASSET_OR_GAS_RESERVE_CONFIG_INVALID" };
   }
   const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
   if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
