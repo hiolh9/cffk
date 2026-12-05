@@ -69,7 +69,25 @@ export class PaymentCallbackService {
       eventId: result.eventId,
       headers: input.headers,
     };
-    const isFirstEvent = await claimPaymentWebhookEvent(this.database, webhookEvent);
+    let isFirstEvent: boolean;
+    try {
+      isFirstEvent = await claimPaymentWebhookEvent(this.database, webhookEvent);
+    } catch (cause) {
+      // Do not acknowledge a verified payment when its idempotency claim cannot
+      // be persisted. The payment provider must retry after D1 recovers.
+      reportUnexpectedServerError("payment-webhook-idempotency", cause, { provider, orderNo });
+      await logs.writeBestEffort({
+        orderId: record.id,
+        provider,
+        orderNo,
+        paymentOrderNo: result.paymentOrderNo,
+        eventType: "NOTIFY",
+        verifyStatus: "FAILED",
+        message: "PAYMENT_WEBHOOK_IDEMPOTENCY_UNAVAILABLE",
+        payload: input.payload,
+      });
+      return this.response(provider, false, input);
+    }
     if (!isFirstEvent) {
       await logs.writeBestEffort({
         orderId: record.id,

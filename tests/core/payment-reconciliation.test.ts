@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { reconcilePaymentCandidates } from "../../server/payment/reconciliation-service.ts";
+import { claimPaymentWebhookEvent } from "../../server/payment/webhook-events.ts";
 import type { PaymentQueryResult } from "../../server/payment/types.ts";
 
 const candidate = { orderId: 1, orderNo: "ORD-1", amount: 1234, attemptId: 10, paymentOrderNo: "ORD-1" };
@@ -115,4 +116,48 @@ test("scheduled reconciliation handles candidates independently", async () => {
   });
   assert.deepEqual(summary, { scanned: 2, confirmed: 1, pending: 0, failed: 1, closeableOrderIds: [1] });
   assert.deepEqual(confirmations, ["ORD-2"]);
+});
+
+
+function webhookDatabase(run: () => Promise<unknown>) {
+  const statement = {
+    bind() { return this; },
+    run,
+  };
+  return { prepare: () => statement } as unknown as D1Database;
+}
+
+const webhookInput = {
+  provider: "PAYMEGATE",
+  orderNo: "ORD-WEBHOOK-1",
+  orderId: 1,
+  paymentOrderNo: "PAYMENT-1",
+  status: "PAID",
+  amount: 1234,
+  eventId: "evt-1",
+};
+
+test("payment webhook idempotency distinguishes a new event from a stored duplicate", async () => {
+  const first = webhookDatabase(async () => ({ meta: { changes: 1 } }));
+  const duplicate = webhookDatabase(async () => ({ meta: { changes: 0 } }));
+
+  assert.equal(await claimPaymentWebhookEvent(first, webhookInput), true);
+  assert.equal(await claimPaymentWebhookEvent(duplicate, webhookInput), false);
+});
+
+test("payment webhook idempotency fails closed on database errors, including constraint errors", async () => {
+  const databaseFailure = webhookDatabase(async () => {
+    throw new Error("D1 database unavailable");
+  });
+  const constraintFailure = webhookDatabase(async () => {
+    throw new Error("SQLITE_CONSTRAINT_NOT_NULL");
+  });
+
+  await assert.rejects(() => claimPaymentWebhookEvent(databaseFailure, webhookInput), /D1 database unavailable/);
+  await assert.rejects(() => claimPaymentWebhookEvent(constraintFailure, webhookInput), /SQLITE_CONSTRAINT_NOT_NULL/);
+});
+
+test("payment webhook idempotency fails closed when D1 does not report insert changes", async () => {
+  const malformedResult = webhookDatabase(async () => ({ meta: {} }));
+  await assert.rejects(() => claimPaymentWebhookEvent(malformedResult, webhookInput), /PAYMENT_WEBHOOK_IDEMPOTENCY_RESULT_INVALID/);
 });

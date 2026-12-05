@@ -50,7 +50,7 @@ export async function buildPaymentWebhookEventKey(input: WebhookEventClaimInput)
 /**
  * @returns true if first sight of event (caller should process).
  * @returns false if already recorded (caller should ack without re-processing).
- * On table-missing / DB errors, returns true so payment is not dropped.
+ * Database errors are surfaced so the callback can fail closed and the provider can retry.
  */
 export async function claimPaymentWebhookEvent(
   database: D1Database,
@@ -60,30 +60,26 @@ export async function claimPaymentWebhookEvent(
 
   const eventKey = await buildPaymentWebhookEventKey(input);
   const now = Date.now();
-  try {
-    const result = await database
-      .prepare(
-        `INSERT OR IGNORE INTO paymentWebhookEvent (eventKey, provider, orderNo, orderId, paymentStatus, createdAt)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      )
-      .bind(
-        eventKey,
-        input.provider.toUpperCase(),
-        input.orderNo ?? null,
-        input.orderId ?? null,
-        input.status,
-        now,
-      )
-      .run();
-    const changes = Number((result as { meta?: { changes?: number } }).meta?.changes ?? 0);
-    return changes > 0;
-  } catch (cause) {
-    const msg = String(cause);
-    if (msg.includes("UNIQUE") || msg.includes("unique") || msg.includes("constraint")) {
-      return false;
-    }
-    return true;
+  const result = await database
+    .prepare(
+      `INSERT OR IGNORE INTO paymentWebhookEvent (eventKey, provider, orderNo, orderId, paymentStatus, createdAt)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .bind(
+      eventKey,
+      input.provider.toUpperCase(),
+      input.orderNo ?? null,
+      input.orderId ?? null,
+      input.status,
+      now,
+    )
+    .run();
+  const changes = Number((result as { meta?: { changes?: number } }).meta?.changes);
+  if (!Number.isSafeInteger(changes) || (changes !== 0 && changes !== 1)) {
+    throw new Error("PAYMENT_WEBHOOK_IDEMPOTENCY_RESULT_INVALID");
   }
+  // INSERT OR IGNORE reports zero changes only when the event key already exists.
+  return changes === 1;
 }
 
 
