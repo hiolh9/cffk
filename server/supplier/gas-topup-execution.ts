@@ -5,7 +5,7 @@ import { sideShiftGasReservePolicy, sideShiftGasTopup } from "@/database/drizzle
 import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
-import { getEvmNativeBalance } from "./evm-transfer";
+import { assertNoConflictingSideShiftSourceTransfers, getEvmNativeBalance } from "./evm-transfer";
 import {
   attachGasTopupQuote,
   createGasTopupIntent,
@@ -97,6 +97,7 @@ export async function prepareSideShiftGasTopup(
     && token.contract.toLowerCase() === sourceAccount.tokenContractAddress?.toLowerCase(),
   );
   if (!supportedSource) throw new Error("GAS_TOPUP_SOURCE_TOKEN_NOT_ALLOWLISTED");
+  await assertNoConflictingSideShiftSourceTransfers(database, sourceAccount.accountId);
 
   const [gasAccount] = await db.select().from(acctAccount).where(and(
     eq(acctAccount.accountType, "DIGITAL_ASSET"),
