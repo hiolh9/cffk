@@ -234,7 +234,7 @@ export async function listAccountingAccounts(database: D1Database, asOfDate?: Da
   }).from(acctGeneralLedger).where(and(
     isNull(acctGeneralLedger.journalEntryId),
     inArray(acctGeneralLedger.type, [
-      "Prepayment", "Prepayment_Personal_Advance", "Prepayment_Owner_Capital",
+      "Prepayment", "Prepayment_Personal_Advance",
       "Prepayment_Refund", "Prepayment_Consumption",
     ]),
     supplierPrepaidFrom !== undefined
