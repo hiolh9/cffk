@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import { canRetryUnattemptedSideShiftFunding } from "../../server/supplier/sideshift-reload";
-import { isMooGoldReloadBalanceDeltaAcceptable } from "../../server/supplier/sideshift-credit";
+import { getMooGoldReloadBalanceDeltaDisposition, isMooGoldReloadBalanceDeltaAcceptable, isSideShiftCreditManualReviewError } from "../../server/supplier/sideshift-credit";
 
 const now = new Date("2026-12-03T14:00:00.000Z");
 
@@ -43,4 +43,13 @@ test("MooGold automatic credit reconciliation accepts only a positive delta with
   assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 430), false);
   assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 0), false);
   assert.equal(isMooGoldReloadBalanceDeltaAcceptable(0, 400), false);
+});
+
+
+test("MooGold balance reconciliation retries missing credit but stops on a mismatched positive credit", () => {
+  assert.equal(getMooGoldReloadBalanceDeltaDisposition(400, 0), "WAITING_FOR_MOOGOLD_BALANCE");
+  assert.equal(getMooGoldReloadBalanceDeltaDisposition(400, 398), "BALANCE_CONFIRMED");
+  assert.equal(getMooGoldReloadBalanceDeltaDisposition(400, 430), "MANUAL_REVIEW_REQUIRED");
+  assert.equal(isSideShiftCreditManualReviewError("SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE"), true);
+  assert.equal(isSideShiftCreditManualReviewError("SIDESHIFT_TRONGRID_RATE_LIMITED"), false);
 });
