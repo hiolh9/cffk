@@ -640,6 +640,25 @@ export async function submitSideShiftEvmDeposit(
 
   try {
     const signed = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
+    // Signing may take time. Re-check the dynamic SideShift order immediately before
+    // broadcasting; if its quote expired or any provider field changed, discard the
+    // signed bytes and fail closed rather than funding a stale or substituted shift.
+    const latestShift = await getSideShiftShift(runtime, reload.shiftId);
+    if (!matchesSideShiftReloadBinding(latestShift, {
+      reloadId: reload.reloadId,
+      shiftId: reload.shiftId,
+      quoteId: reload.quoteId,
+      depositAddress: reload.depositAddress,
+      depositAmount: String(reload.depositAmount),
+      depositCoin: assetSymbol,
+      depositNetwork: String(reload.depositNetwork),
+      depositAssetDecimals: reload.depositAssetDecimals,
+      settleAddress: reload.moogoldPaymentAddress,
+      settleAmount: String(reload.settleAmount),
+      expiresAt: reload.expiresAt,
+    }, new Date())) {
+      throw new Error("SIDESHIFT_LIVE_SHIFT_CHANGED_BEFORE_BROADCAST");
+    }
     let txHash: string;
     try {
       txHash = await rpc<string>(rpcUrl, "eth_sendRawTransaction", [signed]);
