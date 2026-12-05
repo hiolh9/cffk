@@ -17,6 +17,23 @@ export function isMooGoldReloadBalanceDeltaAcceptable(expectedMyr: number, actua
   return Math.abs(actualMyr - expectedMyr) <= tolerance;
 }
 
+export function getMooGoldReloadBalanceDeltaDisposition(expectedMyr: number, actualMyr: number) {
+  if (!Number.isFinite(actualMyr) || actualMyr <= 0) return "WAITING_FOR_MOOGOLD_BALANCE" as const;
+  return isMooGoldReloadBalanceDeltaAcceptable(expectedMyr, actualMyr)
+    ? "BALANCE_CONFIRMED" as const
+    : "MANUAL_REVIEW_REQUIRED" as const;
+}
+
+export function isSideShiftCreditManualReviewError(errorCode: string) {
+  return errorCode.includes("MANUAL_REVIEW")
+    || errorCode === "SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE"
+    || errorCode === "SIDESHIFT_ACCOUNTING_EVENT_CONFLICT"
+    || errorCode === "SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH"
+    || errorCode === "SIDESHIFT_RELOAD_NOT_FOUND"
+    || errorCode === "SUPPLIER_ACCOUNT_NOT_FOUND"
+    || errorCode === "SUPPLIER_ACCOUNT_INPUT_INVALID";
+}
+
 /**
  * Verify the complete SideShift → TRON payment first. This stage deliberately
  * does not post Supplier Prepaid: the supplier's MYR wallet must show the
@@ -133,15 +150,23 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
     const creditedMinor = afterMinor - beforeMinor;
     const expectedMyr = Number(reload.estimatedCreditMyr ?? 0);
     const actualMyr = creditedMinor / 100;
-    if (!isMooGoldReloadBalanceDeltaAcceptable(expectedMyr, actualMyr)) {
+    const disposition = getMooGoldReloadBalanceDeltaDisposition(expectedMyr, actualMyr);
+    if (disposition === "MANUAL_REVIEW_REQUIRED") {
+      // A positive but materially different balance movement is not a transient
+      // visibility delay. Stop polling and hold the claim for explicit review.
       await db.update(sideShiftSupplierReload).set({
-        status: "SETTLED_PENDING_CONFIRMATION",
+        status: "MANUAL_REVIEW",
         supplierCreditStatus: "PAYMENT_CONFIRMED",
         supplierBalanceAfterMinor: afterMinor,
         lastCheckedAt: now,
         errorCode: "SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE",
         updatedAt: now,
       }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      await db.update(sideShiftAutoReloadClaim).set({
+        status: "MANUAL_REQUIRED",
+        errorCode: "SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE",
+        updatedAt: now,
+      }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
       return { status: "MANUAL_REVIEW_REQUIRED" as const, expectedMyr, actualMyr };
     }
 
@@ -237,12 +262,28 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
       .where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
     return { status: "COMPLETED" as const, eventId: event.eventId, journalEntryId: event.journalEntryId, creditedMyr: actualMyr };
   } catch (cause) {
-    await db.update(sideShiftSupplierReload).set({
-      status: "SETTLED_PENDING_CONFIRMATION",
-      supplierCreditStatus: "PAYMENT_CONFIRMED",
-      errorCode: cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_MOOGOLD_BALANCE_RECONCILIATION_FAILED",
-      updatedAt: now,
-    }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    const failureCode = cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_MOOGOLD_BALANCE_RECONCILIATION_FAILED";
+    if (isSideShiftCreditManualReviewError(failureCode)) {
+      await db.update(sideShiftSupplierReload).set({
+        status: "MANUAL_REVIEW",
+        supplierCreditStatus: "PAYMENT_CONFIRMED",
+        errorCode: failureCode,
+        updatedAt: now,
+      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+      await db.update(sideShiftAutoReloadClaim).set({
+        status: "MANUAL_REQUIRED",
+        errorCode: failureCode,
+        updatedAt: now,
+      }).where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
+    } else {
+      // Transient provider/API failures remain eligible for the next scheduled poll.
+      await db.update(sideShiftSupplierReload).set({
+        status: "SETTLED_PENDING_CONFIRMATION",
+        supplierCreditStatus: "PAYMENT_CONFIRMED",
+        errorCode: failureCode,
+        updatedAt: now,
+      }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
+    }
     throw cause;
   }
 }
