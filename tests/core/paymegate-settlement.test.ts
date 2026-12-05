@@ -75,6 +75,32 @@ test("multi-chain stablecoin parser accepts Ethereum native USDC only at its exa
   }, wallet, ethereum), null);
 });
 
+test("Ethereum PYUSD payouts are recognized only from the authentic six-decimal PYUSD contract", () => {
+  const ethereum = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "ETHEREUM")!;
+  const pyusd = ethereum.stablecoins.find((token) => token.symbol === "PYUSD")!;
+  assert.equal(pyusd.contract, "0x6c3ea9036406852006290770bedfcaba0e23a0e8");
+  assert.equal(pyusd.decimals, 6);
+  const result = parseEvmStablecoinTransferReceipt({
+    status: "0x1",
+    blockNumber: "0xabc",
+    logs: [transferLog(123_456_789n, wallet, pyusd.contract)],
+  }, wallet, ethereum);
+  assert.equal(result?.assetSymbol, "PYUSD");
+  assert.equal(result?.quantity, "123.456789");
+  assert.equal(result?.contractAddress, pyusd.contract);
+  assert.equal(result?.valuation, "USD_PEG");
+  assert.equal(parseEvmStablecoinTransferReceipt({
+    status: "0x1",
+    blockNumber: "0xabc",
+    logs: [transferLog(123_456_789n, otherWallet, pyusd.contract)],
+  }, wallet, ethereum), null);
+  assert.equal(parseEvmStablecoinTransferReceipt({
+    status: "0x1",
+    blockNumber: "0xabc",
+    logs: [transferLog(123_456_789n, wallet, "0x4444444444444444444444444444444444444444")],
+  }, wallet, ethereum), null);
+});
+
 test("native ETH payouts are detected only for a successful direct transfer to the configured wallet", () => {
   const ethereum = PAYMEGATE_EVM_CHAINS.find((chain) => chain.network === "ETHEREUM")!;
   const receipt = { status: "0x1", blockNumber: "0x123" };
