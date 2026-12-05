@@ -242,7 +242,6 @@ export const acctGeneralLedger = sqliteTable(
         "Cogs_Personal_Advance",
         "Reimburse_Owner",
         "Prepayment_Personal_Advance",
-        "Prepayment_Owner_Capital",
         "Prepayment_Refund",
         "Prepayment_Consumption",
       ],
