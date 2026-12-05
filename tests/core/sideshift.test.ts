@@ -365,6 +365,7 @@ test("SideShift automatically chooses the cheapest funded fixed EVM route", asyn
     if (url.pathname === "/api/v2/shifts/fixed") return jsonResponse({
       id: "shift-ethereum-12345678",
       status: "waiting",
+      type: "fixed",
       quoteId: "quote-ethereum-best",
       externalId: "SSR-auto-select-1",
       refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
