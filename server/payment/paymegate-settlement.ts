@@ -215,7 +215,7 @@ async function rpcCall<T>(rpcUrl: string, method: string, params: unknown[]): Pr
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      redirect: "error",
+      redirect: "follow",
       signal: controller.signal,
     });
     if (!response.ok) throw new Error(`PAYMEGATE_EVM_RPC_HTTP_${response.status}`);
@@ -358,7 +358,7 @@ export async function historicalNativeUsdPrice(pair: string, eventDate: Date): P
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8_000);
     try {
-      const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "error", signal: controller.signal });
+      const response = await fetch(url, { headers: { accept: "application/json" }, redirect: "follow", signal: controller.signal });
       if (!response.ok) return null;
       const rows = await response.json() as unknown;
       if (!Array.isArray(rows) || !Array.isArray(rows[0]) || typeof rows[0][4] !== "string") return null;
