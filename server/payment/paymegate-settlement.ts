@@ -59,6 +59,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 },
       { symbol: "USDT", contract: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x46850ad61c2b7d64d08c9c754f45254596696984", decimals: 6 },
     ],
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
@@ -77,6 +78,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
       { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x99af3eea856556646c98c8b9b2548fe815240750", decimals: 6 },
     ],
     nativeAsset: { symbol: "POL", marketPair: "POLUSDT" },
   },
