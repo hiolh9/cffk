@@ -142,7 +142,7 @@ export async function scanSideShiftGasReserveDeficits(
         maxTopupMyr: policy.maxTopupMyrMinor / 100,
         dailyRemainingMyr,
         cooldownActive,
-        hasActiveTopup: active,
+        hasActiveTopup: active || Boolean(gasAccountLock),
       });
       if (plan.eligible) deficits += 1;
       else skipped += 1;
