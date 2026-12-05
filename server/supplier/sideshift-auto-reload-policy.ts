@@ -137,6 +137,20 @@ export function planSideShiftAutoReloadForRequiredShortfall(
   return plan;
 }
 
+
+export function requiresOperatorAcknowledgementAfterTurnkeySubmitRejection(input: {
+  latestClaimStatus: string | null;
+  latestClaimErrorCode: string | null;
+  latestClaimUpdatedAt: Date | null;
+  policyUpdatedAt: Date | null;
+}) {
+  return input.latestClaimStatus === "CANCELLED"
+    && Boolean(input.latestClaimErrorCode?.startsWith("TURNKEY_EVM_SUBMIT_REJECTED_"))
+    && input.latestClaimUpdatedAt !== null
+    && input.policyUpdatedAt !== null
+    && input.policyUpdatedAt.getTime() <= input.latestClaimUpdatedAt.getTime();
+}
+
 export function isPublicIpAddress(value: string) {
   const ip = value.trim().toLowerCase();
   if (ip.includes(".")) {
