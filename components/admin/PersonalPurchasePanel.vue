@@ -58,8 +58,8 @@
             <td>RM {{ (Number(p.amountMyr) - Number(p.paymentFeeMyr || 0)).toFixed(2) }}</td>
             <td>RM {{ Number(p.paymentFeeMyr || 0).toFixed(2) }}</td>
             <td class="font-medium">RM {{ Number(p.amountMyr).toFixed(2) }}</td>
-            <td>{{ p.paidBy === "OWNER" ? `RM ${Number(p.reimbursementMyr).toFixed(2)}` : "—" }}</td>
-            <td>{{ p.paidBy === "OWNER" ? `RM ${Math.max(0,Number(p.amountMyr)-Number(p.reimbursementMyr)).toFixed(2)}` : "—" }}</td>
+            <td v-if="p.paidBy === 'OWNER'">RM {{ Number(p.reimbursementMyr).toFixed(2) }}</td><td v-else>—</td>
+            <td v-if="p.paidBy === 'OWNER'">RM {{ Math.max(0,Number(p.amountMyr)-Number(p.reimbursementMyr)).toFixed(2) }}</td><td v-else>—</td>
             <td><Button v-if="p.paidBy === 'OWNER' && Number(p.amountMyr)-Number(p.reimbursementMyr)>0.009" size="sm" variant="outline" @click="selectReimbursement(p)">报销</Button><span v-else-if="p.paidBy === 'OWNER'">已结清</span><span v-else>不适用</span></td>
           </tr>
           <tr v-if="!purchases.length"><td colspan="10" class="py-4 text-center text-muted-foreground">暂无采购成本记录</td></tr>
