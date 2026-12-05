@@ -218,7 +218,7 @@ async function request<T>(
 }
 
 function containsNetwork(value: string[] | boolean | undefined, network: string) {
-  return Array.isArray(value) && value.some((item) => item.toLowerCase() === network);
+  return value === true || (Array.isArray(value) && value.some((item) => item.toLowerCase() === network));
 }
 
 function networkOffline(value: string[] | boolean | undefined, network: string) {
