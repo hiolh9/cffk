@@ -175,10 +175,12 @@ async function turnkeyRequest<T>(
       const rawCode = record.code ?? record.errorCode ?? nested.code ?? nested.errorCode;
       const rawMessage = record.message ?? nested.message ?? (typeof record.error === "string" ? record.error : "");
       const safe = (value: unknown, max: number) => String(value ?? "")
-        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, "[url]")
-        .replace(/\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b/g, "[ip]")
+        .replace(/https?:\/\/[^\s"\'<>]+/gi, "[url]")
+        .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
         .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
-        .replace(/[\\r\\n\\t]+/g, " ")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
+        .slice(0, max);
         .replace(/[^a-zA-Z0-9 _.:/()\\-]/g, "")
         .slice(0, max);
       const code = safe(rawCode, 80);
