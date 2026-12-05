@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const sideShiftSupplierReload = sqliteTable(
@@ -158,4 +159,6 @@ export const sideShiftGasTopup = sqliteTable("sideShiftGasTopup", {
   uniqueIndex("sideShiftGasTopup_source_tx_unique").on(table.network, table.sourceTxHash),
   index("sideShiftGasTopup_network_status_idx").on(table.network, table.status, table.createdAt),
   index("sideShiftGasTopup_created_idx").on(table.createdAt, table.status),
+  uniqueIndex("sideShiftGasTopup_one_active_network_unique").on(table.network)
+    .where(sql`status IN ('PLANNED','QUOTED','SIGNING','BROADCAST','SOURCE_CONFIRMED','SETTLING','SETTLED','RECONCILING','PAUSED_MANUAL_REVIEW')`),
 ]);

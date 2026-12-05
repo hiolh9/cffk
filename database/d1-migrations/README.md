@@ -13,3 +13,6 @@ Migration 0049 adds per-network SideShift gas reserve policy storage and zero-ba
 
 
 Migration 0050 adds durable idempotent SideShift native-gas top-up lifecycle records. It stores quote, source transfer, settlement and destination-balance evidence separately from MooGold reloads. It does not execute conversions or enable automation.
+
+
+Migration 0051 adds a partial unique index that permits at most one active or manual-review gas top-up per EVM network. A paused/manual-review row intentionally blocks another refill until an operator resolves it. It does not enable automatic signing or transfers.
