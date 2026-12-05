@@ -6,7 +6,7 @@ import { assertStepUp } from "@/server/security/step-up";
 import { writeAuditLog } from "@/server/accounting/audit";
 import { supplierAccount } from "@/database/drizzle/schema-tables-b2";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftAutoReloadClaim, sideShiftAutoReloadPolicy, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftAutoReloadClaim, sideShiftAutoReloadPolicy, sideShiftGasReservePolicy, sideShiftGasTopup, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
@@ -17,6 +17,7 @@ import { canAutoFundSideShift, getNativeEvmFundingCapacity, getTurnkeyEvmAutomat
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
+import { scanSideShiftGasReserveDeficits } from "./sideshift-gas-reserve-scan";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -1016,4 +1017,133 @@ export const onConfirmSideShiftSupplierCredit = telefuncAction(async (input: { r
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     throw cause;
   }
+});
+
+
+function parseGasReserveUnits(value: unknown) {
+  const text = String(value ?? "").trim();
+  if (text.length > 43) return null;
+  const match = /^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.exec(text);
+  if (!match) return null;
+  const [whole, fraction = ""] = text.split(".");
+  return BigInt(whole!) * 10n ** 18n + BigInt(fraction.padEnd(18, "0") || "0");
+}
+
+export const onGetSideShiftGasReserveDashboard = telefuncAction(async () => {
+  const { db, context } = requireAdmin();
+  const runtime = context.env ?? {};
+  const [policies, topups] = await Promise.all([
+    db.select().from(sideShiftGasReservePolicy),
+    db.select().from(sideShiftGasTopup).orderBy(desc(sideShiftGasTopup.createdAt)).limit(30),
+  ]);
+  return {
+    policies,
+    automation: {
+      autoTransferEnabled: String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").trim().toLowerCase() === "true",
+      autoCreateEnabled: String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true",
+      signerPreflightAcknowledged: String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "") === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED",
+      policyAcknowledged: String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK",
+    },
+    topups: topups.map((row) => ({
+      topupId: row.topupId,
+      network: row.network,
+      gasAssetSymbol: row.gasAssetSymbol,
+      sourceAssetSymbol: row.sourceAssetSymbol,
+      sourceAmount: row.sourceAmount,
+      expectedGasAmount: row.expectedGasAmount,
+      quotedSourceCostMyrMinor: row.quotedSourceCostMyrMinor,
+      status: row.status,
+      failureCode: row.failureCode,
+      operatorNote: row.operatorNote,
+      quoteExpiresAt: row.quoteExpiresAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      completedAt: row.completedAt?.toISOString() ?? null,
+    })),
+  };
+});
+
+export const onSaveSideShiftGasReservePolicy = telefuncAction(async (input: {
+  network: string;
+  enabled: boolean;
+  minimumReserveQuantity: string;
+  targetReserveQuantity: string;
+  maxTopupMyrMinor: number;
+  maxDailyTopupMyrMinor: number;
+  cooldownMinutes: number;
+  maximumGasFeeMyr: number;
+}) => {
+  const { database, db, adminUserId } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const network = String(input?.network ?? "").trim().toUpperCase();
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const minimum = parseGasReserveUnits(input?.minimumReserveQuantity);
+  const target = parseGasReserveUnits(input?.targetReserveQuantity);
+  const maxTopupMyrMinor = input?.maxTopupMyrMinor;
+  const maxDailyTopupMyrMinor = input?.maxDailyTopupMyrMinor;
+  const cooldownMinutes = input?.cooldownMinutes;
+  const maximumGasFeeMyr = input?.maximumGasFeeMyr;
+  if (!chain?.nativeAsset || minimum === null || target === null || minimum <= 0n || target < minimum
+    || !Number.isSafeInteger(maxTopupMyrMinor) || maxTopupMyrMinor <= 0
+    || !Number.isSafeInteger(maxDailyTopupMyrMinor) || maxDailyTopupMyrMinor < maxTopupMyrMinor
+    || !Number.isSafeInteger(cooldownMinutes) || cooldownMinutes < 0 || cooldownMinutes > 43_200
+    || !Number.isFinite(maximumGasFeeMyr) || maximumGasFeeMyr <= 0 || maximumGasFeeMyr > 100_000) {
+    appError("SIDESHIFT_GAS_RESERVE_POLICY_INVALID");
+  }
+  const now = new Date();
+  await db.insert(sideShiftGasReservePolicy).values({
+    network,
+    gasAssetSymbol: chain.nativeAsset.symbol,
+    enabled: input.enabled === true,
+    minimumReserveQuantity: String(input.minimumReserveQuantity).trim(),
+    targetReserveQuantity: String(input.targetReserveQuantity).trim(),
+    maxTopupMyrMinor,
+    maxDailyTopupMyrMinor,
+    cooldownMinutes,
+    maximumGasFeeMyr,
+    updatedBy: adminUserId,
+    createdAt: now,
+    updatedAt: now,
+  }).onConflictDoUpdate({
+    target: sideShiftGasReservePolicy.network,
+    set: {
+      gasAssetSymbol: chain.nativeAsset.symbol,
+      enabled: input.enabled === true,
+      minimumReserveQuantity: String(input.minimumReserveQuantity).trim(),
+      targetReserveQuantity: String(input.targetReserveQuantity).trim(),
+      maxTopupMyrMinor,
+      maxDailyTopupMyrMinor,
+      cooldownMinutes,
+      maximumGasFeeMyr,
+      updatedBy: adminUserId,
+      updatedAt: now,
+    },
+  });
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "SIDESHIFT_GAS_RESERVE_POLICY_UPDATED",
+    entityType: "sideShiftGasReservePolicy",
+    entityId: network,
+    after: {
+      network,
+      gasAssetSymbol: chain.nativeAsset.symbol,
+      enabled: input.enabled === true,
+      minimumReserveQuantity: String(input.minimumReserveQuantity).trim(),
+      targetReserveQuantity: String(input.targetReserveQuantity).trim(),
+      maxTopupMyrMinor,
+      maxDailyTopupMyrMinor,
+      cooldownMinutes,
+      maximumGasFeeMyr,
+    },
+    note: "Per-network SideShift native gas reserve policy changed by an administrator.",
+  });
+  const [saved] = await db.select().from(sideShiftGasReservePolicy)
+    .where(eq(sideShiftGasReservePolicy.network, network)).limit(1);
+  return saved;
+});
+
+export const onPreviewSideShiftGasReserveScan = telefuncAction(async () => {
+  const { database, context } = await requireAdminSecure();
+  await assertStepUp(database, context.user?.id ?? "");
+  // Explicitly read-only: the scheduled scanner's automatic quote creator is disabled for this preview call.
+  return scanSideShiftGasReserveDeficits(database, context.env ?? {}, new Date(), false);
 });

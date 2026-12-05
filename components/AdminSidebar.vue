@@ -139,6 +139,7 @@ const menuGroups = computed(() => {
     ]),
     g("供应商", [
       { title: adminPages.supplierAccounts.title, path: adminPages.supplierAccounts.path, icon: TruckIcon },
+      { title: adminPages.gasReserve.title, path: adminPages.gasReserve.path, icon: SettingsIcon },
       { title: adminPages.supplierProducts.title, path: adminPages.supplierProducts.path, icon: PackageIcon },
       { title: adminPages.supplierOrders.title, path: adminPages.supplierOrders.path, icon: ShoppingCartIcon },
     ]),
