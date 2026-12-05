@@ -185,6 +185,7 @@ export const onProvisionTurnkeyEvmAutomationAccounts = telefuncAction(async () =
       && row.walletAddress?.toLowerCase() === walletAddress,
     );
     if (existing) {
+      if (!existing.isActive) throw new Error("TURNKEY_EVM_LEDGER_ACCOUNT_INACTIVE_REQUIRES_REVIEW");
       skipped.push({ accountId: existing.accountId, network: asset.network, assetSymbol: asset.assetSymbol });
       return;
     }
@@ -225,6 +226,7 @@ export const onProvisionTurnkeyEvmAutomationAccounts = telefuncAction(async () =
         || raced.walletAddress?.toLowerCase() !== walletAddress) {
         throw cause;
       }
+      if (!raced.isActive) throw new Error("TURNKEY_EVM_LEDGER_ACCOUNT_INACTIVE_REQUIRES_REVIEW");
       skipped.push({ accountId: raced.accountId, network: asset.network, assetSymbol: asset.assetSymbol });
     }
   };
