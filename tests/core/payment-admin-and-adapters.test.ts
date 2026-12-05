@@ -209,10 +209,38 @@ test("BEpusdt and Stripe adapters create provider requests and surface failures"
     assert.equal(stripePayment.paymentOrderNo, "cs_1");
     assert.equal(requests.length, 2);
     assert.equal(JSON.parse(await requests[0]!.text()).signature.length, 32);
+    assert.equal(requests[0]!.redirect, "manual", "BEpusdt signed requests must never follow redirects");
+    assert.equal(requests[1]!.redirect, "manual", "Stripe bearer credentials must never follow redirects");
     const stripePayload = new URLSearchParams(await requests[1]!.text());
     assert.equal(stripePayload.get("line_items[0][price_data][unit_amount]"), "1234");
     assert.equal(stripePayload.get("metadata[orderNo]"), "ORD-3");
     assert.equal(stripePayload.get("payment_intent_data[metadata][orderNo]"), "ORD-3");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+
+test("authenticated BEpusdt, Stripe and HashPay API requests reject redirects", async () => {
+  const originalFetch = globalThis.fetch;
+  const redirectModes: Array<RequestRedirect | undefined> = [];
+  globalThis.fetch = async (_input, init) => {
+    redirectModes.push(init?.redirect);
+    return new Response(null, { status: 302, headers: { location: "https://redirect-target.example/steal-credentials" } });
+  };
+  try {
+    const bepusdt = createProviderAdapter("BEPUSDT", { schemaVersion: 1, baseUrl: "https://bepusdt.example", appSecret: "secret", notifyUrl: "https://shop.example/notify", returnUrl: "https://shop.example/result" });
+    await assert.rejects(() => bepusdt.create({ orderNo: "ORD-REDIRECT-BEP", amount: 100, subject: "Order", notifyUrl: "https://shop.example/notify", returnUrl: "https://shop.example/result" }), /BEPUSDT_REDIRECT_REJECTED/);
+
+    const stripe = createProviderAdapter("STRIPE", { schemaVersion: 1, secretKey: "sk_test", webhookSecret: "whsec_test", currency: "usd", notifyUrl: "https://shop.example/api/payments/stripe/notify", returnUrl: "https://shop.example/result" });
+    await assert.rejects(() => stripe.create({ orderNo: "ORD-REDIRECT-STRIPE", amount: 100, subject: "Order", notifyUrl: "https://shop.example/api/payments/stripe/notify", returnUrl: "https://shop.example/result" }), /STRIPE_REDIRECT_REJECTED/);
+    await assert.rejects(() => stripe.query!({ orderNo: "ORD-REDIRECT-STRIPE", paymentOrderNo: "cs_redirect", amount: 100 }), /STRIPE_REDIRECT_REJECTED/);
+
+    const hashpay = createProviderAdapter("HASHPAY", { schemaVersion: 1, baseUrl: "https://hashpay.example", merchantId: "merchant-1", privateKey: testPrivateKey, currency: "USD", notifyUrl: "https://shop.example/api/payments/hashpay/notify", returnUrl: "https://shop.example/result" });
+    await assert.rejects(() => hashpay.create({ orderNo: "ORD-REDIRECT-HASHPAY", amount: 100, subject: "Order", notifyUrl: "https://shop.example/api/payments/hashpay/notify", returnUrl: "https://shop.example/result" }), /HASHPAY_REDIRECT_REJECTED/);
+
+    assert.deepEqual(redirectModes, ["manual", "manual", "manual", "manual"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -463,11 +491,16 @@ test("payment callbacks use provider-compatible text responses", () => {
 
 test("Stripe active query verifies order ownership before confirming payment", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => new Response(JSON.stringify({ id: "cs_1", metadata: { orderNo: "ORD-4" }, amount_total: 100, currency: "usd", payment_status: "paid" }), { status: 200 });
+  let redirectMode: RequestRedirect | undefined;
+  globalThis.fetch = async (_input, init) => {
+    redirectMode = init?.redirect;
+    return new Response(JSON.stringify({ id: "cs_1", metadata: { orderNo: "ORD-4" }, amount_total: 100, currency: "usd", payment_status: "paid" }), { status: 200 });
+  };
   try {
     const adapter = createProviderAdapter("STRIPE", { schemaVersion: 1, secretKey: "sk_test", webhookSecret: "whsec_test", currency: "usd", notifyUrl: "https://shop.example/api/payments/stripe/notify", returnUrl: "https://shop.example/result" });
     const result = await adapter.query!({ orderNo: "ORD-4", paymentOrderNo: "cs_1", amount: 100 });
     assert.deepEqual(result, { provider: "STRIPE", verified: true, orderNo: "ORD-4", paymentOrderNo: "cs_1", amount: 100, currency: "usd", status: "PAID", message: "STRIPE_QUERY" });
+    assert.equal(redirectMode, "manual", "Stripe bearer credentials must never follow redirects");
   } finally {
     globalThis.fetch = originalFetch;
   }
