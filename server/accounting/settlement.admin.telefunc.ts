@@ -355,6 +355,8 @@ export const onCreatePersonalPurchase = telefuncAction(async (input: {
   receiptUrl?: string;
   notes?: string;
   isTaxDeductible: boolean;
+  paidBy?: "OWNER" | "OWNER_CLEARING" | "BUSINESS";
+  bankAccountId?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
   const purchaseDate = new Date(input.purchaseDate);

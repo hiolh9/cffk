@@ -653,7 +653,7 @@ export async function createPersonalPurchase(
     receiptUrl?: string | null;
     notes?: string | null;
     isTaxDeductible: boolean;
-    paidBy?: "OWNER" | "BUSINESS";
+    paidBy?: "OWNER" | "OWNER_CLEARING" | "BUSINESS";
     bankAccountId?: string | null;
     createdBy?: string | null;
   },
@@ -676,10 +676,17 @@ export async function createPersonalPurchase(
   } = derivePersonalPurchaseAmounts(input);
   if (!supplierName || supplierName.length > 100) throw new Error("PERSONAL_PURCHASE_SUPPLIER_INVALID");
 
+  const paidBy = input.paidBy ?? "OWNER";
+  if (paidBy !== "OWNER" && paidBy !== "OWNER_CLEARING" && paidBy !== "BUSINESS") {
+    throw new Error("PERSONAL_PURCHASE_PAID_BY_INVALID");
+  }
+  if (Number.isNaN(input.purchaseDate.getTime())) {
+    throw new Error("PERSONAL_PURCHASE_DATE_INVALID");
+  }
+
   const purchaseId = makeId("PP");
   const now = new Date();
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
-  const paidBy = input.paidBy === "BUSINESS" ? "BUSINESS" : "OWNER";
   let fundingAccountId: string;
   let fundingMemo: string;
   if (paidBy === "BUSINESS") {
@@ -695,6 +702,9 @@ export async function createPersonalPurchase(
     }
     fundingAccountId = bank.accountId;
     fundingMemo = "Business bank paid supplier including MYR payment fee";
+  } else if (paidBy === "OWNER_CLEARING") {
+    fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+    fundingMemo = "Business funds previously transferred to owner-held clearing";
   } else {
     fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
     fundingMemo = "Owner personally paid supplier including MYR payment fee";
@@ -716,22 +726,73 @@ export async function createPersonalPurchase(
     .from(acctSale).where(eq(acctSale.sourceOrderPk, source.id)).limit(1);
   if (!sale) throw new Error("PERSONAL_PURCHASE_ACCOUNTING_SALE_NOT_FOUND");
   const journalEntryId = makeId("JRN");
-  const description = `${paidBy === "OWNER" ? "Owner-funded" : "Business-funded"} ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
-  const statements = [
-    database.prepare(
+  const fundingLabel = paidBy === "OWNER"
+    ? "Owner-funded"
+    : paidBy === "OWNER_CLEARING"
+      ? "Owner-clearing-funded"
+      : "Business-bank-funded";
+  const description = `${fundingLabel} ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
+
+  // Purchases are entered by calendar date. Check the Owner Clearing balance
+  // through the end of that date and gate the journal insert itself, so
+  // concurrent admin requests cannot spend the same clearing funds twice.
+  const purchaseDateCutoff = Date.UTC(
+    input.purchaseDate.getUTCFullYear(),
+    input.purchaseDate.getUTCMonth(),
+    input.purchaseDate.getUTCDate() + 1,
+  ) - 1;
+  const journalEntryInsert = paidBy === "OWNER_CLEARING"
+    ? database.prepare(`
+      INSERT INTO acctJournalEntry
+        (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy)
+      SELECT ?, ?, ?, ?, ?, ?, ?
+      WHERE EXISTS (
+        SELECT 1
+        FROM acctAccount AS clearing
+        WHERE clearing.accountId = ?
+          AND clearing.isActive = 1
+          AND ROUND(
+            CASE
+              WHEN clearing.openingBalanceDate IS NULL OR clearing.openingBalanceDate <= ?
+                THEN clearing.openingBalanceMyr
+              ELSE 0
+            END
+            + COALESCE((
+              SELECT SUM(line.debitMyr - line.creditMyr)
+              FROM acctJournalLine AS line
+              INNER JOIN acctJournalEntry AS journal ON journal.entryId = line.entryId
+              WHERE line.accountId = clearing.accountId
+                AND journal.entryDate <= ?
+                AND (clearing.openingBalanceDate IS NULL OR journal.entryDate >= clearing.openingBalanceDate)
+            ), 0),
+            2
+          ) >= ?
+      )
+    `).bind(
+      journalEntryId, input.purchaseDate.getTime(), "PERSONAL_TAOBAO_PURCHASE",
+      purchaseId, description, now.getTime(), input.createdBy ?? null,
+      fundingAccountId, purchaseDateCutoff, purchaseDateCutoff, amountMyr,
+    )
+    : database.prepare(
       "INSERT INTO acctJournalEntry (entryId, entryDate, sourceType, sourceId, description, createdAt, createdBy) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    ).bind(journalEntryId, input.purchaseDate.getTime(), "PERSONAL_TAOBAO_PURCHASE", purchaseId, description, now.getTime(), input.createdBy ?? null),
+    ).bind(
+      journalEntryId, input.purchaseDate.getTime(), "PERSONAL_TAOBAO_PURCHASE",
+      purchaseId, description, now.getTime(), input.createdBy ?? null,
+    );
+
+  const statements = [
+    journalEntryInsert,
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-    ).bind(journalEntryId, cogsAccountId, productAmountMyr, input.notes?.trim() || "Customer-specific digital product procurement"),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, 0, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(journalEntryId, cogsAccountId, productAmountMyr, input.notes?.trim() || "Customer-specific digital product procurement", journalEntryId),
     ...(paymentFeeAccountId ? [database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, ?, 0, ?)",
-    ).bind(journalEntryId, paymentFeeAccountId, paymentFeeMyr, "MYR payment / currency conversion fee")] : []),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, ?, 0, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(journalEntryId, paymentFeeAccountId, paymentFeeMyr, "MYR payment / currency conversion fee", journalEntryId)] : []),
     database.prepare(
-      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) VALUES (?, ?, 0, ?, ?)",
-    ).bind(journalEntryId, fundingAccountId, amountMyr, fundingMemo),
+      "INSERT INTO acctJournalLine (entryId, accountId, debitMyr, creditMyr, memo) SELECT ?, ?, 0, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
+    ).bind(journalEntryId, fundingAccountId, amountMyr, fundingMemo, journalEntryId),
     ...(paymentFeeMyr > 0 ? [database.prepare(
-      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctGeneralLedger (entryId, entryDate, type, description, journalEntryId, amountMyr, isTaxDeductible, createdAt, createdBy, updatedAt) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
     ).bind(
       makeId("GL"),
       input.purchaseDate.getTime(),
@@ -743,21 +804,30 @@ export async function createPersonalPurchase(
       now.getTime(),
       input.createdBy ?? null,
       now.getTime(),
+      journalEntryId,
     )] : []),
     database.prepare(
-      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO acctPersonalPurchase (purchaseId, sourceOrderPk, orderNo, supplierName, supplierOrderRef, purchaseDate, currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy, paymentChannel, bankAccountId, invoiceRef, receiptUrl, notes, isTaxDeductible, reimbursementMyr, reimbursedAt, createdAt, createdBy, updatedAt) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)",
     ).bind(
       purchaseId, source.id, source.invoiceNo || source.orderNo, supplierName, purchaseOrderRef,
       input.purchaseDate.getTime(), currency, originalAmount, exchangeRateToMyr, amountMyr, paymentFeeMyr, paidBy,
       input.paymentChannel?.trim() || null, paidBy === "BUSINESS" ? input.bankAccountId!.trim() : null, input.invoiceRef?.trim() || null,
       input.receiptUrl?.trim() || null, input.notes?.trim() || null,
       input.isTaxDeductible ? 1 : 0, 0, null, now.getTime(), input.createdBy ?? null, now.getTime(),
+      journalEntryId,
     ),
     database.prepare(
-      'UPDATE "order" SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, cogsSource = ?, updatedAt = ? WHERE id = ?',
-    ).bind(Math.round(productAmountMyr * 100), currency === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER", now.getTime(), source.id),
+      'UPDATE "order" SET cogsAmountMyrCents = COALESCE(cogsAmountMyrCents, 0) + ?, cogsSource = ?, updatedAt = ? WHERE id = ? AND EXISTS (SELECT 1 FROM acctJournalEntry WHERE entryId = ?)',
+    ).bind(Math.round(productAmountMyr * 100), currency === "MYR" ? "LOCAL_PREPAID" : "CROSS_BORDER", now.getTime(), source.id, journalEntryId),
   ];
   await database.batch(statements);
+  if (paidBy === "OWNER_CLEARING") {
+    const [posted] = await db.select({ entryId: acctJournalEntry.entryId })
+      .from(acctJournalEntry)
+      .where(eq(acctJournalEntry.entryId, journalEntryId))
+      .limit(1);
+    if (!posted) throw new Error("PERSONAL_PURCHASE_OWNER_CLEARING_INSUFFICIENT");
+  }
   return {
     purchaseId,
     orderNo: source.invoiceNo || source.orderNo,

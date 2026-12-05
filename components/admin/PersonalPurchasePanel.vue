@@ -1,10 +1,23 @@
 <template>
   <section class="rounded-xl border bg-card p-4 space-y-3">
     <div>
-      <h2 class="text-sm font-semibold">淘宝个人垫付采购与报销</h2>
-      <p class="text-xs text-muted-foreground">商品成本按原币商品金额折算为 MYR；MYR 支付 / 换汇手续费单独记入费用。实际垫付款及报销按实际扣款总额计算。</p>
+      <h2 class="text-sm font-semibold">淘宝采购成本与资金来源</h2>
+      <p class="text-xs text-muted-foreground">个人资金垫付会形成 Owner Current 欠款，可报销；Owner Clearing 使用公司已转给老板保管的资金，不形成新的老板垫款；公司银行直接付款则扣减所选银行账户。</p>
     </div>
     <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <select v-model="form.paidBy" class="h-9 rounded-md border bg-background px-2 text-sm">
+        <option value="OWNER">老板个人资金（形成 Owner Advance，可报销）</option>
+        <option value="OWNER_CLEARING">Owner Clearing（已转给老板的公司资金）</option>
+        <option value="BUSINESS">公司银行直接付款</option>
+      </select>
+      <select v-if="form.paidBy === 'BUSINESS'" v-model="form.bankAccountId" class="h-9 rounded-md border bg-background px-2 text-sm">
+        <option value="">选择实际扣款的公司银行</option>
+        <option v-for="b in banks" :key="b.accountId" :value="b.accountId">{{ b.accountName }}</option>
+      </select>
+      <div v-if="form.paidBy === 'OWNER_CLEARING'" class="rounded-md border bg-muted/30 px-3 py-2 text-xs">
+        <div>Owner Clearing 当前账面余额：<strong>RM {{ (clearingBalance ?? 0).toFixed(2) }}</strong></div>
+        <div class="text-muted-foreground">必须先记录公司银行转入；实际是否足额以采购日期的账面余额为准，提交时由服务器核对。</div>
+      </div>
       <input v-model="form.orderReference" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="顾客订单号 / Invoice No." />
       <input v-model="form.supplierName" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="供应商" />
       <input v-model="form.supplierOrderRef" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="淘宝订单编号" />
@@ -13,7 +26,7 @@
       <input v-model.number="form.originalAmount" type="number" min="0.01" step="0.01" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="商品原币金额（不含手续费）" />
       <input v-model.number="form.amountMyr" type="number" min="0.01" step="0.01" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="实际 MYR 扣款总额（含手续费）" />
       <input v-model.number="form.paymentFeeMyr" type="number" min="0" step="0.01" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="MYR 支付 / 换汇手续费" />
-      <input v-model="form.paymentChannel" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="个人付款渠道，例如 TNG / Alipay" />
+      <input v-model="form.paymentChannel" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="付款渠道，例如 TNG / Alipay / 银行转账" />
       <input v-model="form.invoiceRef" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="凭证编号" />
       <input v-model="form.receiptUrl" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="凭证链接（可选）" />
       <input v-model="form.notes" class="h-9 rounded-md border bg-background px-2 text-sm" placeholder="备注" />
@@ -26,29 +39,30 @@
         <p>实际付款总额：<strong>RM {{ totalPaidMyr.toFixed(2) }}</strong></p>
         <p>商品实际汇率：<strong>1 {{ form.currency }} = {{ effectiveRate.toFixed(6) }} MYR</strong></p>
       </div>
-      <p class="mt-2 text-muted-foreground">商品成本 = 实际 MYR 扣款总额 − MYR 手续费。手续费不会计入订单 COGS，但会计入实际垫付及报销金额。</p>
+      <p class="mt-2 text-muted-foreground">商品成本 = 实际 MYR 扣款总额 − MYR 手续费。手续费计入费用，不计入订单 COGS；Owner Clearing 和公司银行付款不会形成 Owner Advance。</p>
       <p v-if="form.currency === 'MYR' && Math.abs(productAmountMyr - Number(form.originalAmount || 0)) > 0.01" class="mt-1 text-destructive">
         原币选择 MYR 时，商品金额必须等于扣除手续费后的 MYR 商品成本。
       </p>
     </div>
     <label class="flex items-center gap-2 text-xs"><input v-model="form.isTaxDeductible" type="checkbox" /> 标记为可抵税（需保留业务凭证）</label>
-    <div class="flex gap-2"><Button size="sm" :disabled="saving" @click="create">{{ saving ? "保存中..." : "记录个人垫付采购" }}</Button><Button size="sm" variant="outline" :disabled="loading" @click="load">刷新</Button></div>
+    <div class="flex gap-2"><Button size="sm" :disabled="saving || (form.paidBy === 'BUSINESS' && !form.bankAccountId)" @click="create">{{ saving ? "保存中..." : "记录采购与 COGS" }}</Button><Button size="sm" variant="outline" :disabled="loading" @click="load">刷新</Button></div>
     <div class="overflow-x-auto border-t pt-2">
       <table class="w-full text-xs">
-        <thead class="text-left text-muted-foreground"><tr><th class="py-2">订单</th><th>供应商</th><th>商品原币金额</th><th>商品成本 MYR</th><th>手续费 MYR</th><th>实际扣款 MYR</th><th>已报销</th><th>待报销</th><th></th></tr></thead>
+        <thead class="text-left text-muted-foreground"><tr><th class="py-2">订单</th><th>供应商</th><th>资金来源</th><th>商品原币金额</th><th>商品成本 MYR</th><th>手续费 MYR</th><th>实际扣款 MYR</th><th>已报销</th><th>待报销</th><th></th></tr></thead>
         <tbody>
           <tr v-for="p in purchases" :key="p.purchaseId" class="border-t">
             <td class="py-2">{{ p.orderNo }}<div>{{ p.purchaseDate.slice(0,10) }}</div></td>
             <td>{{ p.supplierName }}</td>
+            <td>{{ fundingLabel(p.paidBy) }}</td>
             <td>{{ p.currency }} {{ Number(p.originalAmount).toFixed(2) }}</td>
             <td>RM {{ (Number(p.amountMyr) - Number(p.paymentFeeMyr || 0)).toFixed(2) }}</td>
             <td>RM {{ Number(p.paymentFeeMyr || 0).toFixed(2) }}</td>
             <td class="font-medium">RM {{ Number(p.amountMyr).toFixed(2) }}</td>
-            <td>RM {{ Number(p.reimbursementMyr).toFixed(2) }}</td>
-            <td>RM {{ Math.max(0,Number(p.amountMyr)-Number(p.reimbursementMyr)).toFixed(2) }}</td>
-            <td><Button v-if="Number(p.amountMyr)-Number(p.reimbursementMyr)>0.009" size="sm" variant="outline" @click="selectReimbursement(p)">报销</Button><span v-else>已结清</span></td>
+            <td v-if="p.paidBy === 'OWNER'">RM {{ Number(p.reimbursementMyr).toFixed(2) }}</td><td v-else>—</td>
+            <td v-if="p.paidBy === 'OWNER'">RM {{ Math.max(0,Number(p.amountMyr)-Number(p.reimbursementMyr)).toFixed(2) }}</td><td v-else>—</td>
+            <td><Button v-if="p.paidBy === 'OWNER' && Number(p.amountMyr)-Number(p.reimbursementMyr)>0.009" size="sm" variant="outline" @click="selectReimbursement(p)">报销</Button><span v-else-if="p.paidBy === 'OWNER'">已结清</span><span v-else>不适用</span></td>
           </tr>
-          <tr v-if="!purchases.length"><td colspan="9" class="py-4 text-center text-muted-foreground">暂无个人垫付记录</td></tr>
+          <tr v-if="!purchases.length"><td colspan="10" class="py-4 text-center text-muted-foreground">暂无采购成本记录</td></tr>
         </tbody>
       </table>
     </div>
@@ -70,11 +84,14 @@ import { Button } from "@/components/ui/button";
 import { runTelefunc, userErrorMessage } from "@/lib/telefunc-client";
 import { onListAcctAccounts, onListPersonalPurchases, onCreatePersonalPurchase, onReimbursePersonalPurchase } from "@/server/accounting/settlement.admin.telefunc";
 
-type Purchase = { purchaseId:string; orderNo:string; supplierName:string; purchaseDate:string; currency:string; originalAmount:number; amountMyr:number; paymentFeeMyr:number; reimbursementMyr:number };
+type FundingSource = "OWNER" | "OWNER_CLEARING" | "BUSINESS";
+type Purchase = { purchaseId:string; orderNo:string; supplierName:string; purchaseDate:string; currency:string; originalAmount:number; amountMyr:number; paymentFeeMyr:number; reimbursementMyr:number; paidBy:FundingSource };
+type AccountRow = { accountId:string; accountName:string; accountType:string; isActive:boolean; balanceMyr:number };
 const purchases = ref<Purchase[]>([]);
 const banks = ref<Array<{accountId:string;accountName:string}>>([]);
+const clearingBalance = ref<number | null>(null);
 const loading = ref(false), saving = ref(false), repSaving = ref(false);
-const form = reactive({orderReference:"",supplierName:"Taobao",supplierOrderRef:"",purchaseDate:new Date().toISOString().slice(0,10),currency:"CNY",originalAmount:0,amountMyr:0,paymentFeeMyr:0,paymentChannel:"TNG",invoiceRef:"",receiptUrl:"",notes:"",isTaxDeductible:true});
+const form = reactive({orderReference:"",supplierName:"Taobao",supplierOrderRef:"",purchaseDate:new Date().toISOString().slice(0,10),currency:"CNY",originalAmount:0,amountMyr:0,paymentFeeMyr:0,paymentChannel:"TNG",invoiceRef:"",receiptUrl:"",notes:"",isTaxDeductible:true,paidBy:"OWNER" as FundingSource,bankAccountId:""});
 const safeFeeMyr = computed(() => Math.max(0, Number(form.paymentFeeMyr) || 0));
 const totalPaidMyr = computed(() => Math.max(0, Number(form.amountMyr) || 0));
 const productAmountMyr = computed(() => Math.round((totalPaidMyr.value - safeFeeMyr.value) * 100) / 100);
@@ -87,7 +104,10 @@ async function load() {
   try {
     const [p,a]=await Promise.all([runTelefunc(()=>onListPersonalPurchases()),runTelefunc(()=>onListAcctAccounts())]);
     purchases.value=p.items as Purchase[];
-    banks.value=a.items.filter((x:{accountType:string;isActive:boolean})=>x.accountType==="BANK"&&x.isActive).map((x:{accountId:string;accountName:string})=>({accountId:x.accountId,accountName:x.accountName}));
+    const accountItems = a.items as AccountRow[];
+    banks.value=accountItems.filter(x=>x.accountType==="BANK"&&x.isActive).map(x=>({accountId:x.accountId,accountName:x.accountName}));
+    const clearing = accountItems.find(x=>x.accountId==="SYS-OWNER-CLEARING");
+    clearingBalance.value = clearing ? Number(clearing.balanceMyr || 0) : 0;
   } catch(e) { toast.error(userErrorMessage(e,"读取个人垫付记录失败")); }
   finally { loading.value=false; }
 }
@@ -96,8 +116,10 @@ async function create() {
   if(!Number.isFinite(Number(form.originalAmount))||Number(form.originalAmount)<=0){toast.error("请填写有效的原币商品金额");return;}
   if(!Number.isFinite(totalPaidMyr.value)||totalPaidMyr.value<=0||safeFeeMyr.value<0||productAmountMyr.value<=0){toast.error("MYR 实际扣款必须大于手续费，且商品成本必须大于 0");return;}
   if(form.currency==="MYR"&&Math.abs(productAmountMyr.value-Number(form.originalAmount))>0.01){toast.error("MYR 商品金额必须等于扣除手续费后的商品成本");return;}
+  if(form.paidBy==="BUSINESS"&&!form.bankAccountId){toast.error("公司银行直接付款必须选择实际扣款账户");return;}
   saving.value=true;
   try {
+    const fundingSource = form.paidBy;
     await runTelefunc(()=>onCreatePersonalPurchase({
       ...form,
       orderReference:form.orderReference.trim(),
@@ -108,12 +130,23 @@ async function create() {
       invoiceRef:form.invoiceRef||undefined,
       receiptUrl:form.receiptUrl||undefined,
       notes:form.notes||undefined,
+      paidBy:form.paidBy,
+      bankAccountId:form.paidBy==="BUSINESS"?form.bankAccountId:undefined,
     }));
-    toast.success("个人垫付采购已入账：商品成本与 MYR 手续费已分开记录");
+    toast.success(fundingSource==="OWNER"
+      ? "个人垫付采购已入账：已计入 Owner Current，可按实际付款申请报销"
+      : fundingSource==="OWNER_CLEARING"
+        ? "采购已从 Owner Clearing 扣账：已计入 COGS，不会形成新的老板垫款"
+        : "采购已从所选公司银行账户扣账：已计入 COGS");
     form.orderReference="";form.originalAmount=0;form.amountMyr=0;form.paymentFeeMyr=0;form.invoiceRef="";form.supplierOrderRef="";
     await load();
   } catch(e) { toast.error(userErrorMessage(e,"记录个人采购失败")); }
   finally { saving.value=false; }
+}
+function fundingLabel(value: FundingSource) {
+  if (value === "OWNER_CLEARING") return "Owner Clearing（公司资金）";
+  if (value === "BUSINESS") return "公司银行";
+  return "老板个人垫付";
 }
 function selectReimbursement(p:Purchase) {
   rep.purchaseId=p.purchaseId;rep.orderNo=p.orderNo;rep.outstanding=Math.max(0,Number(p.amountMyr)-Number(p.reimbursementMyr));rep.amountMyr=rep.outstanding;rep.bankAccountId=banks.value[0]?.accountId??"";

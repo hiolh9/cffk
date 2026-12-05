@@ -19,7 +19,7 @@ export type CreatePersonalPurchaseInput = {
   /** Actual MYR amount paid, including any separately tracked MYR payment fee. */
   amountMyr: number;
   paymentFeeMyr?: number;
-  paidBy: "OWNER" | "BUSINESS";
+  paidBy: "OWNER" | "OWNER_CLEARING" | "BUSINESS";
   paymentChannel?: string | null;
   bankAccountId?: string | null;
   invoiceRef?: string | null;
@@ -51,7 +51,7 @@ export async function createPersonalPurchase(database: D1Database, input: Create
   }).from(order).where(eq(order.id, input.sourceOrderPk)).limit(1);
   if (!source) throw new Error("ORDER_NOT_FOUND");
   if (source.paymentStatus !== "PAID") throw new Error("ORDER_NOT_PAID");
-  if (input.paidBy !== "OWNER" && input.paidBy !== "BUSINESS") {
+  if (input.paidBy !== "OWNER" && input.paidBy !== "OWNER_CLEARING" && input.paidBy !== "BUSINESS") {
     throw new Error("PERSONAL_PURCHASE_PAID_BY_INVALID");
   }
 

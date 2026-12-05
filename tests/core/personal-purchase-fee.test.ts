@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { createBankTransfer, derivePersonalPurchaseAmounts } from "../../server/accounting/accounts.ts";
+import { createBankTransfer, createOwnerClearingTransfer, derivePersonalPurchaseAmounts, listAccountingAccounts } from "../../server/accounting/accounts.ts";
 import { computeMonthlyPnL } from "../../server/accounting/pnl.ts";
 import {
   createPersonalPurchase as createOrderPersonalPurchase,
@@ -222,6 +222,128 @@ test("bank transfer retries use the source account and reference, and reject cha
       "SELECT COUNT(*) AS total FROM acctJournalLine WHERE entryId = ?",
     ).get(first.journalEntryId) as { total: number };
     assert.equal(lines.total, 2);
+  } finally {
+    close();
+  }
+});
+
+
+test("Owner Clearing funded Taobao purchases consume business-held funds without creating an owner advance", async () => {
+  const { database, sqlite, close } = createTestDatabase({ fullAccountingSchema: true });
+  try {
+    const now = Date.now();
+    sqlite.query(
+      `INSERT INTO acctAccount (
+        accountId, accountType, accountName, currency, openingBalanceMyr,
+        isSystem, isActive, createdAt, updatedAt
+      ) VALUES (?, 'BANK', ?, 'MYR', 500, 0, 1, ?, ?)`,
+    ).run("BANK-OWNER-CLEARING-TEST", "Owner Clearing source bank", now, now);
+
+    await createOwnerClearingTransfer(database, {
+      bankAccountId: "BANK-OWNER-CLEARING-TEST",
+      amountMyr: 120,
+      transferDate: new Date(now),
+      bankReference: "MBB-OWNER-CLEARING-TEST-001",
+    });
+
+    const insertPaidOrder = (orderNo: string, invoiceNo: string) => {
+      sqlite.query(
+        `INSERT INTO "order" (
+          "orderNo", "invoiceNo", "productNameSnapshot", "unitPrice", "quantity",
+          "amount", "paymentProvider", "deliveryTypeSnapshot", "status",
+          "paymentStatus", "paidAt", "createdAt", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(
+        orderNo, invoiceNo, "Taobao digital product", 10000, 1,
+        10000, "ADMIN_MANUAL", "MANUAL", "PAID", "PAID", now, now, now,
+      );
+      return sqlite.query(
+        `SELECT id FROM "order" WHERE "orderNo" = ?`,
+      ).get(orderNo) as { id: number };
+    };
+
+    const successfulOrder = insertPaidOrder("ORD-OWNER-CLEARING-OK", "INV-OWNER-CLEARING-OK");
+    const purchase = await createOrderPersonalPurchase(database, {
+      sourceOrderPk: successfulOrder.id,
+      supplierName: "Taobao",
+      supplierOrderRef: "TB-OWNER-CLEARING-001",
+      purchaseDate: new Date(now + 1000),
+      currency: "CNY",
+      originalAmount: 150,
+      amountMyr: 105,
+      paymentFeeMyr: 5,
+      paidBy: "OWNER_CLEARING",
+      isTaxDeductible: true,
+    });
+
+    assert.equal(purchase.paidBy, "OWNER_CLEARING");
+    assert.equal(purchase.productAmountMyr, 100);
+    const journalAmounts = sqlite.query(
+      `SELECT l.accountId, SUM(l.debitMyr) AS debitMyr, SUM(l.creditMyr) AS creditMyr
+       FROM acctJournalLine l
+       INNER JOIN acctJournalEntry e ON e.entryId = l.entryId
+       WHERE e.sourceType = 'PERSONAL_TAOBAO_PURCHASE'
+       GROUP BY l.accountId`,
+    ).all() as Array<{ accountId: string; debitMyr: number; creditMyr: number }>;
+    assert.equal(Number(journalAmounts.find(row => row.accountId === "SYS-COGS")?.debitMyr), 100);
+    assert.equal(Number(journalAmounts.find(row => row.accountId === "SYS-PAYMENT-FEE")?.debitMyr), 5);
+    assert.equal(Number(journalAmounts.find(row => row.accountId === "SYS-OWNER-CLEARING")?.creditMyr), 105);
+    assert.equal(journalAmounts.some(row => row.accountId === "SYS-OWNER-CURRENT"), false);
+
+    const orderCogs = sqlite.query(
+      `SELECT cogsAmountMyrCents FROM "order" WHERE id = ?`,
+    ).get(successfulOrder.id) as { cogsAmountMyrCents: number };
+    assert.equal(orderCogs.cogsAmountMyrCents, 10000);
+
+    const accounts = await listAccountingAccounts(database);
+    assert.equal(Number(accounts.find(account => account.accountId === "SYS-OWNER-CLEARING")?.balanceMyr), 15);
+
+    const yearMonth = new Date(now).toISOString().slice(0, 7);
+    const pnl = await computeMonthlyPnL(database, yearMonth);
+    assert.equal(pnl.cogsMyr, 100);
+    assert.equal(pnl.cogsPersonalAdvanceMyr, 0);
+    assert.equal(pnl.glExpensesMyr, 5);
+    assert.equal(pnl.excluded.ownerAdvanceMyr, 0);
+
+    await assert.rejects(
+      () => reimburseOrderPersonalPurchase(database, {
+        purchaseId: purchase.purchaseId,
+        bankAccountId: "BANK-OWNER-CLEARING-TEST",
+        amountMyr: 105,
+        reimbursementDate: new Date(now + 2000),
+        reference: "MBB-INVALID-CLEARING-REIMBURSEMENT",
+      }),
+      /PERSONAL_PURCHASE_NOT_FOUND/,
+    );
+
+    const insufficientOrder = insertPaidOrder("ORD-OWNER-CLEARING-LOW", "INV-OWNER-CLEARING-LOW");
+    await assert.rejects(
+      () => createOrderPersonalPurchase(database, {
+        sourceOrderPk: insufficientOrder.id,
+        supplierName: "Taobao",
+        supplierOrderRef: "TB-OWNER-CLEARING-002",
+        purchaseDate: new Date(now + 3000),
+        currency: "CNY",
+        originalAmount: 30,
+        amountMyr: 20,
+        paidBy: "OWNER_CLEARING",
+        isTaxDeductible: true,
+      }),
+      /PERSONAL_PURCHASE_OWNER_CLEARING_INSUFFICIENT/,
+    );
+
+    const failedOrderCogs = sqlite.query(
+      `SELECT cogsAmountMyrCents FROM "order" WHERE id = ?`,
+    ).get(insufficientOrder.id) as { cogsAmountMyrCents: number };
+    assert.equal(Number(failedOrderCogs.cogsAmountMyrCents ?? 0), 0);
+    const failedPurchaseCount = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctPersonalPurchase WHERE supplierOrderRef = ?",
+    ).get("TB-OWNER-CLEARING-002") as { total: number };
+    assert.equal(failedPurchaseCount.total, 0);
+    const purchaseJournalCount = sqlite.query(
+      "SELECT COUNT(*) AS total FROM acctJournalEntry WHERE sourceType = 'PERSONAL_TAOBAO_PURCHASE'",
+    ).get() as { total: number };
+    assert.equal(purchaseJournalCount.total, 1);
   } finally {
     close();
   }
