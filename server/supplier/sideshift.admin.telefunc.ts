@@ -265,7 +265,7 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
 });
 
 /** Run every configured EVM asset preflight sequentially. Each signature is discarded and never broadcast. */
-export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async () => {
+export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async (input: { startIndex?: number; limit?: number } = {}) => {
   const { database, adminUserId, context } = await requireAdminSecure();
   await assertStepUp(database, adminUserId);
   const runtime = context.env ?? {};
@@ -281,6 +281,11 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async () => {
   if (configured.length === 0) appError("TURNKEY_PREFLIGHT_NO_ASSETS_CONFIGURED");
   if (configured.length > 21) appError("TURNKEY_PREFLIGHT_ASSET_LIMIT_EXCEEDED");
 
+  const startIndex = input.startIndex ?? 0;
+  const limit = input.limit ?? 7;
+  if (!Number.isSafeInteger(startIndex) || startIndex < 0 || startIndex >= configured.length
+    || !Number.isSafeInteger(limit) || limit < 1 || limit > 7) appError("TURNKEY_PREFLIGHT_BATCH_RANGE_INVALID");
+  const batch = configured.slice(startIndex, startIndex + limit);
   const testedAt = new Date().toISOString();
   const results: Array<{
     network: string;
@@ -293,7 +298,7 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async () => {
   }> = [];
 
   // Deliberately sequential: avoid bursting public RPC providers and Turnkey.
-  for (const asset of configured) {
+  for (const asset of batch) {
     try {
       const result = await testTurnkeyEvmAssetSigner(runtime, asset.network, asset.assetSymbol);
       results.push({
@@ -317,15 +322,16 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async () => {
 
   const succeeded = results.filter((item) => item.status === "SIGNED_NOT_BROADCAST").length;
   const failed = results.length - succeeded;
+  const nextIndex = startIndex + batch.length;
   await writeAuditLog(database, {
     actorUserId: adminUserId,
     action: "TURNKEY_EVM_BATCH_PREFLIGHT_COMPLETED",
     entityType: "digitalAssetWallet",
     entityId: String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim(),
-    after: { testedAt, total: results.length, succeeded, failed, broadcast: false, results },
-    note: `Sequential no-broadcast Turnkey signer preflight completed: ${succeeded}/${results.length} assets signed; ${failed} failed. Signed payloads were discarded.`,
+    after: { testedAt, startIndex, nextIndex, total: configured.length, tested: results.length, succeeded, failed, broadcast: false, results },
+    note: `Sequential no-broadcast Turnkey signer preflight batch completed: ${succeeded}/${results.length} assets signed; ${failed} failed. Signed payloads were discarded.`,
   });
-  return { testedAt, total: results.length, succeeded, failed, broadcast: false as const, results };
+  return { testedAt, startIndex, nextIndex, total: configured.length, tested: results.length, succeeded, failed, complete: nextIndex >= configured.length, broadcast: false as const, results };
 });
 
 export const onTestTurnkeyBaseUsdcSigner = telefuncAction(async () => {
