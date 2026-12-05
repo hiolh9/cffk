@@ -18,6 +18,7 @@ import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { isPublicIpAddress, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
 import { scanSideShiftGasReserveDeficits } from "./sideshift-gas-reserve-scan";
+import { getTurnkeyGasSourcePreflightStatus } from "./turnkey-gas-preflight";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -1166,4 +1167,69 @@ export const onPreviewSideShiftGasReserveScan = telefuncAction(async () => {
   await assertStepUp(database, context.user?.id ?? "");
   // Explicitly read-only: the scheduled scanner's automatic quote creator is disabled for this preview call.
   return scanSideShiftGasReserveDeficits(database, context.env ?? {}, new Date(), false);
+});
+
+
+export const onGetTurnkeyGasSourcePreflightStatus = telefuncAction(async () => {
+  const { database, context } = requireAdmin();
+  return getTurnkeyGasSourcePreflightStatus(database, context.env ?? {});
+});
+
+/** Test exactly one stablecoin signer per click; never batch-burst Turnkey. */
+export const onTestNextTurnkeyGasSourceSigner = telefuncAction(async () => {
+  const { database, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const runtime = context.env ?? {};
+  const before = await getTurnkeyGasSourcePreflightStatus(database, runtime);
+  const next = before.assets.find((asset) => asset.status !== "PASSED");
+  if (!next) return { status: "COMPLETE" as const, preflight: before };
+  if (next.status === "FAILED" && next.retryAt && new Date(next.retryAt).getTime() > Date.now()) {
+    return { status: "BLOCKED" as const, asset: next, retryAt: next.retryAt, preflight: before };
+  }
+
+  const testedAt = new Date().toISOString();
+  try {
+    const result = await testTurnkeyEvmAssetSigner(runtime, next.network, next.assetSymbol);
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "TURNKEY_GAS_SOURCE_SIGNER_PREFLIGHT_SUCCEEDED",
+      entityType: "digitalAssetWallet",
+      entityId: before.walletAddress,
+      after: {
+        network: result.network,
+        assetSymbol: result.asset,
+        tokenContractAddress: result.tokenContractAddress,
+        testedAt,
+        broadcast: false,
+      },
+      note: "One configured stablecoin signer passed a zero-amount preflight. Signed payload was discarded and never broadcast.",
+    });
+    return {
+      status: "PASSED" as const,
+      asset: { network: result.network, assetSymbol: result.asset },
+      preflight: await getTurnkeyGasSourcePreflightStatus(database, runtime),
+    };
+  } catch (cause) {
+    const diagnostic = safeTurnkeyPreflightError(cause);
+    await writeAuditLog(database, {
+      actorUserId: adminUserId,
+      action: "TURNKEY_GAS_SOURCE_SIGNER_PREFLIGHT_FAILED",
+      entityType: "digitalAssetWallet",
+      entityId: before.walletAddress,
+      after: {
+        network: next.network,
+        assetSymbol: next.assetSymbol,
+        errorCode: diagnostic.errorCode,
+        testedAt,
+        broadcast: false,
+      },
+      note: "One configured stablecoin signer preflight failed. Further testing of this asset is rate-limited; no transaction was broadcast.",
+    });
+    return {
+      status: "FAILED" as const,
+      asset: { network: next.network, assetSymbol: next.assetSymbol },
+      errorCode: diagnostic.errorCode,
+      preflight: await getTurnkeyGasSourcePreflightStatus(database, runtime),
+    };
+  }
 });
