@@ -77,25 +77,61 @@ function parseRpcOverrides(runtime: Record<string, unknown>) {
   return result;
 }
 
-async function rpc<T>(url: string, method: string, params: unknown[]): Promise<T> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10_000);
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      redirect: "follow",
-      signal: controller.signal,
-    });
-    if (!response.ok) throw new Error(`SIDESHIFT_EVM_RPC_HTTP_${response.status}`);
-    const payload = await response.json() as { result?: T; error?: JsonRpcError };
-    if (payload.error) throw new Error(`SIDESHIFT_EVM_RPC_${payload.error.code ?? "ERROR"}`);
-    if (!Object.prototype.hasOwnProperty.call(payload, "result")) throw new Error("SIDESHIFT_EVM_RPC_RESULT_MISSING");
-    return payload.result as T;
-  } finally {
-    clearTimeout(timeout);
+async function rpc<T>(
+  url: string,
+  method: string,
+  params: unknown[],
+  fallbackUrls: string[] = [],
+): Promise<T> {
+  const candidates = [...new Set([url, ...fallbackUrls].filter(Boolean))];
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10_000);
+    try {
+      const response = await fetch(candidate, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        redirect: "follow",
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const error = new Error(`SIDESHIFT_EVM_RPC_HTTP_${response.status}`);
+        // Public RPCs frequently rate-limit individual methods or burst traffic.
+        // Retry only transient HTTP failures on another endpoint; never replay a
+        // JSON-RPC application error (which may represent a real transaction issue).
+        if (response.status !== 429 && response.status < 500) throw error;
+        lastError = error;
+        continue;
+      }
+      const payload = await response.json() as { result?: T; error?: JsonRpcError };
+      if (payload.error) throw new Error(`SIDESHIFT_EVM_RPC_${payload.error.code ?? "ERROR"}`);
+      if (!Object.prototype.hasOwnProperty.call(payload, "result")) throw new Error("SIDESHIFT_EVM_RPC_RESULT_MISSING");
+      return payload.result as T;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.startsWith("SIDESHIFT_EVM_RPC_HTTP_")) throw error;
+      // Network/TLS/timeout failures are also eligible for endpoint failover.
+      lastError = error;
+    } finally {
+      clearTimeout(timeout);
+    }
   }
+  throw lastError instanceof Error ? lastError : new Error("SIDESHIFT_EVM_RPC_ALL_PROVIDERS_FAILED");
+}
+
+function getRpcFallbackUrls(runtime: Record<string, unknown>, network: string, preferredUrl: string) {
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  if (!chain) return [];
+  const overrides = parseRpcOverrides(runtime);
+  const baseRpc = String(runtime.BASE_RPC_URL ?? "").trim();
+  if (normalizedNetwork === "BASE" && baseRpc) overrides.BASE = baseRpc;
+  return [
+    ...(overrides[normalizedNetwork] ? [overrides[normalizedNetwork]!] : []),
+    ...chain.rpcUrls,
+  ].filter((url) => url !== preferredUrl);
 }
 
 export async function resolveRpc(runtime: Record<string, unknown>, network: string) {
@@ -397,10 +433,11 @@ export async function testTurnkeyEvmAssetSigner(
     throw new Error("TURNKEY_PREFLIGHT_NATIVE_ASSET_NOT_ENABLED");
   }
   const { rpcUrl } = await resolveRpc(runtime, chain.network);
-  const [nonceHex, gasPriceHex] = await Promise.all([
-    rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"]),
-    rpc<string>(rpcUrl, "eth_gasPrice", []),
-  ]);
+  const fallbackUrls = getRpcFallbackUrls(runtime, chain.network, rpcUrl);
+  // Keep preflight RPC traffic sequential: parallel calls can trigger burst
+  // limits on shared/public endpoints even when each method is individually cheap.
+  const nonceHex = await rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"], fallbackUrls);
+  const gasPriceHex = await rpc<string>(rpcUrl, "eth_gasPrice", [], fallbackUrls);
   const nonce = parseHexQuantity(nonceHex);
   const gasPrice = parseHexQuantity(gasPriceHex);
   // A zero-value self-transfer has no economic effect; the signed bytes are discarded.
@@ -410,7 +447,7 @@ export async function testTurnkeyEvmAssetSigner(
   const transactionTo = token ? token.contract : payoutWallet;
   const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
     from: payoutWallet, to: transactionTo, value: "0x0", data: transferData,
-  }]));
+  }], fallbackUrls));
   if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) throw new Error("TURNKEY_PREFLIGHT_GAS_ESTIMATE_INVALID");
   const gasLimit = (estimate * 125n + 99n) / 100n;
   const unsignedTransaction = encodeUnsignedEip155Transaction({
