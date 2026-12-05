@@ -50,4 +50,9 @@ export const errorMessagesPart1: Record<string, string> = {
   PUSH_POLICY_INVALID: "推送策略数据无效，请刷新后重试。",
   PUSH_POLICY_CHANNEL_FORBIDDEN: "客户消息只能选择电子邮件渠道。",
   PUSH_POLICY_CHANNEL_UNAVAILABLE: "所选推送渠道尚未接入。",
+  PERSONAL_PURCHASE_OWNER_CLEARING_INSUFFICIENT: "Owner Clearing 可用余额不足。请先记录公司银行转入老板账户的 Owner Clearing 转账，再记录这笔淘宝采购。",
+  PERSONAL_PURCHASE_BANK_REQUIRED: "选择公司银行直接付款时，必须选择实际扣款的公司银行账户。",
+  PERSONAL_PURCHASE_BANK_INVALID: "所选公司银行账户无效或已停用。",
+  PERSONAL_PURCHASE_PAID_BY_INVALID: "采购资金来源无效，请刷新页面后重试。",
+  PERSONAL_PURCHASE_DATE_INVALID: "采购日期无效，请重新选择日期。",
 };
