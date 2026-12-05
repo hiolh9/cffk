@@ -95,9 +95,15 @@ export const onGetSideShiftAutoReloadPolicy = telefuncAction(async () => {
     errorCode: sideShiftAutoReloadClaim.errorCode,
   }).from(sideShiftAutoReloadClaim).where(eq(sideShiftAutoReloadClaim.status, "SUPPLIER_SUBMISSION_UNKNOWN"))
     .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(10);
-  const [latestClaim] = await db.select().from(sideShiftAutoReloadClaim)
-    .where(eq(sideShiftAutoReloadClaim.supplierAccountId, supplierAccountId))
-    .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(1);
+  const enabledMooGoldAccounts = await db.select({ id: supplierAccount.id }).from(supplierAccount).where(and(
+    eq(supplierAccount.provider, "moogold"),
+    eq(supplierAccount.enabled, true),
+  ));
+  const [latestClaim] = enabledMooGoldAccounts.length === 1
+    ? await db.select().from(sideShiftAutoReloadClaim)
+      .where(eq(sideShiftAutoReloadClaim.supplierAccountId, enabledMooGoldAccounts[0]!.id))
+      .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(1)
+    : [undefined];
   const latestClaimReloadRows = latestClaim?.reloadId
     ? await db.select({ walletTransferAttemptedAt: sideShiftSupplierReload.walletTransferAttemptedAt })
       .from(sideShiftSupplierReload)
