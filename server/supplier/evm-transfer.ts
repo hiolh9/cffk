@@ -43,6 +43,27 @@ function decimalUnits(value: string, decimals: number): bigint | null {
     + BigInt(fraction.slice(0, decimals).padEnd(decimals, "0") || "0");
 }
 
+/** Required per-network minimum native-gas reserve, expressed in native-asset units. */
+export function getConfiguredEvmGasReserveUnits(runtime: Record<string, unknown>, network: string): bigint {
+  const raw = String(runtime.SIDESHIFT_EVM_GAS_RESERVES ?? "").trim();
+  if (!raw) throw new Error("SIDESHIFT_EVM_GAS_RESERVES_REQUIRED");
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_EVM_GAS_RESERVES_INVALID_JSON"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("SIDESHIFT_EVM_GAS_RESERVES_INVALID");
+  }
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  if (!chain?.nativeAsset) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
+  const value = (parsed as Record<string, unknown>)[normalizedNetwork];
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(value)) {
+    throw new Error("SIDESHIFT_EVM_GAS_RESERVE_MISSING_OR_INVALID");
+  }
+  const reserve = decimalUnits(value, 18);
+  if (reserve === null || reserve <= 0n) throw new Error("SIDESHIFT_EVM_GAS_RESERVE_MISSING_OR_INVALID");
+  return reserve;
+}
+
 function formatUnits(value: bigint, decimals: number) {
   const scale = 10n ** BigInt(decimals);
   const whole = value / scale;
@@ -386,7 +407,8 @@ export async function getNativeEvmFundingCapacity(
   const gasReserve = gasLimit * gasPrice;
   const ledgerUnits = decimalUnits(ledgerQuantity, 18);
   if (ledgerUnits === null) return "0";
-  const spendable = (ledgerUnits < nativeBalance ? ledgerUnits : nativeBalance) - gasReserve;
+  const configuredReserve = getConfiguredEvmGasReserveUnits(runtime, normalizedNetwork);
+  const spendable = (ledgerUnits < nativeBalance ? ledgerUnits : nativeBalance) - gasReserve - configuredReserve;
   return spendable > 0n ? formatUnits(spendable, 18) : "0";
 }
 
@@ -401,9 +423,13 @@ export async function canAutoFundSideShift(runtime: Record<string, unknown>, pay
   const config = getTurnkeyEvmConfig(runtime, payoutWallet);
   if (!config) return { enabled: false, reason: "TURNKEY_EVM_SIGNER_NOT_CONFIGURED" };
   try {
-    if (!getTurnkeyEvmAutomationAssets(runtime).length && !getTurnkeyEvmNativeAutomationAssets(runtime).length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+    const stableAssets = getTurnkeyEvmAutomationAssets(runtime);
+    const nativeAssets = getTurnkeyEvmNativeAutomationAssets(runtime);
+    if (!stableAssets.length && !nativeAssets.length) return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_EMPTY" };
+    const networks = new Set([...stableAssets, ...nativeAssets].map((asset) => asset.network));
+    for (const network of networks) getConfiguredEvmGasReserveUnits(runtime, network);
   } catch {
-    return { enabled: false, reason: "TURNKEY_EVM_ASSET_ALLOWLIST_INVALID" };
+    return { enabled: false, reason: "SIDESHIFT_EVM_ASSET_OR_GAS_RESERVE_CONFIG_INVALID" };
   }
   const maximumGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
   if (!Number.isFinite(maximumGasMyr) || maximumGasMyr <= 0) return { enabled: false, reason: "SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED" };
@@ -633,7 +659,10 @@ export async function submitSideShiftEvmDeposit(
     if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
     const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
     const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
-    if (gasLedgerUnits === null || gasLedgerUnits < maximumGasWei || nativeBalance < maximumGasWei) {
+    const configuredReserve = getConfiguredEvmGasReserveUnits(runtime, chain.network);
+    if (gasLedgerUnits === null
+      || gasLedgerUnits < maximumGasWei + configuredReserve
+      || nativeBalance < maximumGasWei + configuredReserve) {
       throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
     }
   }

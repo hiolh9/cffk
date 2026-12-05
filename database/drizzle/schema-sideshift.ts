@@ -90,3 +90,23 @@ export const sideShiftAutoReloadClaim = sqliteTable("sideShiftAutoReloadClaim", 
   uniqueIndex("sideShiftAutoReloadClaim_idempotency_unique").on(table.idempotencyKey),
   index("sideShiftAutoReloadClaim_supplier_date_idx").on(table.supplierAccountId, table.businessDate, table.status),
 ]);
+
+
+/**
+ * Per-network native gas reserve policy. A gas wallet is never treated as
+ * spendable SideShift source balance below the configured reserve.
+ */
+export const sideShiftGasReservePolicy = sqliteTable("sideShiftGasReservePolicy", {
+  network: text("network").primaryKey(),
+  gasAssetSymbol: text("gasAssetSymbol").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  minimumReserveQuantity: text("minimumReserveQuantity").notNull(),
+  targetReserveQuantity: text("targetReserveQuantity").notNull(),
+  maxTopupMyrMinor: integer("maxTopupMyrMinor").notNull().default(0),
+  maxDailyTopupMyrMinor: integer("maxDailyTopupMyrMinor").notNull().default(0),
+  cooldownMinutes: integer("cooldownMinutes").notNull().default(360),
+  maximumGasFeeMyr: real("maximumGasFeeMyr"),
+  updatedBy: text("updatedBy"),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+});

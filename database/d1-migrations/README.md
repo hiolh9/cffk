@@ -7,3 +7,6 @@ It intentionally starts at migration `0031`. Production already contains schema 
 Do not copy legacy migrations `0005`–`0030` into this directory.
 
 The canonical Drizzle migration source remains `database/migrations`. For each future schema change, create the Drizzle migration as usual, then review and copy that *new* SQL file into this directory before running Wrangler D1 migrations. Keep applied D1 migration files immutable. Do not use this directory as a copy of the entire legacy Drizzle migration history.
+
+
+Migration 0049 adds per-network SideShift gas reserve policy storage and zero-balance Turnkey gas ledger accounts for Ethereum, Base, Arbitrum, Optimism, Polygon, BSC and Avalanche. It depends on the custodian columns introduced by migration 0047. Keep the two migration copies byte-for-byte identical. The migration creates no opening gas balances and does not enable automatic gas top-ups.
