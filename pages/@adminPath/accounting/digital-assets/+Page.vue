@@ -498,11 +498,29 @@ async function testAllTurnkeySigners() {
   turnkeyBatchTesting.value = true;
   turnkeyBatchResult.value = null;
   try {
-    const result = await runTelefunc(() => onTestAllTurnkeyEvmAssetSigners());
-    if (result.broadcast !== false || result.total !== result.results.length
-      || result.succeeded + result.failed !== result.total) throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INVALID");
-    turnkeyBatchResult.value = result;
-    toast.success(`批量自检完成：${result.succeeded}/${result.total} 项签名成功；所有交易均未广播。`);
+    const aggregate = {
+      testedAt: new Date().toISOString(),
+      total: turnkeyAutomationAssets.value.length + turnkeyNativeAutomationAssets.value.length,
+      succeeded: 0,
+      failed: 0,
+      broadcast: false as const,
+      results: [] as Array<{ network: string; assetSymbol: string; status: "SIGNED_NOT_BROADCAST" | "FAILED"; errorCode?: string; broadcast: false }>,
+    };
+    let startIndex = 0;
+    while (startIndex < aggregate.total) {
+      const batch = await runTelefunc(() => onTestAllTurnkeyEvmAssetSigners({ startIndex, limit: 7 }));
+      if (batch.broadcast !== false || batch.startIndex !== startIndex || batch.tested !== batch.results.length
+        || batch.succeeded + batch.failed !== batch.tested || batch.nextIndex <= startIndex) {
+        throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INVALID");
+      }
+      aggregate.succeeded += batch.succeeded;
+      aggregate.failed += batch.failed;
+      aggregate.results.push(...batch.results);
+      startIndex = batch.nextIndex;
+    }
+    if (aggregate.results.length !== aggregate.total) throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INCOMPLETE");
+    turnkeyBatchResult.value = aggregate;
+    toast.success(`批量自检完成：${aggregate.succeeded}/${aggregate.total} 项签名成功；所有交易均未广播。`);
   } catch (e) {
     const code = errorCode(e);
     toast.error(`批量签名自检失败：${userErrorMessage(e, `错误码 ${code}`)}。请查看 Worker 日志；自动转账仍保持关闭。`);
