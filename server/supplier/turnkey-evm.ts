@@ -156,7 +156,8 @@ async function turnkeyRequest<T>(
         "x-stamp": stamp,
       },
       body,
-      redirect: "follow",
+      // Never forward the Turnkey X-Stamp credential to a redirect target.
+      redirect: "manual",
       signal: controller.signal,
     });
     const text = await response.text();
