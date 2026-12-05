@@ -1284,3 +1284,160 @@ export async function getEvmNativeBalance(
   const balance = parseHexQuantity(await rpc<string>(resolved.rpcUrl, "eth_getBalance", [walletAddress, "latest"]));
   return formatUnits(balance, 18);
 }
+
+
+/** Reconciles SideShift settlement, destination native balance and the EXCHANGE ledger event. */
+export async function reconcileSideShiftGasTopupSettlement(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  topupId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [topup] = await db.select().from(sideShiftGasTopup)
+    .where(eq(sideShiftGasTopup.topupId, topupId)).limit(1);
+  if (!topup || !topup.shiftId || !topup.sourceTxHash) return { status: "NOT_READY" as const };
+  if (topup.status === "COMPLETED") return { status: "COMPLETED" as const, ledgerEventId: topup.ledgerEventId };
+  if (topup.status === "SOURCE_CONFIRMED") {
+    await transitionGasTopup(database, topupId, "SETTLING", {}, now);
+  } else if (topup.status !== "SETTLING" && topup.status !== "RECONCILING") {
+    return { status: topup.status as string };
+  }
+
+  const network = normalizeEvmNetworkName(topup.network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  if (!chain?.nativeAsset || chain.nativeAsset.symbol !== topup.gasAssetSymbol) {
+    throw new Error("GAS_TOPUP_SETTLEMENT_NETWORK_MISMATCH");
+  }
+  const shift = await getSideShiftShift(runtime, topup.shiftId);
+  const shiftStatus = String(shift.status ?? "").toLowerCase();
+  if (["refund", "refunding", "refunded", "failed", "expired"].includes(shiftStatus)) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      failureCode: `SIDESHIFT_${shiftStatus.toUpperCase()}`,
+      operatorNote: "SideShift did not settle the expected native gas asset. Inspect the order and refund transaction manually.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const };
+  }
+  if (shiftStatus !== "settled") return { status: "PENDING" as const };
+  if (!shift.settleHash || !/^0x[0-9a-f]{64}$/i.test(shift.settleHash)) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      failureCode: "SIDESHIFT_SETTLEMENT_HASH_MISSING",
+      operatorNote: "SideShift reports settlement but did not provide a valid EVM settlement hash.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const };
+  }
+
+  const resolved = await resolveRpc(runtime, network);
+  const settlementHash = shift.settleHash;
+  const receipt = await rpc<RpcReceipt | null>(
+    resolved.rpcUrl, "eth_getTransactionReceipt", [settlementHash],
+  );
+  if (!receipt) return { status: "PENDING" as const };
+  const latestBlock = await rpc<string>(resolved.rpcUrl, "eth_blockNumber", []);
+  if (!hasSufficientEvmConfirmations(
+    String(receipt.blockNumber ?? ""), latestBlock, resolved.chain.minimumConfirmations,
+  )) return { status: "PENDING" as const };
+  const transaction = await rpc<RpcTransaction | null>(
+    resolved.rpcUrl, "eth_getTransactionByHash", [settlementHash],
+  );
+  const expected = decimalUnits(topup.expectedGasAmount, 18);
+  let observed: bigint | null = null;
+  try { observed = parseHexQuantity(transaction?.value); } catch { observed = null; }
+  const transactionMatches = Boolean(
+    receipt.status === "0x1"
+    && typeof transaction?.hash === "string" && transaction.hash.toLowerCase() === settlementHash.toLowerCase()
+    && typeof transaction.to === "string" && transaction.to.toLowerCase() === topup.walletAddress.toLowerCase()
+    && transaction.input === "0x"
+    && expected !== null && observed !== null && observed === expected,
+  );
+  if (!transactionMatches) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      settlementTxHash: settlementHash,
+      failureCode: "GAS_TOPUP_SETTLEMENT_RECEIPT_MISMATCH",
+      operatorNote: "SideShift settlement transaction does not match the expected native asset, exact amount and destination wallet.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const };
+  }
+
+  const before = decimalUnits(String(topup.destinationBalanceBefore ?? ""), 18);
+  if (before === null || observed === null) throw new Error("GAS_TOPUP_DESTINATION_BALANCE_BEFORE_MISSING");
+  const balanceAfterText = await getEvmNativeBalance(runtime, network, topup.walletAddress);
+  const after = decimalUnits(balanceAfterText, 18);
+  // Allow a tiny RPC rounding tolerance only. Other gas spending during the
+  // conversion makes the balance delta ambiguous and requires operator review.
+  const tolerance = 100_000n;
+  if (after === null || after - before < observed - tolerance) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      settlementTxHash: settlementHash,
+      destinationBalanceAfter: balanceAfterText,
+      observedGasAmount: formatUnits(observed, 18),
+      failureCode: "GAS_TOPUP_DESTINATION_BALANCE_DELTA_MISMATCH",
+      operatorNote: "Settlement transaction was found, but the destination wallet balance delta does not reconcile. Check concurrent gas spending and other deposits.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const };
+  }
+
+  const block = typeof receipt.blockNumber === "string"
+    ? await rpc<{ timestamp?: unknown } | null>(
+      resolved.rpcUrl, "eth_getBlockByNumber", [receipt.blockNumber, false],
+    )
+    : null;
+  const eventDate = typeof block?.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)
+    ? new Date(Number(BigInt(block.timestamp)) * 1000)
+    : now;
+  await transitionGasTopup(database, topupId, "RECONCILING", {
+    settlementTxHash: settlementHash,
+    destinationBalanceAfter: balanceAfterText,
+    observedGasAmount: formatUnits(observed, 18),
+    operatorNote: "SideShift settlement receipt and destination native balance delta verified; posting the digital-asset exchange event.",
+  }, now);
+
+  const externalRef = `SIDESHIFT-GAS-TOPUP-EXCHANGE:${topup.topupId}`;
+  let [existingEvent] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+    .from(acctDigitalAssetEvent)
+    .where(eq(acctDigitalAssetEvent.externalRef, externalRef)).limit(1);
+  if (!existingEvent) {
+    const nativeUsd = await historicalNativeUsdPrice(chain.nativeAsset.marketPair, eventDate);
+    if (!nativeUsd) throw new Error("GAS_TOPUP_SETTLEMENT_HISTORICAL_PRICE_UNAVAILABLE");
+    const fx = await resolveTransactionFxRate(database, "USD", eventDate.getTime());
+    const outputValueMyr = Math.round(Number(formatUnits(observed, 18)) * nativeUsd * fx.rate * 100) / 100;
+    if (!Number.isFinite(outputValueMyr) || outputValueMyr <= 0) {
+      throw new Error("GAS_TOPUP_SETTLEMENT_VALUE_INVALID");
+    }
+    await createDigitalAssetEvent(database, {
+      eventDate,
+      eventType: "EXCHANGE",
+      sourceAccountId: topup.sourceAccountId,
+      destinationAccountId: topup.gasAccountId,
+      quantity: String(topup.sourceAmount),
+      outputQuantity: formatUnits(observed, 18),
+      outputValueMyr,
+      externalRef,
+      txHash: settlementHash,
+      counterpartyAddress: shift.depositAddress,
+      exchangeRateSource: `${chain.nativeAsset.symbol}/USDT Binance historical price ${nativeUsd} × BNM monthly USD/MYR ${fx.rate} (${fx.yearMonth}, ${fx.source})`,
+      evidenceRef: topup.shiftId,
+      notes: `SideShift fixed conversion of ${topup.sourceAmount} ${topup.sourceAssetSymbol} on ${network} into ${formatUnits(observed, 18)} ${chain.nativeAsset.symbol}; source and settlement chain receipts reconciled.`,
+      createdBy: "SIDESHIFT_GAS_TOPUP",
+    });
+    [existingEvent] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
+      .from(acctDigitalAssetEvent)
+      .where(eq(acctDigitalAssetEvent.externalRef, externalRef)).limit(1);
+  }
+  if (!existingEvent?.eventId) throw new Error("GAS_TOPUP_EXCHANGE_LEDGER_EVENT_MISSING");
+
+  await transitionGasTopup(database, topupId, "COMPLETED", {
+    settlementTxHash: settlementHash,
+    destinationBalanceAfter: balanceAfterText,
+    observedGasAmount: formatUnits(observed, 18),
+    ledgerEventId: existingEvent.eventId,
+    operatorNote: "Source receipt, SideShift settlement receipt, destination balance delta, actual gas fee and digital-asset exchange ledger event reconciled.",
+  }, now);
+  return {
+    status: "COMPLETED" as const,
+    topupId,
+    settlementTxHash: settlementHash,
+    observedGasAmount: formatUnits(observed, 18),
+    ledgerEventId: existingEvent.eventId,
+  };
+}
