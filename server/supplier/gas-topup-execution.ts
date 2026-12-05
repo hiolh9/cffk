@@ -58,10 +58,10 @@ export async function prepareSideShiftGasTopup(
   if (existingTopups.some((row) => activeStatuses.has(row.status))) {
     throw new Error("GAS_TOPUP_ACTIVE_OR_MANUAL_REVIEW_EXISTS");
   }
-  const latestTopup = existingTopups.reduce<typeof existingTopups[number] | null>(
-    (latest, row) => !latest || row.createdAt.getTime() < latest.createdAt.getTime() ? row : latest,
-    null,
-  );
+  let latestTopup: (typeof existingTopups)[number] | null = null;
+  for (const row of existingTopups) {
+    if (!latestTopup || latestTopup.createdAt.getTime() < row.createdAt.getTime()) latestTopup = row;
+  }
   if (latestTopup && now.getTime() - latestTopup.createdAt.getTime() < policy.cooldownMinutes * 60_000) {
     throw new Error("GAS_TOPUP_COOLDOWN_ACTIVE");
   }
