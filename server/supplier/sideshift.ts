@@ -668,6 +668,7 @@ export async function createSideShiftFixedGasTopup(
     || quote.settleCoin?.toUpperCase() !== expectedGasAsset
     || quote.depositNetwork?.toLowerCase() !== gasNetwork
     || quote.settleNetwork?.toLowerCase() !== gasNetwork
+    || quote.affiliateId !== config.affiliateId
     || quoteDepositUnits === null || quoteDepositUnits <= 0n
     || quoteGasUnits === null || quoteGasUnits <= 0n || quoteGasUnits !== requestedGasUnits
     || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now() + 30_000) {
@@ -685,16 +686,13 @@ export async function createSideShiftFixedGasTopup(
     refundAddress: config.refundAddress,
     affiliateId: config.affiliateId,
     quoteId: quote.id,
-    externalId: input.externalId,
-    settleCoin: expectedGasAsset,
-    settleNetwork: gasNetwork,
   }, { userIp: input.userIp });
 
   const shiftExpiry = new Date(shift.expiresAt);
   const shiftDepositUnits = parseDecimalUnits(shift.depositAmount, route.sourceDecimals);
   const shiftGasUnits = parseDecimalUnits(String(shift.settleAmount ?? ""), route.gasDecimals);
   if (!shift.id || shift.type !== "fixed" || shift.status !== "waiting"
-    || shift.quoteId !== quote.id || shift.externalId !== input.externalId
+    || shift.quoteId !== quote.id
     || !EVM_ADDRESS.test(shift.depositAddress)
     || shift.depositCoin?.toUpperCase() !== route.sourceAssetSymbol
     || shift.depositNetwork?.toLowerCase() !== gasNetwork
