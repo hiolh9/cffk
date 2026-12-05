@@ -1,4 +1,6 @@
 import { telefuncAction } from "@/server/telefunc-action";
+import { acctAccount } from "@/database/drizzle/schema-settlement";
+import { getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets } from "@/server/supplier/evm-transfer";
 import { requireAdmin, requireAdminSecure } from "@/server/telefunc-context";
 import { appError } from "@/lib/app-error";
 import { writeAuditLog } from "./audit";
@@ -147,4 +149,105 @@ export const onExportDigitalAssetLedger = telefuncAction(async (input: {
   if (Number.isNaN(from.getTime()) || Number.isNaN(end.getTime()) || end < from) appError("DATE_INVALID");
   const to = new Date(end.getTime() + 24 * 60 * 60 * 1000);
   return { csv: await exportDigitalAssetEventsCsv(database, from, to) };
+});
+
+
+/**
+ * Provision zero-opening-balance ledger subaccounts for every stablecoin and
+ * native asset explicitly configured for Turnkey EVM automation.
+ * Existing matching accounts are reused; no quantity or MYR value is fabricated.
+ */
+export const onProvisionTurnkeyEvmAutomationAccounts = telefuncAction(async () => {
+  const { database, db, adminUserId, context } = await requireAdminSecure();
+  await assertStepUp(database, adminUserId);
+  const runtime = context.env ?? {};
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim().toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(walletAddress)) appError("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+
+  const stableAssets = getTurnkeyEvmAutomationAssets(runtime);
+  const nativeAssets = getTurnkeyEvmNativeAutomationAssets(runtime);
+  const [existingAccounts] = await Promise.all([
+    db.select().from(acctAccount).where(and(
+      eq(acctAccount.accountType, "DIGITAL_ASSET"),
+      eq(acctAccount.providerKey, "PAYMEGATE"),
+      eq(acctAccount.custodianKey, "TURNKEY"),
+    )),
+  ]);
+  const created: Array<{ accountId: string; network: string; assetSymbol: string }> = [];
+  const skipped: Array<{ accountId: string; network: string; assetSymbol: string }> = [];
+  const now = new Date();
+
+  const provision = async (asset: { network: string; assetSymbol: string; tokenContractAddress?: string }) => {
+    const contract = asset.tokenContractAddress?.toLowerCase() ?? null;
+    const existing = existingAccounts.find((row) =>
+      row.network?.toUpperCase() === asset.network
+      && row.assetSymbol?.toUpperCase() === asset.assetSymbol
+      && (row.tokenContractAddress?.toLowerCase() ?? null) === contract
+      && row.walletAddress?.toLowerCase() === walletAddress,
+    );
+    if (existing) {
+      skipped.push({ accountId: existing.accountId, network: asset.network, assetSymbol: asset.assetSymbol });
+      return;
+    }
+
+    const accountId = `DA-PAYMEGATE-TURNKEY-${asset.assetSymbol}-${asset.network}`;
+    const [idCollision] = await db.select().from(acctAccount)
+      .where(eq(acctAccount.accountId, accountId)).limit(1);
+    if (idCollision) {
+      throw new Error("TURNKEY_EVM_LEDGER_ACCOUNT_IDENTITY_CONFLICT");
+    }
+    const row = {
+      accountId,
+      accountType: "DIGITAL_ASSET" as const,
+      accountName: `Paymegate / Turnkey — ${asset.assetSymbol} (${asset.network})`,
+      providerKey: "PAYMEGATE",
+      custodianKey: "TURNKEY",
+      assetSymbol: asset.assetSymbol,
+      network: asset.network,
+      walletAddress,
+      tokenContractAddress: contract,
+      currency: "MYR",
+      openingBalanceMyr: 0,
+      isSystem: false,
+      isActive: true,
+      notes: "Automation ledger account. Zero opening balance; chain quantity must be recognized only through verified events.",
+      createdAt: now,
+      updatedAt: now,
+    };
+    try {
+      await db.insert(acctAccount).values(row);
+      created.push({ accountId, network: asset.network, assetSymbol: asset.assetSymbol });
+    } catch (cause) {
+      const [raced] = await db.select().from(acctAccount)
+        .where(eq(acctAccount.accountId, accountId)).limit(1);
+      if (!raced || raced.network?.toUpperCase() !== asset.network
+        || raced.assetSymbol?.toUpperCase() !== asset.assetSymbol
+        || (raced.tokenContractAddress?.toLowerCase() ?? null) !== contract
+        || raced.walletAddress?.toLowerCase() !== walletAddress) {
+        throw cause;
+      }
+      skipped.push({ accountId: raced.accountId, network: asset.network, assetSymbol: asset.assetSymbol });
+    }
+  };
+
+  for (const asset of stableAssets) await provision(asset);
+  for (const asset of nativeAssets) await provision(asset);
+
+  await writeAuditLog(database, {
+    actorUserId: adminUserId,
+    action: "TURNKEY_EVM_LEDGER_ACCOUNTS_PROVISIONED",
+    entityType: "acctAccount",
+    entityId: walletAddress,
+    after: { created, skipped, stableAssetsConfigured: stableAssets.length, nativeAssetsConfigured: nativeAssets.length },
+    note: "Provisioned missing zero-opening-balance Turnkey EVM digital-asset accounts from the explicit automation allowlists.",
+  });
+  return {
+    walletAddress,
+    configuredStableAssets: stableAssets.length,
+    configuredNativeAssets: nativeAssets.length,
+    created,
+    skipped,
+    createdCount: created.length,
+    skippedCount: skipped.length,
+  };
 });
