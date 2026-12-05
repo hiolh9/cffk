@@ -418,6 +418,8 @@ test("EIP-155 unsigned transaction builder keeps exact chain, nonce, gas, token 
   assert.ok(unsigned.endsWith("8221058080"), "EIP-155 signing payload ends with RLP(chainId), empty r and empty s");
 });
 
+const SECP256K1_ORDER_FOR_TEST = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
 function hexBytesForRlpTest(value: string) {
   const normalized = value.startsWith("0x") ? value.slice(2) : value;
   if (!/^(?:[0-9a-f]{2})*$/i.test(normalized)) throw new Error("invalid test hex");
@@ -524,8 +526,6 @@ test("Turnkey signed EIP-155 transaction must preserve the exact unsigned payloa
   ), /TURNKEY_EVM_SIGNED_TRANSACTION_INVALID/);
   assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, "0x1234", input.chainId));
 });
-
-const SECP256K1_ORDER_FOR_TEST = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 
 test("Turnkey signer refuses incomplete or mismatched EVM wallet configuration", () => {
   assert.equal(getTurnkeyEvmConfig({}, wallet), null);
