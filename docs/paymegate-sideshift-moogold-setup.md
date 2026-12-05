@@ -164,13 +164,13 @@ Use a separate policy for PYUSD. The example below allows the existing Sparkpay 
 {
   "policyName": "Sparkpay Ethereum PYUSD bounded SideShift transfer",
   "effect": "EFFECT_ALLOW",
-  "consensus": "approvers.any(user, user.id == '546e78e0-a9d2-47a8-a5d7-5c2f6b2f9f99')",
+  "consensus": "approvers.any(user, user.id == '546e78e0-a9d2-4c5b-9996-b74bb87a5bab')",
   "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' && eth.tx.chain_id == 1 && eth.tx.to == '0x6c3ea9036406852006290770bedfcaba0e23a0e8' && eth.tx.function_name == 'transfer' && eth.tx.function_signature == '0xa9059cbb' && eth.tx.contract_call_args['amount'] <= 500000000",
   "notes": "Only the Sparkpay API-only user may sign Ethereum PYUSD ERC-20 transfers from the designated wallet, capped at 500 PYUSD. The Worker separately checks SideShift's one-time deposit address and exact quote."
 }
 ```
 
-The `consensus` user ID above is a placeholder. Replace it with the actual API-only user ID in your Turnkey organization before saving. The policy does not pin the dynamic SideShift recipient; the Worker checks that recipient against the live fixed shift before signing. Do not add a broad ALLOW policy as a workaround. An existing unconditional ALLOW would defeat the purpose of adding this narrower policy.
+The `consensus` user ID is the Sparkpay API-only user configured for this wallet. The policy does not pin the dynamic SideShift recipient; the Worker checks that recipient against the live fixed shift before signing. Do not add a broad ALLOW policy as a workaround. An existing unconditional ALLOW would defeat the purpose of adding this narrower policy.
 
 **SideShift availability is a separate gate:** before enabling this source, the Worker reads SideShift `GET /api/v2/coins` and requires PYUSD, the Ethereum network, the exact contract address, 6 decimals, and a route that supports the current fixed-quote workflow. If SideShift does not list the exact token/network or marks the deposit as variable-only/offline, the Worker must refuse this fixed route; it does not infer support from the token symbol alone. No live PYUSD SideShift quote has been proven by this configuration change.
 
