@@ -1,10 +1,10 @@
--- One shared lock namespace for all workflows that can spend a Turnkey EVM asset account.
--- Deliberately no lease expiry: ambiguous signing/broadcast outcomes require operator reconciliation.
+-- Shared locks for both the source token and the native gas account.
+-- No lease expiry: ambiguous signing/broadcast outcomes require reconciliation.
 CREATE TABLE sideShiftSourceAccountLock (
   sourceAccountId TEXT PRIMARY KEY NOT NULL,
   ownerType TEXT NOT NULL CHECK (ownerType IN ('SUPPLIER_RELOAD', 'GAS_TOPUP')),
   ownerId TEXT NOT NULL,
   acquiredAt INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX sideShiftSourceAccountLock_owner_unique
+CREATE INDEX sideShiftSourceAccountLock_owner_idx
 ON sideShiftSourceAccountLock(ownerType, ownerId);
