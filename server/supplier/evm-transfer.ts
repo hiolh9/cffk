@@ -660,7 +660,7 @@ export async function submitSideShiftEvmDeposit(
       depositNetwork: String(reload.depositNetwork),
       depositAssetDecimals: reload.depositAssetDecimals,
       settleAddress: reload.moogoldPaymentAddress,
-    refundAddress: configuredRefundAddress,
+      refundAddress: configuredRefundAddress,
       settleAmount: String(reload.settleAmount),
       expiresAt: reload.expiresAt,
     }, new Date())) {
