@@ -353,3 +353,16 @@ The transfer guard also requires `SIDESHIFT_EVM_GAS_RESERVES`, a JSON object map
 ```
 
 Do not copy the placeholders literally. The operator must choose each value from measured gas estimates, expected transaction frequency and an MYR risk budget. For ERC-20 source transfers, the code requires both the on-chain and ledger Gas balances to cover the estimated current transaction fee **plus** the configured reserve. For native-coin source transfers, the spendable quote quantity is reduced by both the estimated current transaction fee and the configured reserve. Missing or malformed reserve configuration blocks automatic funding.
+
+
+## EVM Gas Treasury lifecycle storage (migration 0050)
+
+Migration 0050 adds `sideShiftGasTopup`, a durable state/audit record for a future native-gas refill. It binds one refill attempt to:
+- one EVM network and native gas ledger account;
+- one allow-listed stablecoin source account and exact token contract;
+- the exact source amount, expected native output, and MYR cost ceiling;
+- SideShift quote/shift identifiers, destination deposit address, expiry and settlement hash;
+- source-chain transaction hash/nonce/block, before/after destination balances, and observed native amount;
+- an idempotency key and explicit state, including `PAUSED_MANUAL_REVIEW`.
+
+The migration does not start a worker, create a quote, sign a transfer, or enable automatic top-ups. Do not manually insert `COMPLETED` rows or treat a SideShift status alone as proof of native-coin receipt. The future worker must only mark completion after source transaction confirmation, SideShift settlement confirmation, observed destination balance delta, and an idempotent digital-asset ledger event all reconcile.

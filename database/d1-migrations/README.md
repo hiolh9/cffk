@@ -10,3 +10,6 @@ The canonical Drizzle migration source remains `database/migrations`. For each f
 
 
 Migration 0049 adds per-network SideShift gas reserve policy storage and zero-balance Turnkey gas ledger accounts for Ethereum, Base, Arbitrum, Optimism, Polygon, BSC and Avalanche. It depends on the custodian columns introduced by migration 0047. Keep the two migration copies byte-for-byte identical. The migration creates no opening gas balances and does not enable automatic gas top-ups.
+
+
+Migration 0050 adds durable idempotent SideShift native-gas top-up lifecycle records. It stores quote, source transfer, settlement and destination-balance evidence separately from MooGold reloads. It does not execute conversions or enable automation.

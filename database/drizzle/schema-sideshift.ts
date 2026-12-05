@@ -110,3 +110,52 @@ export const sideShiftGasReservePolicy = sqliteTable("sideShiftGasReservePolicy"
   createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
 });
+
+
+/**
+ * Durable SideShift conversion lifecycle for native EVM gas refills.
+ * This is an audit/state table, not an execution switch; automation remains disabled
+ * until quote, signing, chain confirmation and accounting reconciliation are implemented.
+ */
+export const sideShiftGasTopup = sqliteTable("sideShiftGasTopup", {
+  topupId: text("topupId").primaryKey(),
+  idempotencyKey: text("idempotencyKey").notNull(),
+  network: text("network").notNull(),
+  gasAssetSymbol: text("gasAssetSymbol").notNull(),
+  gasAccountId: text("gasAccountId").notNull(),
+  walletAddress: text("walletAddress").notNull(),
+  sourceAssetSymbol: text("sourceAssetSymbol").notNull(),
+  sourceTokenContractAddress: text("sourceTokenContractAddress").notNull(),
+  sourceAccountId: text("sourceAccountId").notNull(),
+  sourceAmount: text("sourceAmount").notNull(),
+  sourceDecimals: integer("sourceDecimals").notNull(),
+  expectedGasAmount: text("expectedGasAmount").notNull(),
+  expectedGasDecimals: integer("expectedGasDecimals").notNull().default(18),
+  maximumSourceCostMyrMinor: integer("maximumSourceCostMyrMinor").notNull(),
+  quotedSourceCostMyrMinor: integer("quotedSourceCostMyrMinor"),
+  quoteId: text("quoteId"),
+  quoteExpiresAt: integer("quoteExpiresAt", { mode: "timestamp_ms" }),
+  shiftId: text("shiftId"),
+  depositAddress: text("depositAddress"),
+  depositAmount: text("depositAmount"),
+  sourceTxHash: text("sourceTxHash"),
+  sourceTxNonce: text("sourceTxNonce"),
+  sourceTxBlockNumber: integer("sourceTxBlockNumber"),
+  settlementTxHash: text("settlementTxHash"),
+  destinationBalanceBefore: text("destinationBalanceBefore"),
+  destinationBalanceAfter: text("destinationBalanceAfter"),
+  observedGasAmount: text("observedGasAmount"),
+  ledgerEventId: text("ledgerEventId"),
+  status: text("status").notNull().default("PLANNED"),
+  failureCode: text("failureCode"),
+  operatorNote: text("operatorNote"),
+  createdAt: integer("createdAt", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updatedAt", { mode: "timestamp_ms" }).notNull(),
+  completedAt: integer("completedAt", { mode: "timestamp_ms" }),
+}, (table) => [
+  uniqueIndex("sideShiftGasTopup_idempotency_unique").on(table.idempotencyKey),
+  uniqueIndex("sideShiftGasTopup_shift_unique").on(table.shiftId),
+  uniqueIndex("sideShiftGasTopup_source_tx_unique").on(table.network, table.sourceTxHash),
+  index("sideShiftGasTopup_network_status_idx").on(table.network, table.status, table.createdAt),
+  index("sideShiftGasTopup_created_idx").on(table.createdAt, table.status),
+]);

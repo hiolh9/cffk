@@ -162,6 +162,7 @@ test("native EVM automation is separately allow-listed and BNB preflight reserve
     TURNKEY_ORGANIZATION_ID: "org-bnb-preflight",
     TURNKEY_SIGN_WITH: wallet,
     PAYMEGATE_EVM_RPC_URLS: JSON.stringify({ BSC: "https://bsc-native.test" }),
+    SIDESHIFT_EVM_GAS_RESERVES: JSON.stringify({ BSC: "0.0001" }),
     SIDESHIFT_TURNKEY_EVM_NATIVE_ASSETS: JSON.stringify([
       { network: "BSC", assetSymbol: "BNB" },
     ]),
@@ -219,7 +220,7 @@ test("native EVM automation is separately allow-listed and BNB preflight reserve
       broadcast: false,
     });
     const capacity = await getNativeEvmFundingCapacity(nativeRuntime, "BSC", wallet, "1");
-    assert.equal(capacity, "0.9999685");
+    assert.equal(capacity, "0.9998685", "native source capacity must preserve the configured BNB reserve");
     assert.ok(rpcMethods.includes("eth_chainId"));
     assert.ok(rpcMethods.includes("eth_getTransactionCount"));
     assert.ok(rpcMethods.includes("eth_estimateGas"));
