@@ -11,7 +11,7 @@ import { canAutoFundSideShift, getNativeEvmFundingCapacity, isTurnkeyEvmAssetAll
 import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { createSideShiftFixedReload, getSideShiftConfig, isSideShiftConfigured } from "./sideshift";
-import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, type SideShiftAutoReloadPlan } from "./sideshift-auto-reload-policy";
 
 type AutoReloadResult = { triggered: number; skipped?: string; failed?: boolean; errorCode?: string; reloadId?: string; claimId?: string; transferStatus?: string };
 
@@ -68,6 +68,14 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   const [latestReload] = await db.select({ createdAt: sideShiftSupplierReload.createdAt }).from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.supplierAccountId, account.id))
     .orderBy(desc(sideShiftSupplierReload.createdAt)).limit(1);
+  if (requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
+    latestClaimStatus: latestClaim?.status ?? null,
+    latestClaimErrorCode: latestClaim?.errorCode ?? null,
+    latestClaimUpdatedAt: latestClaim?.updatedAt ?? null,
+    policyUpdatedAt: policy.updatedAt,
+  })) {
+    return { triggered: 0, skipped: "TURNKEY_REJECTION_REQUIRES_POLICY_RECONFIRMATION" };
+  }
   const claimsToday = await db.select().from(sideShiftAutoReloadClaim).where(and(
     eq(sideShiftAutoReloadClaim.supplierAccountId, account.id),
     eq(sideShiftAutoReloadClaim.businessDate, businessDate),
