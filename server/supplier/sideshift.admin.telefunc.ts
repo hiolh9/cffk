@@ -1057,12 +1057,40 @@ export const onGetSideShiftGasReserveDashboard = telefuncAction(async () => {
     db.select().from(sideShiftGasReservePolicy),
     db.select().from(sideShiftGasTopup).orderBy(desc(sideShiftGasTopup.createdAt)).limit(30),
   ]);
+  let signerPreflightStatus: Awaited<ReturnType<typeof getTurnkeyGasSourcePreflightStatus>> | {
+    walletAddress: string;
+    ready: false;
+    checkedAt: string;
+    total: number;
+    passed: number;
+    failed: number;
+    remaining: number;
+    assets: [];
+    errorCode: string;
+  };
+  try {
+    signerPreflightStatus = await getTurnkeyGasSourcePreflightStatus(context.env?.DB as D1Database, runtime);
+  } catch (cause) {
+    signerPreflightStatus = {
+      walletAddress: String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? ""),
+      ready: false,
+      checkedAt: new Date().toISOString(),
+      total: 0,
+      passed: 0,
+      failed: 0,
+      remaining: 0,
+      assets: [],
+      errorCode: errorCode(cause),
+    };
+  }
   return {
     policies,
+    signerPreflightStatus,
     automation: {
       autoTransferEnabled: String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").trim().toLowerCase() === "true",
       autoCreateEnabled: String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true",
       signerPreflightAcknowledged: String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "") === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED",
+      signerPreflightReady: signerPreflightStatus.ready,
       policyAcknowledged: String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK",
     },
     topups: topups.map((row) => ({
