@@ -1272,3 +1272,15 @@ export async function reconcileSideShiftGasTopupSource(
   }, now);
   return { status: "SOURCE_CONFIRMED" as const, feeQuantity, feeAsset: chain.nativeAsset.symbol };
 }
+
+
+export async function getEvmNativeBalance(
+  runtime: Record<string, unknown>,
+  network: string,
+  walletAddress: string,
+) {
+  if (!isEvmAddress(walletAddress)) throw new Error("PAYMEGATE_EVM_PAYOUT_ADDRESS_INVALID");
+  const resolved = await resolveRpc(runtime, network);
+  const balance = parseHexQuantity(await rpc<string>(resolved.rpcUrl, "eth_getBalance", [walletAddress, "latest"]));
+  return formatUnits(balance, 18);
+}
