@@ -159,6 +159,26 @@
       <div class="rounded-lg border p-3 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
+            <p class="text-sm font-semibold">批量签名自检</p>
+            <p class="text-xs text-muted-foreground">按顺序测试 Worker 白名单中的全部稳定币和原生币（最多 21 项）。每项独立记录结果；只签名、不广播、不扣链上 Gas。</p>
+          </div>
+          <Button size="sm" :disabled="turnkeyBatchTesting || !(turnkeyAutomationAssets.length + turnkeyNativeAutomationAssets.length)" @click="testAllTurnkeySigners">
+            {{ turnkeyBatchTesting ? "批量测试中..." : `测试全部 ${turnkeyAutomationAssets.length + turnkeyNativeAutomationAssets.length} 项` }}
+          </Button>
+        </div>
+        <div v-if="turnkeyBatchResult" class="space-y-2">
+          <p class="text-xs font-medium">最近批量结果：成功 {{ turnkeyBatchResult.succeeded }} / {{ turnkeyBatchResult.total }}，失败 {{ turnkeyBatchResult.failed }} · {{ new Date(turnkeyBatchResult.testedAt).toLocaleString("zh-MY", { timeZone: "Asia/Kuala_Lumpur" }) }}</p>
+          <div class="max-h-64 overflow-y-auto rounded border">
+            <div v-for="item in turnkeyBatchResult.results" :key="`${item.network}:${item.assetSymbol}`" class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs last:border-b-0">
+              <span class="font-medium">{{ item.network }} · {{ item.assetSymbol }}</span>
+              <span :class="item.status === 'SIGNED_NOT_BROADCAST' ? 'text-emerald-600' : 'text-destructive'">{{ item.status === 'SIGNED_NOT_BROADCAST' ? '签名成功（未广播）' : `失败：${item.errorCode || 'UNKNOWN'}` }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="rounded-lg border p-3 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
             <p class="text-sm font-semibold">MooGold 自动补充余额策略（默认关闭）</p>
             <p class="text-xs text-muted-foreground">每 5 分钟检查一次实时 MYR 余额。仅当恰好有一个启用的 MooGold 供应商账户时运行；低于最低余额时按目标余额计算 USDT，单笔上限、每日上限和冷却时间均在服务器端强制执行。</p>
           </div>
@@ -318,7 +338,7 @@ import { errorCode } from "@/lib/app-error";
 import { onListAcctAccounts } from "@/server/accounting/settlement.admin.telefunc";
 import { onCreateDigitalAssetAccount, onCreateDigitalAssetEvent, onExportDigitalAssetLedger, onGetDigitalAssetLedger } from "@/server/accounting/digital-assets.admin.telefunc";
 import { onCreateMooGoldReload, onListSupplierAccounts } from "@/server/supplier/admin.telefunc";
-import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyEvmAssetSigner } from "@/server/supplier/sideshift.admin.telefunc";
+import { onAttachSideShiftWalletTransferHash, onConfirmSideShiftSupplierCredit, onCreateSideShiftMooGoldReload, onGetSideShiftAutoReloadPolicy, onGetSideShiftReloads, onPreviewSideShiftSupplierCredit, onResolveUnknownMooGoldReloadSubmission, onSaveSideShiftAutoReloadPolicy, onTestTurnkeyEvmAssetSigner, onTestAllTurnkeyEvmAssetSigners } from "@/server/supplier/sideshift.admin.telefunc";
 
 type AssetAccount = { accountId: string; accountName: string; providerKey: string | null; custodianKey: string | null; assetSymbol: string | null; network: string | null; walletAddress: string | null; tokenContractAddress?: string | null; balanceQuantity: string; balanceMyr: number };
 type ContraAccount = { accountId: string; accountName: string; accountType: string; isActive?: boolean };
@@ -351,6 +371,8 @@ const turnkeyAutomationAssets = ref<Array<{ network: string; assetSymbol: string
 const turnkeyNativeAutomationAssets = ref<Array<{ network: string; assetSymbol: string }>>([]);
 const turnkeySignerTestAt = ref("");
 const turnkeySignerTestOk = ref(false);
+const turnkeyBatchTesting = ref(false);
+const turnkeyBatchResult = ref<Awaited<ReturnType<typeof onTestAllTurnkeyEvmAssetSigners>> | null>(null);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
 type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; requestedUsdt: string; createdAt: string; errorCode: string | null };
 const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
@@ -463,6 +485,29 @@ async function resolveUnknownSupplierSubmission(claimId: string) {
     await loadSideShiftReloads();
   } catch (e) {
     toast.error(userErrorMessage(e, "解除不确定充值锁失败"));
+  }
+}
+
+async function testAllTurnkeySigners() {
+  const count = turnkeyAutomationAssets.value.length + turnkeyNativeAutomationAssets.value.length;
+  if (!count) {
+    toast.error("Worker 尚未配置可测试的 Turnkey EVM 资产白名单");
+    return;
+  }
+  if (!window.confirm(`将按顺序测试 Worker 白名单中的全部 ${count} 项 EVM 资产。每项会在 Turnkey 新增一条签名 Activity，但签名内容会立即丢弃，不广播、不转账、不消耗链上 Gas。是否继续？`)) return;
+  turnkeyBatchTesting.value = true;
+  turnkeyBatchResult.value = null;
+  try {
+    const result = await runTelefunc(() => onTestAllTurnkeyEvmAssetSigners());
+    if (result.broadcast !== false || result.total !== result.results.length
+      || result.succeeded + result.failed !== result.total) throw new Error("TURNKEY_BATCH_PREFLIGHT_RESULT_INVALID");
+    turnkeyBatchResult.value = result;
+    toast.success(`批量自检完成：${result.succeeded}/${result.total} 项签名成功；所有交易均未广播。`);
+  } catch (e) {
+    const code = errorCode(e);
+    toast.error(`批量签名自检失败：${userErrorMessage(e, `错误码 ${code}`)}。请查看 Worker 日志；自动转账仍保持关闭。`);
+  } finally {
+    turnkeyBatchTesting.value = false;
   }
 }
 
