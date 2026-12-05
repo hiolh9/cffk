@@ -6,7 +6,7 @@ import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
-import { getSideShiftShift } from "./sideshift";
+import { getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
 import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
@@ -541,19 +541,20 @@ export async function submitSideShiftEvmDeposit(
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
 
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
-  if (
-    liveShift.status !== "waiting"
-    || liveShift.depositAddress?.toLowerCase() !== reload.depositAddress.toLowerCase()
-    || liveShift.depositCoin?.toUpperCase() !== assetSymbol
-    || liveShift.depositNetwork?.toLowerCase() !== String(reload.depositNetwork).toLowerCase()
-    || liveShift.settleCoin?.toUpperCase() !== "USDT"
-    || liveShift.settleNetwork?.toLowerCase() !== "tron"
-    || liveShift.settleAddress !== reload.moogoldPaymentAddress
-    || String(liveShift.depositAmount) !== String(reload.depositAmount)
-    || String(liveShift.settleAmount) !== String(reload.settleAmount)
-  ) throw new Error("SIDESHIFT_LIVE_SHIFT_DETAILS_MISMATCH");
-  if (reload.expiresAt && reload.expiresAt.getTime() <= now.getTime() + 30_000) {
-    throw new Error("SIDESHIFT_QUOTE_EXPIRED_OR_TOO_CLOSE");
+  if (!matchesSideShiftReloadBinding(liveShift, {
+    reloadId: reload.reloadId,
+    shiftId: reload.shiftId,
+    quoteId: reload.quoteId,
+    depositAddress: reload.depositAddress,
+    depositAmount: String(reload.depositAmount),
+    depositCoin: assetSymbol,
+    depositNetwork: String(reload.depositNetwork),
+    depositAssetDecimals: reload.depositAssetDecimals,
+    settleAddress: reload.moogoldPaymentAddress,
+    settleAmount: String(reload.settleAmount),
+    expiresAt: reload.expiresAt,
+  }, now)) {
+    throw new Error("SIDESHIFT_LIVE_SHIFT_DETAILS_MISMATCH");
   }
 
   const decimals = supportedToken?.decimals ?? 18;
