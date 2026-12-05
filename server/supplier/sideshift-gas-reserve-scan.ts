@@ -9,6 +9,7 @@ import {
   canAutoFundSideShift,
   getEvmErc20Balance,
   getEvmNativeBalance,
+  getConfiguredEvmGasReserveUnits,
   getTurnkeyEvmAutomationAssets,
 } from "./evm-transfer";
 import { planGasReserveTopup } from "./gas-reserve-policy";
@@ -115,6 +116,11 @@ export async function scanSideShiftGasReserveDeficits(
       continue;
     }
     try {
+      getConfiguredEvmGasReserveUnits(runtime, network);
+      const globalGasFeeCap = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+      if (!Number.isFinite(globalGasFeeCap) || globalGasFeeCap <= 0) {
+        throw new Error("SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED");
+      }
       const gasAccount = accounts.find((item) =>
         item.network?.toUpperCase() === network
         && item.assetSymbol?.toUpperCase() === chain.nativeAsset!.symbol
