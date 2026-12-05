@@ -68,10 +68,16 @@ export async function processSideShiftAutoMooGoldReload(database: D1Database, ru
   const [latestReload] = await db.select({ createdAt: sideShiftSupplierReload.createdAt }).from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.supplierAccountId, account.id))
     .orderBy(desc(sideShiftSupplierReload.createdAt)).limit(1);
+  const latestClaimReloadRows = latestClaim?.reloadId
+    ? await db.select({ walletTransferAttemptedAt: sideShiftSupplierReload.walletTransferAttemptedAt })
+      .from(sideShiftSupplierReload)
+      .where(eq(sideShiftSupplierReload.reloadId, latestClaim.reloadId))
+      .limit(1)
+    : [];
   if (requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
     latestClaimStatus: latestClaim?.status ?? null,
     latestClaimErrorCode: latestClaim?.errorCode ?? null,
-    latestClaimUpdatedAt: latestClaim?.updatedAt ?? null,
+    latestSigningAttemptAt: latestClaimReloadRows[0]?.walletTransferAttemptedAt ?? null,
     policyUpdatedAt: policy.updatedAt,
   })) {
     return { triggered: 0, skipped: "TURNKEY_REJECTION_REQUIRES_POLICY_RECONFIRMATION" };
