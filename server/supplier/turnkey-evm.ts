@@ -181,8 +181,6 @@ async function turnkeyRequest<T>(
         .replace(/[\r\n\t]+/g, " ")
         .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
         .slice(0, max);
-        .replace(/[^a-zA-Z0-9 _.:/()\\-]/g, "")
-        .slice(0, max);
       const code = safe(rawCode, 80);
       const message = safe(rawMessage, 160);
       const detail = [code, message].filter(Boolean).join("_");
