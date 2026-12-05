@@ -469,3 +469,79 @@ test("SideShift live shift is bound to the exact reload, quote, dynamic recipien
   assert.equal(matchesSideShiftReloadBinding({ ...live, status: "processing" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, type: "variable" }, expected, now), false);
 });
+
+
+test("SideShift gas top-up creates a fixed same-network Base USDC to ETH shift", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init);
+    const url = new URL(request.url);
+    const body = request.method === "POST" ? await request.clone().json() as Record<string, unknown> : {};
+    calls.push({ path: url.pathname, body });
+    if (url.pathname === "/api/v2/permissions") return jsonResponse({ createShift: true });
+    if (url.pathname === "/api/v2/coins") return jsonResponse([
+      { coin: "USDC", networks: ["base"], tokenDetails: { base: { contractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", decimals: 6 } }, depositVariableOnly: false, depositOffline: false },
+      { coin: "ETH", networks: ["base"], settleVariableOnly: false, settleOffline: false },
+    ]);
+    if (url.pathname === "/api/v2/quotes") return jsonResponse({
+      id: "gas-quote-123", depositCoin: "USDC", depositNetwork: "base",
+      settleCoin: "ETH", settleNetwork: "base", depositAmount: "2.50",
+      settleAmount: "0.001", rate: "0.0004", expiresAt, affiliateId: "affiliate-test",
+    }, 201);
+    if (url.pathname === "/api/v2/shifts/fixed") return jsonResponse({
+      id: "gas-shift-12345678", status: "waiting", type: "fixed",
+      quoteId: "gas-quote-123", externalId: "GAS-test-1",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
+      depositCoin: "USDC", depositNetwork: "base",
+      depositAddress: "0x2222222222222222222222222222222222222222",
+      depositAmount: "2.50", settleCoin: "ETH", settleNetwork: "base",
+      settleAddress: "0x708ace035dc55e2558aff6c99f49ba68ff235747",
+      settleAmount: "0.001", expiresAt, rate: "0.0004",
+    }, 201);
+    return jsonResponse({ error: { code: "NOT_FOUND", message: "Unexpected endpoint" } }, 404);
+  }) as typeof fetch;
+
+  try {
+    const { createSideShiftFixedGasTopup } = await import("../../server/supplier/sideshift");
+    const result = await createSideShiftFixedGasTopup(runtime, {
+      source: {
+        accountId: "asset-base-usdc", assetSymbol: "USDC", network: "BASE",
+        tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        maxDepositAmount: "10",
+      },
+      gasNetwork: "BASE", gasAssetSymbol: "ETH", gasAmount: "0.001",
+      walletAddress: "0x708Ace035dC55e2558AfF6C99f49BA68FF235747",
+      userIp: "203.0.113.10", externalId: "GAS-test-1",
+    });
+    assert.equal(result.shift.id, "gas-shift-12345678");
+    assert.equal(result.route.gasAssetSymbol, "ETH");
+    assert.equal(result.route.sourceDecimals, 6);
+    assert.equal(calls.find((call) => call.path === "/api/v2/quotes")?.body.settleNetwork, "base");
+    assert.equal(calls.find((call) => call.path === "/api/v2/shifts/fixed")?.body.settleCoin, "ETH");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("SideShift gas top-up rejects cross-network source funding before contacting SideShift", async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = (async () => { called = true; return jsonResponse({}); }) as typeof fetch;
+  try {
+    const { createSideShiftFixedGasTopup } = await import("../../server/supplier/sideshift");
+    await assert.rejects(() => createSideShiftFixedGasTopup(runtime, {
+      source: {
+        assetSymbol: "USDC", network: "BASE",
+        tokenContractAddress: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      },
+      gasNetwork: "ETHEREUM", gasAssetSymbol: "ETH", gasAmount: "0.001",
+      walletAddress: "0x708Ace035dC55e2558AfF6C99F49BA68FF235747",
+      userIp: "203.0.113.10", externalId: "GAS-test-2",
+    }), /SIDESHIFT_GAS_SOURCE_MUST_USE_SAME_NETWORK/);
+    assert.equal(called, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
