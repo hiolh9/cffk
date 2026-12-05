@@ -147,22 +147,29 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 如发现订单已完成但没有扣减预付款/确认 COGS，或供应商余额被其他操作扣减，应先查该订单的成本来源及重复入账，不要重复录入充值。
 
-## 5. 业主个人垫付、Owner Clearing、淘宝采购与报销
+## 5. 业主个人垫付、Owner Capital、Owner Clearing、淘宝采购与报销
 
-本节按当前分支实际代码说明。注意：系统有两个不同的业主往来账户，不能把它们混为一谈：
+本节按当前分支实际代码说明。必须区分三种资金性质：
 
-- **Owner Current（业主往来／业主垫款）**：业主直接用自己的私人资金替业务付款，业务因此欠业主钱。系统个人采购及业主直接支付供应商预付款，使用此账户／Owner Advance 记录。
+- **Owner Current（业主往来／业主垫款）**：业主直接用自己的私人资金替业务付款，而且业务以后需要偿还。它是负债，可报销。
+- **Owner Capital（业主资本／永久投入）**：业主明确把自己的私人资金永久投入业务，不要求业务偿还。它属于业主权益，不是 Owner Advance。
 - **Owner Clearing（业主代管业务资金）**：业务先把自己的钱转到业主私人账户，业主只是代企业保管并继续支付业务款项。这不是业主自掏腰包，也不是业主贷款给企业。
 
 ### 5.1 业主私人银行直接充值 MooGold（不是先从公司转钱给你）
 
-后台入口：Accounting → Wallet（Supplier prepaid wallet）→「2. 记录供应商钱包充值」。当前页面提供「老板个人资金垫付（增加 Owner Advance）」选项。选择后填写供应商、充值日期、MYR 金额、Invoice #、付款渠道及手续费（如有），再保存。
+后台入口：Accounting → Wallet（Supplier prepaid wallet）→「2. 记录供应商钱包充值」。实际付款人可以选择「老板个人垫付（增加 Owner Advance）」或「老板个人资金永久投入（Owner Capital，不形成公司欠款）」。选择前者，代表以后仍可向业务收回；选择后者，代表你明确不要求业务偿还。
 
-目标会计效果：
+**选择 OWNER（可报销）时：**
 
 - 借：Supplier Prepaid（供应商预付款）
 - 贷：Owner Current / Owner Advance（企业欠业主）
-- 若有独立支付手续费：另记支付费用，并增加业主垫付总额。
+- 若有独立支付手续费：借记支付费用，并增加 Owner Current。
+
+**选择 OWNER_CAPITAL（永久投入）时：**
+
+- 借：Supplier Prepaid（供应商预付款）
+- 贷：Owner Capital（业主权益）
+- 若有独立支付手续费：借记支付费用，并贷记 Owner Capital；不会增加 Owner Current。
 
 例如私人银行直接支付 MooGold RM1,000，没有手续费：
 
@@ -171,9 +178,9 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 | Supplier Prepaid – MooGold | RM1,000 | |
 | Owner Current / Owner Advance | | RM1,000 |
 
-这不是 COGS。客户订单消耗 MooGold 余额时，才按供应商钱包成本规则转入 COGS。
+这两种方式都不是 COGS。客户订单消耗 MooGold 余额时，才按供应商钱包成本规则转入 COGS。
 
-**实现状态：** 新增的 Owner-funded 供应商充值会分别建立标准双重分录：借 Supplier Prepaid、贷 Owner Current；手续费另建一笔分录：借 Gateway / Payment Fee、贷 Owner Current。历史 `Prepayment_Personal_Advance` 与对应 `Expense_Personal_Advance` 手续费记录由数据库迁移 `0046_owner_funded_prepaid_journals.sql` 转换为双重分录，并保留原始 GL 行作为子账引用；转换后 GL 行通过 `journalEntryId` 关联，不会再次计入余额。重复提交会核对金额、费用及分录，发现不一致则拒绝，不会静默覆盖。
+**实现状态：** Owner Advance 充值借 Supplier Prepaid、贷 Owner Current；Owner Capital 充值借 Supplier Prepaid、贷 Owner Capital。两者的支付手续费都会独立记入费用，并分别贷记对应的 Owner Current 或 Owner Capital。历史 `Prepayment_Personal_Advance` 与对应 `Expense_Personal_Advance` 手续费记录由数据库迁移 `0046_owner_funded_prepaid_journals.sql` 转换为双重分录；新迁移 `0048_owner_capital_equity.sql` 建立 Owner Capital 权益科目，并把旧的 `Capital_Injection` 错误贷方从 Owner Current 重分类到 Owner Capital。重复提交会核对资金来源、金额、费用及分录，发现不一致则拒绝，不会静默覆盖。
 
 ### 5.2 先由企业转钱到你的私人账户，再由你代企业支付
 
@@ -191,14 +198,14 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 若有支付手续费，另记费用并冲减 Owner Clearing。后台入口：Accounting → Wallet（Supplier prepaid wallet）。先在「1. 记录公司转入私人户口」选择公司银行、日期、金额和银行流水参考号，保存后会增加待核销 Owner Clearing 余额；再到「2. 记录供应商钱包充值」选择「公司资金已转入私人户口（使用 Owner Clearing）」并填写供应商充值资料。系统会从 Owner Clearing 核销，不会再增加 Owner Advance。银行转账参考号及供应商充值 Invoice # 应分别保存，避免重复录入。
 
-**不要把自己的私人存款直接支付 MooGold 的情况选成 Owner Clearing。** 那种情况应选 Owner / Owner Advance。
+**不要把自己的私人存款直接支付 MooGold 的情况选成 Owner Clearing。** 如果以后需要还给你，选 Owner / Owner Advance；如果你明确永久投入、不打算收回，选 Owner Capital。
 
 ### 5.3 淘宝个人账户采购：当前功能实际支持范围
 
 后台已有「淘宝个人垫付采购与报销」面板，位于 Accounting → Settlements 页面。它不是通用库存采购模块，目前有以下限制：
 
 1. 必须填写一个**已经付款（PAID）的客户订单号或 Invoice No.**，系统会将采购成本关联到该订单。
-2. 当前面板的付款来源是业主个人付款；虽然底层数据模型有 BUSINESS 选项，但当前面板没有提供企业付款来源选择。企业银行付款不要通过这个面板重复记录。
+2. 当前面板提供四种实际付款来源：OWNER（老板垫款，可报销）、OWNER_CAPITAL（老板永久投入，不形成欠款）、OWNER_CLEARING（公司已转给老板代管的资金）以及 BUSINESS（公司银行直接付款）。
 3. 面板可录入供应商、淘宝订单编号、日期、币种（当前界面提供 CNY / MYR / USD）、原币商品金额、实际 MYR 扣款总额、MYR 手续费、付款渠道、凭证编号/链接及备注。
 4. 商品成本按「实际 MYR 扣款总额 − MYR 支付/换汇手续费」计算；商品汇率由商品成本及原币商品金额推导。
 5. 当前代码会直接借记该订单的 COGS，并更新订单的 COGS 金额；它**不是先记 Inventory 再等以后售出**的库存系统。
@@ -214,6 +221,8 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 如果没有手续费，则全部实际付款金额计入商品成本。系统会把原币金额、推导汇率、MYR 金额、付款渠道和凭证资料保存到个人采购记录。
 
+选择 OWNER_CAPITAL 时，上例最后一行应改为贷记 Owner Capital，而不是 Owner Current；这样订单仍会记录 RM67.36 COGS 和 RM0.64 费用，但不会产生 Owner Advance。OWNER_CLEARING 则贷记 Owner Clearing，同样不能报销；BUSINESS 直接贷记所选公司银行账户。
+
 **目前不能用这个面板登记：**
 - 尚未关联客户订单的批量淘宝采购；
 - 作为以后销售的库存／预购额度；
@@ -224,7 +233,7 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 ### 5.4 个人采购报销（支持部分报销）
 
-个人采购列表会显示实际 MYR 扣款总额、已报销金额及待报销金额。选择一笔 Owner 个人采购后，可选择企业银行账户、输入本次报销金额、日期及银行转账参考号。
+个人采购列表会显示实际 MYR 扣款总额、资金来源及报销金额。只有 OWNER 个人垫付采购可以报销；OWNER_CAPITAL 和 OWNER_CLEARING 不形成应付业主的款项，不会显示报销操作。
 
 例如原垫付 RM68，企业先还 RM40：
 
@@ -246,8 +255,10 @@ EVM Gas 另行按实际链上消耗及 FIFO 账面成本记入 Payment Fee；不
 
 ### 5.5 业主注资、提款与费用的区别
 
-- 业主明确把资金永久投入业务：记录 Capital Injection，不是销售收入。
-- 业主私人资金直接支付业务账单：记录 Owner Advance / Owner Current，不是 Owner Drawing。
+- 业主明确把资金永久投入业务银行账户：记录 Capital Injection（借 Business Bank、贷 Owner Capital），不是销售收入。
+- 业主私人资金直接支付供应商，但不要求业务偿还：直接选择 Owner Capital（借 Supplier Prepaid 或 COGS、贷 Owner Capital），不要先造 Owner Advance 再用 Capital Injection 抵消。
+- 业主私人资金暂时代付、以后要向业务收回：选择 Owner Advance / Owner Current，不是 Owner Drawing。
+- 已存在的 Owner Advance 若以后正式放弃偿还，应做 Owner Current 转 Owner Capital 的重分类分录；不要再做一笔虚构的银行 Capital Injection。
 - 企业偿还之前的业主垫付款：冲减 Owner Current / Owner Advance，不是第二次费用。
 - 企业把业务资金转到业主私人账户代管：借记 Owner Clearing，不是 Owner Drawing。
 - 企业把钱转给业主私人消费：记录 Owner Drawing，不是业务费用。
