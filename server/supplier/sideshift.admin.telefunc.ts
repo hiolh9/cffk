@@ -274,7 +274,7 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
   await assertStepUp(database, adminUserId);
   const network = String(input?.network ?? "").trim().toUpperCase();
   const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
-  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
+  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "PYUSD", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
   const testedAt = new Date().toISOString();
   try {
     const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
@@ -286,6 +286,16 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
       after: { network: result.network, chainId: result.chainId, asset: result.asset, tokenContractAddress: result.tokenContractAddress, transferAmountBaseUnits: result.transferAmountBaseUnits, broadcast: false, testedAt },
       note: `Turnkey signed and discarded a zero-amount ${result.network} ${result.asset} self-transfer preflight; no transaction was broadcast.`,
     });
+    if (["USDC", "USDT", "PYUSD"].includes(assetSymbol)) {
+      await writeAuditLog(database, {
+        actorUserId: adminUserId,
+        action: "TURNKEY_GAS_SOURCE_SIGNER_PREFLIGHT_SUCCEEDED",
+        entityType: "digitalAssetWallet",
+        entityId: result.walletAddress.toLowerCase(),
+        after: { network: result.network, assetSymbol, tokenContractAddress: result.tokenContractAddress, testedAt, broadcast: false },
+        note: "Stablecoin signer passed the zero-amount, no-broadcast gas-source preflight.",
+      });
+    }
     return { ...result, testedAt };
   } catch (cause) {
     // A failed preflight is useful operational evidence. Store only the normalized
@@ -299,6 +309,16 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
         after: { network, assetSymbol, errorCode: errorCode(cause), broadcast: false, testedAt },
         note: "Turnkey zero-amount signer preflight failed; no transaction was broadcast.",
       });
+      if (["USDC", "USDT", "PYUSD"].includes(assetSymbol)) {
+        await writeAuditLog(database, {
+          actorUserId: adminUserId,
+          action: "TURNKEY_GAS_SOURCE_SIGNER_PREFLIGHT_FAILED",
+          entityType: "digitalAssetWallet",
+          entityId: String(context.env?.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? context.env?.SIDESHIFT_REFUND_ADDRESS ?? "").trim().toLowerCase(),
+          after: { network, assetSymbol, errorCode: errorCode(cause), testedAt, broadcast: false },
+          note: "Stablecoin signer failed the zero-amount, no-broadcast gas-source preflight.",
+        });
+      }
     } catch {
       // Preserve the original signing/preflight failure if audit storage is unavailable.
     }
