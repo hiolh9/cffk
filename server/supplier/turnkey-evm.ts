@@ -402,9 +402,11 @@ const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e
 
 /**
  * Ensures Turnkey's signed legacy EIP-155 transaction preserves every unsigned
- * transaction field, is signed for the expected chain, and has valid low-s
- * signature scalars. This intentionally fails closed for typed transactions:
- * Sparkpay constructs legacy EIP-155 transactions only.
+ * transaction field, is signed for the expected chain, and has non-zero
+ * in-range low-s signature scalars. Turnkey's signWith setting remains the
+ * signer identity control; this parser does not independently recover a sender.
+ * It intentionally fails closed for typed transactions: Sparkpay constructs
+ * legacy EIP-155 transactions only.
  */
 export function assertSignedEip155TransactionMatchesUnsigned(
   unsignedTransaction: string,
