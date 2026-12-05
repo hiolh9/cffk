@@ -89,6 +89,10 @@ export class PaymentCallbackService {
       return this.response(provider, false, input);
     }
     if (!isFirstEvent) {
+      // The first invocation may have claimed this event and then crashed before
+      // confirming the order. Payment confirmation is idempotent (order CAS,
+      // supplier-order uniqueness/state claims, and delivery leases), so replay
+      // it rather than acknowledging a possibly unpaid order.
       await logs.writeBestEffort({
         orderId: record.id,
         provider,
@@ -96,14 +100,13 @@ export class PaymentCallbackService {
         paymentOrderNo: result.paymentOrderNo,
         eventType: "NOTIFY",
         verifyStatus: "VERIFIED",
-        message: "WEBHOOK_EVENT_DUPLICATE",
+        message: "WEBHOOK_EVENT_DUPLICATE_REPLAY",
         payload: input.payload,
       });
-      return this.response(provider, true, input);
     }
 
     try {
-      const outcome = await new PaymentFlowService(this.database, this.runtime).confirm(orderNo, "CALLBACK", result.amount, attempt!.id);
+      const outcome = await new PaymentFlowService(this.database, this.runtime).confirm(orderNo, isFirstEvent ? "CALLBACK" : "CALLBACK_DUPLICATE_REPLAY", result.amount, attempt!.id);
       if (outcome === "NOT_PAYABLE") {
         await releasePaymentWebhookEvent(this.database, webhookEvent);
         await logs.writeBestEffort({ orderId: record.id, provider, orderNo, paymentOrderNo: result.paymentOrderNo, eventType: "NOTIFY", verifyStatus: "FAILED", message: "PAYMENT_CALLBACK_NOT_PAYABLE", payload: input.payload });
