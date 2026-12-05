@@ -13,6 +13,7 @@ import { processPendingSideShiftReloads } from "./supplier/sideshift-reload";
 import { reconcilePaymegateEvmSettlements } from "./payment/paymegate-settlement";
 import { processSideShiftAutoMooGoldReload } from "./supplier/sideshift-auto-reload";
 import { processPendingSideShiftGasTopups } from "./supplier/sideshift-gas-topup";
+import { scanSideShiftGasReserveDeficits } from "./supplier/sideshift-gas-reserve-scan";
 
 export const ORDER_PAYMENT_TIMEOUT_MS = 30 * 60 * 1000;
 
@@ -30,12 +31,23 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
   let sideShiftReloads: Awaited<ReturnType<typeof processPendingSideShiftReloads>> | null = null;
   let sideShiftAutoReload: Awaited<ReturnType<typeof processSideShiftAutoMooGoldReload>> | null = null;
   let sideShiftGasTopups: Awaited<ReturnType<typeof processPendingSideShiftGasTopups>> | null = null;
+  let sideShiftGasReserveScan: Awaited<ReturnType<typeof scanSideShiftGasReserveDeficits>> | null = null;
   let paymegateEvmSettlements: Awaited<ReturnType<typeof reconcilePaymegateEvmSettlements>> | null = null;
   const failures: string[] = [];
   let attemptedTasks = 0;
   let failedTasks = 0;
 
   if (runFiveMinuteMaintenance) {
+    attemptedTasks += 1;
+    try {
+      sideShiftGasReserveScan = await scanSideShiftGasReserveDeficits(database, runtime, now);
+      if (sideShiftGasReserveScan.errors > 0) failures.push(`SideShift Gas 储备扫描错误: ${sideShiftGasReserveScan.errors}`);
+    } catch (cause) {
+      failedTasks += 1;
+      failures.push(`SideShift Gas 储备扫描: ${errorMessage(cause)}`);
+      reportUnexpectedServerError("scheduled-sideshift-gas-reserve-scan", cause);
+    }
+
     attemptedTasks += 1;
     try {
       reconciliation = await reconcilePendingAlipayPayments(database, runtime);
@@ -210,7 +222,7 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     reportUnexpectedServerError("scheduled-ops-health-alerts", cause);
   }
 
-  return { runFiveMinuteMaintenance, reconciliation, paymegateEvmSettlements, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads, sideShiftAutoReload, sideShiftGasTopups };
+  return { runFiveMinuteMaintenance, reconciliation, paymegateEvmSettlements, orderCleanup, automaticDelivery, supplierOrders, supplierMaintenance, orderEvents, pushRetry, opsAlerts, fxSync, sideShiftReloads, sideShiftAutoReload, sideShiftGasTopups, sideShiftGasReserveScan };
 }
 
 function errorMessage(cause: unknown) {
