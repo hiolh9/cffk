@@ -15,7 +15,7 @@ import { resolveTransactionFxRate, round2 } from "@/server/accounting/fx";
 import { checkSideShiftPermissions, createSideShiftFixedReload, getSideShiftConfig, getSideShiftShift, isSideShiftConfigured } from "./sideshift";
 import { canAutoFundSideShift, getNativeEvmFundingCapacity, getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets, submitSideShiftEvmDeposit, testTurnkeyBaseUsdcSigner, testTurnkeyEvmAssetSigner } from "./evm-transfer";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
-import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
+import { isPublicIpAddress, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, validateSideShiftAutoReloadPolicy } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
@@ -95,6 +95,27 @@ export const onGetSideShiftAutoReloadPolicy = telefuncAction(async () => {
     errorCode: sideShiftAutoReloadClaim.errorCode,
   }).from(sideShiftAutoReloadClaim).where(eq(sideShiftAutoReloadClaim.status, "SUPPLIER_SUBMISSION_UNKNOWN"))
     .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(10);
+  const enabledMooGoldAccounts = await db.select({ id: supplierAccount.id }).from(supplierAccount).where(and(
+    eq(supplierAccount.provider, "moogold"),
+    eq(supplierAccount.enabled, true),
+  ));
+  const [latestClaim] = enabledMooGoldAccounts.length === 1
+    ? await db.select().from(sideShiftAutoReloadClaim)
+      .where(eq(sideShiftAutoReloadClaim.supplierAccountId, enabledMooGoldAccounts[0]!.id))
+      .orderBy(desc(sideShiftAutoReloadClaim.createdAt)).limit(1)
+    : [undefined];
+  const latestClaimReloadRows = latestClaim?.reloadId
+    ? await db.select({ walletTransferAttemptedAt: sideShiftSupplierReload.walletTransferAttemptedAt })
+      .from(sideShiftSupplierReload)
+      .where(eq(sideShiftSupplierReload.reloadId, latestClaim.reloadId))
+      .limit(1)
+    : [];
+  const turnkeyRejectionHold = requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
+    latestClaimStatus: latestClaim?.status ?? null,
+    latestClaimErrorCode: latestClaim?.errorCode ?? null,
+    latestSigningAttemptAt: latestClaimReloadRows[0]?.walletTransferAttemptedAt ?? null,
+    policyUpdatedAt: policy?.updatedAt ?? null,
+  });
   return {
     ...(policy ?? {
       policyId: "moogold",
@@ -111,6 +132,8 @@ export const onGetSideShiftAutoReloadPolicy = telefuncAction(async () => {
       ...claim,
       createdAt: claim.createdAt.toISOString(),
     })),
+    turnkeyRejectionHold,
+    turnkeyRejectionErrorCode: turnkeyRejectionHold ? latestClaim?.errorCode ?? null : null,
   };
 });
 
