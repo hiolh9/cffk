@@ -90,7 +90,7 @@
               <td class="p-2">{{ item.onChainBalance ?? "—" }}</td>
               <td class="p-2">{{ item.ledgerBalance ?? "—" }}</td>
               <td class="p-2">{{ item.plan?.eligible ? item.plan.topupQuantity : "—" }}</td>
-              <td class="p-2">{{ item.sourceAssets.join(", ") || "—" }}</td>
+              <td class="p-2">{{ item.sourceAssets?.join(", ") || "—" }}</td>
               <td class="p-2 text-muted-foreground">{{ item.reason || item.plan?.reason || "—" }}</td>
             </tr>
           </tbody>
@@ -170,7 +170,7 @@ type Preview = {
     reason?: string;
     onChainBalance?: string;
     ledgerBalance?: string;
-    sourceAssets: string[];
+    sourceAssets?: string[];
     plan?: { eligible: boolean; topupQuantity?: string; reason?: string };
   }>;
 };
