@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
-import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
+import { ACTIVE_CLAIM_STATUSES, ACTIVE_SUPPLIER_RELOAD_STATUSES, isPublicIpAddress, planSideShiftAutoReload, planSideShiftAutoReloadForRequiredShortfall, requiresOperatorAcknowledgementAfterTurnkeySubmitRejection, validateSideShiftAutoReloadPolicy } from "../../server/supplier/sideshift-auto-reload-policy";
 
 const policy = { enabled: true, minimumBalanceMinor: 10000, targetBalanceMinor: 30000, maxReloadMinor: 25000, maxDailyReloadMinor: 50000, cooldownMinutes: 60, maximumUsdtMyrRate: 4.2 };
 const base = { policy, currentBalanceMinor: 5000, dailyCommittedMinor: 0, lastClaimAt: null, now: 1_000_000, hasActiveClaim: false };
@@ -51,6 +51,31 @@ test("accepts only public IPv4 and global-unicast IPv6 addresses for scheduled S
   assert.equal(isPublicIpAddress("192.168.1.10"), false);
   assert.equal(isPublicIpAddress("127.0.0.1"), false);
   assert.equal(isPublicIpAddress("fe80::1"), false);
+});
+
+test("Turnkey quota rejection pauses automatic reloads until an administrator re-saves the policy after expiry", () => {
+  const rejectedAt = new Date("2026-12-05T06:00:00.000Z");
+  const policySavedBeforeRejection = new Date("2026-12-05T05:59:00.000Z");
+  const policySavedAfterReview = new Date("2026-12-05T06:30:00.000Z");
+  const input = {
+    latestClaimStatus: "CANCELLED",
+    latestClaimErrorCode: "TURNKEY_EVM_SUBMIT_REJECTED_TURNKEY_EVM_API_429_8_RESOURCE_EXHAUSTED",
+    latestClaimUpdatedAt: rejectedAt,
+    policyUpdatedAt: policySavedBeforeRejection,
+  };
+  assert.equal(requiresOperatorAcknowledgementAfterTurnkeySubmitRejection(input), true);
+  assert.equal(requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
+    ...input,
+    policyUpdatedAt: policySavedAfterReview,
+  }), false);
+  assert.equal(requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
+    ...input,
+    latestClaimStatus: "COMPLETED",
+  }), false);
+  assert.equal(requiresOperatorAcknowledgementAfterTurnkeySubmitRejection({
+    ...input,
+    latestClaimErrorCode: "SIDESHIFT_RPC_UNAVAILABLE",
+  }), false);
 });
 
 test("an uncertain MooGold supplier submission remains an active reload lock", () => {
