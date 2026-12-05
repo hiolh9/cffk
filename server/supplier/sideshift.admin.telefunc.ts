@@ -1029,13 +1029,20 @@ function parseGasReserveUnits(value: unknown) {
 }
 
 export const onGetSideShiftGasReserveDashboard = telefuncAction(async () => {
-  const { db } = requireAdmin();
+  const { db, context } = requireAdmin();
+  const runtime = context.env ?? {};
   const [policies, topups] = await Promise.all([
     db.select().from(sideShiftGasReservePolicy),
     db.select().from(sideShiftGasTopup).orderBy(desc(sideShiftGasTopup.createdAt)).limit(30),
   ]);
   return {
     policies,
+    automation: {
+      autoTransferEnabled: String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").trim().toLowerCase() === "true",
+      autoCreateEnabled: String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true",
+      signerPreflightAcknowledged: String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "") === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED",
+      policyAcknowledged: String(runtime.SIDESHIFT_AUTO_TRANSFER_POLICY_ACK ?? "") === "SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK",
+    },
     topups: topups.map((row) => ({
       topupId: row.topupId,
       network: row.network,
