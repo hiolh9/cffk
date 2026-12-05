@@ -450,6 +450,7 @@ test("SideShift live shift is bound to the exact reload, quote, dynamic recipien
   };
 
   assert.equal(matchesSideShiftReloadBinding(live, expected, now), true);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, settleAmount: undefined }, expected, now), true);
   assert.equal(matchesSideShiftReloadBinding({ ...live, id: "shift-other-1234" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, quoteId: "quote-other" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, externalId: "SSR-other" }, expected, now), false);
