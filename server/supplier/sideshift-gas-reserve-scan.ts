@@ -16,6 +16,7 @@ import { planGasReserveTopup } from "./gas-reserve-policy";
 import { createGasTopupIntent, attachGasTopupQuote, transitionGasTopup } from "./gas-topup-lifecycle";
 import { createSideShiftFixedGasTopup } from "./sideshift";
 import { isPublicIpAddress } from "./sideshift-auto-reload-policy";
+import { getTurnkeyGasSourcePreflightStatus } from "./turnkey-gas-preflight";
 
 const ACTIVE_TOPUP_STATUSES = [
   "PLANNED", "QUOTED", "SIGNING", "BROADCAST", "SOURCE_CONFIRMED",
@@ -86,7 +87,11 @@ export async function scanSideShiftGasReserveDeficits(
     || String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true");
   const signerPreflightAcknowledged = String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "")
     === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED";
-  const signerReadiness = autoCreateRequested && signerPreflightAcknowledged && isPublicIpAddress(userIp)
+  const signerPreflightStatus = autoCreateRequested && signerPreflightAcknowledged
+    ? await getTurnkeyGasSourcePreflightStatus(database, runtime, now)
+    : { ready: false };
+  const signerReadiness = autoCreateRequested && signerPreflightAcknowledged
+    && signerPreflightStatus.ready && isPublicIpAddress(userIp)
     ? await canAutoFundSideShift(runtime, walletAddress)
     : { enabled: false, reason: "GAS_AUTO_CREATE_OR_SIGNER_PREFLIGHT_NOT_ACKNOWLEDGED" };
   const [ledger, accounts] = await Promise.all([
