@@ -19,6 +19,23 @@ import { isPublicIpAddress, validateSideShiftAutoReloadPolicy } from "./sideshif
 
 const ACTIVE_STATUSES = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "SETTLED_PENDING_CONFIRMATION", "RECONCILING", "REFUNDING"] as const;
 
+function safeTurnkeyPreflightError(cause: unknown) {
+  const raw = cause instanceof Error ? cause.message : String(cause ?? "UNKNOWN_ERROR");
+  const sanitize = (value: string, max: number) => value
+    .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
+    .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, "[ip]")
+    .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
+    .slice(0, max);
+  const clean = sanitize(raw, 240);
+  const code = clean.match(/^([A-Z][A-Z0-9_:-]{2,79})/)?.[1]
+    ?? (cause instanceof Error && cause.name === "AbortError" ? "REQUEST_TIMEOUT"
+      : cause instanceof TypeError ? "REQUEST_TYPE_ERROR" : "REQUEST_FAILED");
+  return { errorCode: code, errorDetail: clean || code };
+}
+
+
 function safeReloadRow(row: typeof sideShiftSupplierReload.$inferSelect) {
   return {
     reloadId: row.reloadId,
@@ -310,11 +327,12 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async (input: { st
         broadcast: false,
       });
     } catch (cause) {
+      const diagnostic = safeTurnkeyPreflightError(cause);
       results.push({
         network: asset.network,
         assetSymbol: asset.assetSymbol,
         status: "FAILED",
-        errorCode: errorCode(cause),
+        ...diagnostic,
         broadcast: false,
       });
     }

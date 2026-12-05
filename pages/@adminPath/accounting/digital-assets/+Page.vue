@@ -171,7 +171,7 @@
           <div class="max-h-64 overflow-y-auto rounded border">
             <div v-for="item in turnkeyBatchResult.results" :key="`${item.network}:${item.assetSymbol}`" class="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs last:border-b-0">
               <span class="font-medium">{{ item.network }} · {{ item.assetSymbol }}</span>
-              <span :class="item.status === 'SIGNED_NOT_BROADCAST' ? 'text-emerald-600' : 'text-destructive'">{{ item.status === 'SIGNED_NOT_BROADCAST' ? '签名成功（未广播）' : `失败：${item.errorCode || 'UNKNOWN'}` }}</span>
+              <span :class="item.status === 'SIGNED_NOT_BROADCAST' ? 'text-emerald-600' : 'text-destructive'">{{ item.status === 'SIGNED_NOT_BROADCAST' ? '签名成功（未广播）' : `失败：${item.errorCode || 'UNKNOWN'}${item.errorDetail && item.errorDetail !== item.errorCode ? ` · ${item.errorDetail}` : ''}` }}</span>
             </div>
           </div>
         </div>
@@ -508,7 +508,7 @@ async function testAllTurnkeySigners() {
       failed: 0,
       complete: true,
       broadcast: false as const,
-      results: [] as Array<{ network: string; assetSymbol: string; status: "SIGNED_NOT_BROADCAST" | "FAILED"; errorCode?: string; broadcast: false }>,
+      results: [] as Array<{ network: string; assetSymbol: string; status: "SIGNED_NOT_BROADCAST" | "FAILED"; errorCode?: string; errorDetail?: string; broadcast: false }>,
     };
     let startIndex = 0;
     while (startIndex < aggregate.total) {
