@@ -29,7 +29,7 @@ export type EvmChainDefinition = {
   chainId: string;
   rpcUrls: string[];
   minimumConfirmations: number;
-  stablecoins: Array<{ symbol: "USDC" | "USDT"; contract: string; decimals: number }>;
+  stablecoins: Array<{ symbol: "USDC" | "USDT" | "PYUSD"; contract: string; decimals: number }>;
   nativeAsset: { symbol: "ETH" | "BNB" | "POL" | "AVAX"; marketPair: string } | null;
 };
 
@@ -40,6 +40,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
       { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x6c3ea9036406852006290770bedfcaba0e23a0e8", decimals: 6 },
     ],
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
@@ -58,6 +59,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", decimals: 6 },
       { symbol: "USDT", contract: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x46850ad61c2b7d64d08c9c754f45254596696984", decimals: 6 },
     ],
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
@@ -76,6 +78,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359", decimals: 6 },
       { symbol: "USDT", contract: "0xc2132d05d31c914a87c6611c10748aeb04b58e8f", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x99af3eea856556646c98c8b9b2548fe815240750", decimals: 6 },
     ],
     nativeAsset: { symbol: "POL", marketPair: "POLUSDT" },
   },
@@ -144,7 +147,7 @@ function recipientTopic(walletAddress: string) {
   return `0x${"0".repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
 }
 
-/** Parses only allow-listed USDC/USDT contracts and exact recipient Transfer logs. */
+/** Parses only allow-listed USDC/USDT/PYUSD contracts and exact recipient Transfer logs. */
 export function parseEvmStablecoinTransferReceipt(
   receipt: RpcReceipt,
   walletAddress: string,

@@ -400,7 +400,7 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   description?: string;
   processingFeeMyr?: number;
   paymentChannel?: string;
-  fundedBy?: "company" | "owner" | "owner-clearing";
+  fundedBy?: "company" | "owner" | "owner-clearing" | "owner-capital";
   bankAccountId?: string;
 }) => {
   const { database, user } = await requireAdminSecure();
@@ -408,7 +408,7 @@ export const onRecordSupplierTopup = telefuncAction(async (input: {
   if (!Number.isFinite(input.amountMyr) || input.amountMyr <= 0) appError("VALIDATION_FAILED");
   const supplierKey = (input.supplierKey || "moogold").trim().toLowerCase();
   if (!/^[a-z0-9_-]{1,40}$/.test(supplierKey)) appError("VALIDATION_FAILED");
-  if (input.fundedBy !== undefined && !["company", "owner", "owner-clearing"].includes(input.fundedBy)) {
+  if (input.fundedBy !== undefined && !["company", "owner", "owner-clearing", "owner-capital"].includes(input.fundedBy)) {
     appError("VALIDATION_FAILED");
   }
   const fundedBy = input.fundedBy ?? "company";

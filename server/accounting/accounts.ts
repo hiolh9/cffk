@@ -24,6 +24,7 @@ const SYSTEM_ACCOUNTS = [
   ["SYS-FX-LOSS", "FX_LOSS", "Realised FX Loss"],
   ["SYS-OWNER-CURRENT", "OWNER_CURRENT", "Owner Current Account"],
   ["SYS-OWNER-CLEARING", "OWNER_CLEARING", "Owner Clearing — Funds Held by Owner"],
+  ["SYS-OWNER-CAPITAL", "OWNER_CAPITAL", "Owner Capital — Proprietor Equity"],
 ] as const;
 
 function makeId(prefix: string) {
@@ -653,7 +654,7 @@ export async function createPersonalPurchase(
     receiptUrl?: string | null;
     notes?: string | null;
     isTaxDeductible: boolean;
-    paidBy?: "OWNER" | "OWNER_CLEARING" | "BUSINESS";
+    paidBy?: "OWNER" | "OWNER_CLEARING" | "OWNER_CAPITAL" | "BUSINESS";
     bankAccountId?: string | null;
     createdBy?: string | null;
   },
@@ -677,7 +678,7 @@ export async function createPersonalPurchase(
   if (!supplierName || supplierName.length > 100) throw new Error("PERSONAL_PURCHASE_SUPPLIER_INVALID");
 
   const paidBy = input.paidBy ?? "OWNER";
-  if (paidBy !== "OWNER" && paidBy !== "OWNER_CLEARING" && paidBy !== "BUSINESS") {
+  if (paidBy !== "OWNER" && paidBy !== "OWNER_CLEARING" && paidBy !== "OWNER_CAPITAL" && paidBy !== "BUSINESS") {
     throw new Error("PERSONAL_PURCHASE_PAID_BY_INVALID");
   }
   if (Number.isNaN(input.purchaseDate.getTime())) {
@@ -705,6 +706,9 @@ export async function createPersonalPurchase(
   } else if (paidBy === "OWNER_CLEARING") {
     fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
     fundingMemo = "Business funds previously transferred to owner-held clearing";
+  } else if (paidBy === "OWNER_CAPITAL") {
+    fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CAPITAL");
+    fundingMemo = "Owner permanently contributed personal funds as business capital";
   } else {
     fundingAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
     fundingMemo = "Owner personally paid supplier including MYR payment fee";
@@ -730,7 +734,9 @@ export async function createPersonalPurchase(
     ? "Owner-funded"
     : paidBy === "OWNER_CLEARING"
       ? "Owner-clearing-funded"
-      : "Business-bank-funded";
+      : paidBy === "OWNER_CAPITAL"
+        ? "Owner-capital-funded"
+        : "Business-bank-funded";
   const description = `${fundingLabel} ${supplierName} purchase for ${source.invoiceNo || source.orderNo}`;
 
   // Purchases are entered by calendar date. Check the Owner Clearing balance

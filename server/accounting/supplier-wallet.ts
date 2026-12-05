@@ -49,14 +49,15 @@ export type GlWalletType =
   | "Platform_Fee"
   | "Prepayment_Topup";
 
-export type PrepayFundedBy = "company" | "owner";
+export type PrepayFundedBy = "company" | "owner" | "owner-capital";
 
 /**
  * Record a top-up into the supplier prepaid wallet.
  *
  * fundedBy:
- *   "company" → type Prepayment (asset only)
- *   "owner"   → type Prepayment_Personal_Advance (asset + Owner Advance liability; never P&L)
+ *   "company"      → bank-funded Prepayment
+ *   "owner"        → personal advance, credited to Owner Current
+ *   "owner-capital"→ permanent personal contribution, credited to Owner Capital (no liability)
  */
 export async function recordPrepaymentTopup(
   database: D1Database,
@@ -90,30 +91,36 @@ export async function recordPrepaymentTopup(
 
   const signed = -amount;
   const feeSigned = feeRaw === 0 ? 0 : -feeRaw;
-  const fundedBy: PrepayFundedBy = input.fundedBy === "owner" ? "owner" : "company";
+  const fundedBy: PrepayFundedBy = input.fundedBy === "owner" ? "owner" : input.fundedBy === "owner-capital" ? "owner-capital" : "company";
   const entryId = `GL-PREPAYMENT-${supplierKey}-${encodeURIComponent(invoiceRef.toLowerCase())}`;
   const feeEntryId = feeSigned !== 0 ? `${entryId}-FEE` : null;
   const now = new Date();
   const channelTag = input.paymentChannel?.trim()
     ? ` [channel:${input.paymentChannel.trim().toLowerCase()}]`
     : "";
-  const fundTag = fundedBy === "owner" ? " [funded:owner]" : " [funded:company]";
+  const fundTag = ` [funded:${fundedBy}]`;
   const descriptionText = input.description?.trim().slice(0, 220)
     || (fundedBy === "owner"
       ? `Owner-funded prepayment top-up Invoice ${invoiceRef}`
-      : `Prepayment top-up Invoice ${invoiceRef}`);
+      : fundedBy === "owner-capital"
+        ? `Owner capital contribution to supplier prepayment Invoice ${invoiceRef}`
+        : `Prepayment top-up Invoice ${invoiceRef}`);
   const desc = descriptionText +
     ` [supplier:${supplierKey}]` +
     ` [invoice-ref:${invoiceRef.toLowerCase()}]` +
     fundTag +
     channelTag;
 
-  // Owner-paid supplier top-ups use balanced journals. Legacy rows are
-  // upgraded in place on an idempotent retry so historic balances do not
-  // disappear when they move from the legacy GL roll-up to journal balances.
-  if (fundedBy === "owner") {
+  // Owner-funded supplier top-ups use balanced journals. Personal advances credit Owner Current;
+  // permanent owner contributions credit Owner Capital. Both leave the supplier prepaid asset intact.
+  if (fundedBy !== "company") {
     const prepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
     const ownerCurrentAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+    const ownerCapitalAccountId = fundedBy === "owner-capital" ? await ensureSystemAccount(database, "SYS-OWNER-CAPITAL") : null;
+    const fundingAccountId = ownerCapitalAccountId ?? ownerCurrentAccountId;
+    const topupGlType = fundedBy === "owner" ? "Prepayment_Personal_Advance" : "Prepayment";
+    const feeGlType = fundedBy === "owner" ? "Expense_Personal_Advance" : "Expense";
+    const journalSourcePrefix = fundedBy === "owner" ? "OWNER_FUNDED" : "OWNER_CAPITAL_FUNDED";
     const feeAccountId = feeRaw > 0 ? await ensureSystemAccount(database, "SYS-GATEWAY-FEE") : null;
     const sourceId = `${supplierKey}:${invoiceRef.toLowerCase()}`;
     const feeSourceId = `${sourceId}:fee`;
@@ -125,15 +132,17 @@ export async function recordPrepaymentTopup(
       .where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
 
     if (existing) {
-      const same = existing.type === "Prepayment_Personal_Advance"
+      const same = existing.type === topupGlType
         && Math.abs(Number(existing.amountMyr) - signed) < 0.005
         && existing.description.includes(`[supplier:${supplierKey}]`)
         && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`)
+        && existing.description.includes(fundTag)
         && !existing.bankAccountId;
       const feeMatches = feeEntryId
         ? Boolean(existingFee
-          && existingFee.type === "Expense_Personal_Advance"
+          && existingFee.type === feeGlType
           && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005
+          && existingFee.description.includes(fundTag)
           && !existingFee.bankAccountId)
         : !existingFee;
       if (!same || !feeMatches) throw new Error("SUPPLIER_PREPAYMENT_TOPUP_REF_CONFLICT");
@@ -222,15 +231,15 @@ export async function recordPrepaymentTopup(
     };
 
     const journalEntryId = await ensureJournal({
-      sourceType: "OWNER_FUNDED_SUPPLIER_TOPUP",
+      sourceType: `${journalSourcePrefix}_SUPPLIER_TOPUP`,
       sourceId,
       description: `Owner-funded supplier prepayment — ${supplierKey} / ${invoiceRef}`,
       debitAccountId: prepaidAccountId,
       debitAmount: amount,
-      creditAccountId: ownerCurrentAccountId,
+      creditAccountId: fundingAccountId,
       creditAmount: amount,
       ledgerEntryId: entryId,
-      ledgerType: "Prepayment_Personal_Advance",
+      ledgerType: topupGlType,
       ledgerAmount: signed,
       ledgerDescription: desc,
       isTaxDeductible: 0,
@@ -239,15 +248,15 @@ export async function recordPrepaymentTopup(
     let feeJournalEntryId: string | null = null;
     if (feeRaw > 0 && feeAccountId && feeEntryId) {
       feeJournalEntryId = await ensureJournal({
-        sourceType: "OWNER_FUNDED_SUPPLIER_TOPUP_FEE",
+        sourceType: `${journalSourcePrefix}_SUPPLIER_TOPUP_FEE`,
         sourceId: feeSourceId,
         description: `Owner-funded supplier top-up fee — ${supplierKey} / ${invoiceRef}`,
         debitAccountId: feeAccountId,
         debitAmount: feeRaw,
-        creditAccountId: ownerCurrentAccountId,
+        creditAccountId: fundingAccountId,
         creditAmount: feeRaw,
         ledgerEntryId: feeEntryId,
-        ledgerType: "Expense_Personal_Advance",
+        ledgerType: feeGlType,
         ledgerAmount: feeSigned,
         ledgerDescription: (
           `Top-up processing fee Invoice ${invoiceRef} [supplier:${supplierKey}] [Topup_Processing_Fee]` +
@@ -259,7 +268,7 @@ export async function recordPrepaymentTopup(
 
     return {
       entryId,
-      type: "Prepayment_Personal_Advance" as const,
+      type: topupGlType,
       fundedBy,
       bankAccountId: null,
       amountMyr: signed,
@@ -268,7 +277,7 @@ export async function recordPrepaymentTopup(
       journalEntryId,
       feeJournalEntryId,
       bankOutflowMyr: 0,
-      ownerAdvanceIncreaseMyr: round2(amount + feeRaw),
+      ownerAdvanceIncreaseMyr: fundedBy === "owner" ? round2(amount + feeRaw) : 0,
       alreadyRecorded: Boolean(existing),
     };
   }
@@ -289,10 +298,11 @@ export async function recordPrepaymentTopup(
     const same = existing.type === "Prepayment"
       && Math.abs(Number(existing.amountMyr) - signed) < 0.005
       && existing.description.includes(`[supplier:${supplierKey}]`)
-      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`);
+      && existing.description.includes(`[invoice-ref:${invoiceRef.toLowerCase()}]`)
+      && existing.description.includes("[funded:company]");
     const [existingFee] = await db.select().from(acctGeneralLedger).where(eq(acctGeneralLedger.entryId, `${entryId}-FEE`)).limit(1);
     const feeMatches = feeEntryId
-      ? Boolean(existingFee && existingFee.type === "Expense" && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005)
+      ? Boolean(existingFee && existingFee.type === "Expense" && Math.abs(Number(existingFee.amountMyr) - feeSigned) < 0.005 && existingFee.description.includes("[funded:company]"))
       : !existingFee;
     const bankLinkMatches = (!existing.bankAccountId || existing.bankAccountId === bankAccountId)
       && (!existingFee?.bankAccountId || existingFee.bankAccountId === bankAccountId);

@@ -28,7 +28,43 @@ EVM payout receipts are not booked immediately after inclusion in a block. The r
 
 The EVM address is Sparkpay's Turnkey-controlled wallet. Paymegate is only the customer payout channel configured to send funds to that address; it is not the wallet custodian and does not hold the Turnkey signing key. In the Digital Assets page, `custodianKey=TURNKEY` identifies the wallet/signing custodian, while `providerKey=PAYMEGATE` identifies the receipt/reconciliation channel. These fields must not be treated as the same thing.
 
-Create one accounting sub-account for each asset on each network. The same EVM address can be used across the supported EVM chains, but Ethereum USDC, Base USDC and Base ETH remain separate ledger accounts. The Base ETH account records the native gas asset; it is not a second wallet. For ERC-20 accounts, record the exact token contract; leave the contract blank only for native coins. Migration `0047_digital_asset_custodian.sql` adds the separate custodian field and backfills legacy account rows.
+Create one accounting sub-account for each asset on each network. The same EVM address can be used across the supported EVM chains, but Ethereum USDC, Ethereum PYUSD, Arbitrum PYUSD, Polygon PYUSD, Base USDC and Base ETH remain separate ledger accounts. PYUSD is registered on Ethereum Mainnet, Arbitrum One and Polygon PoS; use the separate official token contract for each network. The Base ETH account records the native gas asset; it is not a second wallet. For ERC-20 accounts, record the exact token contract; leave the contract blank only for native coins. Migration `0047_digital_asset_custodian.sql` adds the separate custodian field and backfills legacy account rows.
+
+### PYUSD digital-asset account SQL
+
+Run this once in the production D1 database after migration `0047_digital_asset_custodian.sql` has been applied. It creates three separate ledger accounts for the same Sparkpay EVM wallet—one per official PYUSD network. It deliberately creates them with zero opening value; verified Paymegate receipts and SideShift debits must populate the asset ledger. Do not insert a token balance manually.
+
+```sql
+INSERT OR IGNORE INTO acctAccount
+  (accountId, accountType, accountName, providerKey, custodianKey,
+   assetSymbol, network, walletAddress, tokenContractAddress,
+   currency, openingBalanceMyr, isSystem, isActive, notes, createdAt, updatedAt)
+VALUES
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-ETHEREUM', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Ethereum)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'ETHEREUM', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x6c3ea9036406852006290770bedfcaba0e23a0e8',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Ethereum Mainnet, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  ),
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-ARBITRUM', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Arbitrum)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'ARBITRUM', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x46850ad61c2b7d64d08c9c754f45254596696984',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Arbitrum One, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  ),
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-POLYGON', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Polygon)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'POLYGON', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x99af3eea856556646c98c8b9b2548fe815240750',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Polygon PoS, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  );
+```
 
 ## 2. First-stage operation: manual wallet transfer
 
@@ -44,7 +80,7 @@ Create one accounting sub-account for each asset on each network. The same EVM a
 
 ## 3. Optional Turnkey signing — keep disabled until independently secured
 
-Automatic signing is OFF unless `SIDESHIFT_AUTO_TRANSFER_ENABLED=true`, `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`, a valid Turnkey signer is present, and the operator accepts that dynamic SideShift recipients are verified by Worker code rather than a static Turnkey destination allowlist. The Worker supports allow-listed USDC/USDT ERC-20 assets on seven EVM networks and separately allow-listed native ETH/BNB/POL/AVAX sources. Native signing is disabled by default and has a separate allowlist.
+Automatic signing is OFF unless `SIDESHIFT_AUTO_TRANSFER_ENABLED=true`, `SIDESHIFT_AUTO_TRANSFER_POLICY_ACK=SIDESHIFT_DYNAMIC_RECIPIENT_RISK_ACK`, a valid Turnkey signer is present, and the operator accepts that dynamic SideShift recipients are verified by Worker code rather than a static Turnkey destination allowlist. The Worker supports allow-listed USDC/USDT ERC-20 assets on seven EVM networks, PYUSD on Ethereum Mainnet, Arbitrum One and Polygon PoS, and separately allow-listed native ETH/BNB/POL/AVAX sources. Native signing is disabled by default and has a separate allowlist.
 
 Turnkey secrets:
 
@@ -53,11 +89,14 @@ Turnkey secrets:
 - `TURNKEY_ORGANIZATION_ID`: Turnkey organization ID.
 - `TURNKEY_SIGN_WITH`: exact wallet address to sign with; it must equal `PAYMEGATE_EVM_PAYOUT_ADDRESS`.
 - `TURNKEY_API_URL`: optional HTTPS API origin; defaults to `https://api.turnkey.com`.
-- `SIDESHIFT_TURNKEY_EVM_ASSETS`: JSON array of exact EVM stablecoin sources that the Worker is allowed to quote and sign. This deployment supports 14 registry entries: USDC and USDT on Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain. The following is the complete Worker allowlist configuration:
+- `SIDESHIFT_TURNKEY_EVM_ASSETS`: JSON array of exact EVM stablecoin sources that the Worker is allowed to consider for automatic signing. This deployment has 17 registry entries: USDC and USDT on Ethereum, Base, Arbitrum One, Optimism, Polygon PoS, BNB Smart Chain and Avalanche C-Chain, plus PYUSD on Ethereum Mainnet, Arbitrum One and Polygon PoS. The following is the complete Worker allowlist configuration:
 ```json
 [
   { "network": "ETHEREUM", "assetSymbol": "USDC", "tokenContractAddress": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" },
   { "network": "ETHEREUM", "assetSymbol": "USDT", "tokenContractAddress": "0xdac17f958d2ee523a2206206994597c13d831ec7" },
+  { "network": "ETHEREUM", "assetSymbol": "PYUSD", "tokenContractAddress": "0x6c3ea9036406852006290770bedfcaba0e23a0e8" },
+  { "network": "ARBITRUM", "assetSymbol": "PYUSD", "tokenContractAddress": "0x46850ad61c2b7d64d08c9c754f45254596696984" },
+  { "network": "POLYGON", "assetSymbol": "PYUSD", "tokenContractAddress": "0x99af3eea856556646c98c8b9b2548fe815240750" },
   { "network": "BASE", "assetSymbol": "USDC", "tokenContractAddress": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
   { "network": "BASE", "assetSymbol": "USDT", "tokenContractAddress": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2" },
   { "network": "ARBITRUM", "assetSymbol": "USDC", "tokenContractAddress": "0xaf88d065e77c8cc2239327c5edb3a432268e5831" },
@@ -89,15 +128,15 @@ Turnkey secrets:
   **Native signing is still disabled by default.** Add an entry only after the corresponding chain-specific native-transfer Turnkey policy has been reviewed and its no-broadcast preflight succeeds. Native transfers require a separate policy limiting wallet, chain ID, maximum `eth.tx.value`, gas and empty calldata, plus the Worker-verified dynamic SideShift recipient boundary. Keep this variable as `[]` until those controls are in place. These seven entries describe the supported registry, not blanket permission to sign.
 ### Turnkey policy matrix for the complete registry
 
-If you intend to enable every registry entry, prepare **21 separate constrained signing policies**: one for each of the 14 ERC-20 token/network pairs and one for each of the 7 native-coin/network pairs. For ERC-20, upload the transfer ABI against the exact token contract and create a policy that binds the API-only user, wallet, chain ID, token contract, `transfer` selector and a maximum `amount`. For native coins, create a separate policy bound to the API-only user, wallet, chain ID, maximum `eth.tx.value`, gas ceiling and empty calldata.
+If you intend to enable every registry entry, prepare **24 separate constrained signing policies**: one for each of the 17 ERC-20 token/network pairs and one for each of the 7 native-coin/network pairs. For ERC-20, upload the transfer ABI against the exact token contract and create a policy that binds the API-only user, wallet, chain ID, token contract, `transfer` selector and a maximum `amount`. For native coins, create a separate policy bound to the API-only user, wallet, chain ID, maximum `eth.tx.value`, gas ceiling and empty calldata.
 
-| Network | EVM Chain ID | USDC / USDT decimals | Native asset |
-|---|---:|---:|---|
-| Ethereum | 1 | 6 / 6 | ETH |
-| Base | 8453 | 6 / 6 | ETH |
-| Arbitrum One | 42161 | 6 / 6 | ETH |
-| Optimism | 10 | 6 / 6 | ETH |
-| Polygon PoS | 137 | 6 / 6 | POL |
+| Network | EVM Chain ID | Stablecoin decimals | Native asset |
+|---|---:|---|---|
+| Ethereum | 1 | USDC 6 / USDT 6 / PYUSD 6 | ETH |
+| Base | 8453 | USDC 6 / USDT 6 | ETH |
+| Arbitrum One | 42161 | USDC 6 / USDT 6 / PYUSD 6 | ETH |
+| Optimism | 10 | USDC 6 / USDT 6 | ETH |
+| Polygon PoS | 137 | USDC 6 / USDT 6 / PYUSD 6 | POL |
 | BNB Smart Chain | 56 | 18 / 18 | BNB |
 | Avalanche C-Chain | 43114 | 6 / 6 | AVAX |
 
@@ -105,7 +144,7 @@ For a 500-token ERC-20 example cap, the ABI-decoded `amount` condition uses `500
 
 Do not make one generic ALLOW policy for every EVM chain or every contract. The Turnkey evaluator checks all applicable policies; remove or narrow any older broad ALLOW policy that could override the restrictions you intend. The Worker allowlist and the Turnkey policies are two independent gates, and both must permit the exact asset before automatic signing can proceed.
 
-- Route selection: SideShift fixed-quote deposit amounts are compared by estimated USD value, not by raw token quantity. USDC/USDT are estimated at USD 1 per unit; native assets use the live Binance spot ticker for their chain's native asset. If a native-asset price cannot be retrieved, that candidate is excluded from automatic selection. This is a route-ranking estimate, not a guarantee of the lowest effective MYR cost.
+- Route selection: SideShift fixed-quote deposit amounts are compared by estimated USD value, not by raw token quantity. USDC/USDT/PYUSD are estimated at USD 1 per unit; native assets use the live Binance spot ticker for their chain's native asset. If a native-asset price cannot be retrieved, that candidate is excluded from automatic selection. This is a route-ranking estimate, not a guarantee of the lowest effective MYR cost.
 
 Before enabling, create a dedicated Turnkey wallet and restricted API identity. Turnkey's current EVM policy parser exposes the transaction sender, recipient, native value, chain ID, gas fields and calldata. When a matching Smart Contract Interface (ABI) is uploaded for an ERC-20 token contract, it also exposes the function name/signature and named arguments such as the transfer recipient and token amount. These are useful independent limits and should be used.
 
@@ -138,12 +177,70 @@ Replace `<TURNKEY_API_USER_ID>` with the exact Turnkey API-only user ID. The exa
 
 Turnkey evaluates all applicable policies: any applicable DENY wins, and otherwise at least one applicable ALLOW is required. Review the two existing Active policies in the Sparkpay organization to ensure that neither is a broader signing ALLOW that would bypass the intended contract/chain/amount restrictions. Do not assume that adding one constrained ALLOW makes a previously broad ALLOW restrictive.
 
+### Exact PYUSD ABI and Turnkey policies
+
+Paxos lists official PYUSD contracts on Ethereum Mainnet (`0x6c3ea9036406852006290770bedfcaba0e23a0e8`), Arbitrum One (`0x46850ad61c2b7d64d08c9c754f45254596696984`) and Polygon PoS (`0x99af3eea856556646c98c8b9b2548fe815240750`). PYUSD uses 6 decimals on these EVM networks. Upload this same minimal ABI in Turnkey → Security → Smart Contract Interfaces separately for each exact chain/contract pair:
+
+```json
+[
+  {
+    "type": "function",
+    "name": "transfer",
+    "inputs": [
+      { "name": "to", "type": "address" },
+      { "name": "amount", "type": "uint256" }
+    ],
+    "outputs": [{ "name": "", "type": "bool" }],
+    "stateMutability": "nonpayable"
+  }
+]
+```
+
+Use a separate policy for each of the three networks. The following conditions use the Sparkpay API-only user, wallet, ERC-20 `transfer` selector, six-decimal amount cap, and one exact contract/chain pair. Each cap is 500 PYUSD (`500000000` base units); lower it to match or sit below the approved per-reload limit.
+
+**Ethereum Mainnet — chain ID 1**
+```json
+{
+  "policyName": "Sparkpay Ethereum PYUSD bounded SideShift transfer",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '546e78e0-a9d2-4c5b-9996-b74bb87a5bab')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' && eth.tx.chain_id == 1 && eth.tx.to == '0x6c3ea9036406852006290770bedfcaba0e23a0e8' && eth.tx.function_name == 'transfer' && eth.tx.function_signature == '0xa9059cbb' && eth.tx.contract_call_args['amount'] <= 500000000",
+  "notes": "Only the Sparkpay API-only user may sign Ethereum PYUSD transfers from the designated wallet, capped at 500 PYUSD."
+}
+```
+
+**Arbitrum One — chain ID 42161**
+```json
+{
+  "policyName": "Sparkpay Arbitrum PYUSD bounded SideShift transfer",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '546e78e0-a9d2-4c5b-9996-b74bb87a5bab')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' && eth.tx.chain_id == 42161 && eth.tx.to == '0x46850ad61c2b7d64d08c9c754f45254596696984' && eth.tx.function_name == 'transfer' && eth.tx.function_signature == '0xa9059cbb' && eth.tx.contract_call_args['amount'] <= 500000000",
+  "notes": "Only the Sparkpay API-only user may sign Arbitrum PYUSD transfers from the designated wallet, capped at 500 PYUSD."
+}
+```
+
+**Polygon PoS — chain ID 137**
+```json
+{
+  "policyName": "Sparkpay Polygon PYUSD bounded SideShift transfer",
+  "effect": "EFFECT_ALLOW",
+  "consensus": "approvers.any(user, user.id == '546e78e0-a9d2-4c5b-9996-b74bb87a5bab')",
+  "condition": "activity.type == 'ACTIVITY_TYPE_SIGN_TRANSACTION_V2' && eth.tx.from == '0x708Ace035dC55e2558AfF6C99f49BA68FF235747' && eth.tx.chain_id == 137 && eth.tx.to == '0x99af3eea856556646c98c8b9b2548fe815240750' && eth.tx.function_name == 'transfer' && eth.tx.function_signature == '0xa9059cbb' && eth.tx.contract_call_args['amount'] <= 500000000",
+  "notes": "Only the Sparkpay API-only user may sign Polygon PYUSD transfers from the designated wallet, capped at 500 PYUSD."
+}
+```
+
+The `consensus` user ID is the Sparkpay API-only user configured for this wallet. Each policy is bound to one chain and one official token contract; do not combine these into a generic cross-chain ALLOW. The policy does not pin the dynamic SideShift recipient; the Worker checks that recipient against the live fixed shift before signing. Do not add a broad ALLOW policy as a workaround. An existing unconditional ALLOW would defeat the purpose of these narrower policies.
+
+**SideShift availability is a separate gate:** before enabling each source, the Worker reads SideShift `GET /api/v2/coins` and requires the matching PYUSD network, exact contract address, 6 decimals, and a route that supports the current fixed-quote workflow. If SideShift does not list the exact token/network or marks the deposit as variable-only/offline, the Worker must refuse this fixed route; it does not infer support from the token symbol alone. No live PYUSD SideShift quote has been proven by this configuration change.
+
 Important limitation for this integration: SideShift generates a new, per-reload deposit address, so a static Turnkey policy cannot know the next exact recipient before the quote exists. The current Worker therefore verifies the exact dynamic destination and quoted amount against the live fixed-shift details before signing. Turnkey can still independently enforce the token contract/chain/function and maximum amount (after ABI upload), or the native chain/maximum value/empty calldata. The acknowledgement flag accepts only the remaining dynamic-recipient trust boundary; it does not create, inspect, or enforce Turnkey policies. The Worker allowlists do not create or inspect Smart Contract Interfaces or policies, and adding an asset to a Worker allowlist without its matching Turnkey policy is insufficient. If you need Turnkey to independently pin every exact destination with no Worker-level dynamic-recipient trust, automatic signing must remain disabled unless a separately approved per-quote policy workflow is deployed. Never place a MetaMask seed phrase or private key in Worker secrets.
 
 Additional guard:
 
 - `SIDESHIFT_AUTO_MAX_GAS_FEE_MYR` must be configured to a conservative positive MYR ceiling. The implementation rejects an estimated gas fee above this limit.
-- The code supports allow-listed USDC/USDT on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche. The stablecoin default still enables Base USDC only. Native ETH/BNB/POL/AVAX can also be selected as a source, but automatic sending is disabled until the separate native allowlist, matching Turnkey policy and individual preflight are completed.
+- The code supports allow-listed USDC/USDT on Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Smart Chain and Avalanche, plus PYUSD on Ethereum, Arbitrum and Polygon. The stablecoin default still enables Base USDC only. Native ETH/BNB/POL/AVAX can also be selected as a source, but automatic sending is disabled until the separate native allowlist, matching Turnkey policy and individual preflight are completed.
 - Do not enable signing until every configured Turnkey policy has passed its no-broadcast preflight and a low-value end-to-end test has passed. A definitive HTTP 4xx from Turnkey's initial `submit/sign_transaction` request (including quota-exhausted HTTP 429) is recorded as `REJECTED`: no transaction is broadcast, and the scheduler does not retry that attempted signing request. Resolve the Turnkey account/policy/quota issue before creating a fresh reload or use the documented manual-transfer path. A transport timeout, server error, activity-query failure, or any failure after `eth_sendRawTransaction` begins is treated as outcome-unknown; inspect Turnkey activity and the source wallet/chain before any retry. Never reset an attempted reload to `MANUAL_REQUIRED` to force another signature. After a definitive rejection, automatic top-ups remain paused until an administrator reviews the issue and saves the MooGold auto-reload policy again after the rejected signing attempt. Any still-active fixed shift remains locked until SideShift reports its terminal status; this prevents Cron from creating another unfundable supplier reload every cooldown period.
 
 ## 4. Cron and reconciliation

@@ -489,6 +489,7 @@ export async function createGlEntry(
 
   let journalLines: Array<{ accountId: string; debitMyr: number; creditMyr: number; memo: string }> = [];
   const ownerAccountId = await ensureSystemAccount(database, "SYS-OWNER-CURRENT");
+  const ownerCapitalAccountId = await ensureSystemAccount(database, "SYS-OWNER-CAPITAL");
   const operatingExpenseAccountId = await ensureSystemAccount(database, "SYS-OPERATING-EXPENSE");
   const cogsAccountId = await ensureSystemAccount(database, "SYS-COGS");
   const supplierPrepaidAccountId = await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
@@ -529,7 +530,7 @@ export async function createGlEntry(
     case "Capital_Injection":
       journalLines = [
         { accountId: bankAccountId!, debitMyr: absoluteAmount, creditMyr: 0, memo: "Owner capital introduced to bank" },
-        { accountId: ownerAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: desc },
+        { accountId: ownerCapitalAccountId, debitMyr: 0, creditMyr: absoluteAmount, memo: desc },
       ];
       break;
     case "Prepayment":

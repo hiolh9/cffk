@@ -37,6 +37,7 @@
       <h2 class="font-semibold">2. 记录供应商钱包充值 (Top-up)</h2>
       <p v-if="topup.fundedBy === 'company'" class="text-xs text-muted-foreground">直接由公司银行账户支付供应商充值和手续费；钱包只增加充值金额，手续费单独记为费用。</p>
       <p v-else-if="topup.fundedBy === 'owner'" class="text-xs text-muted-foreground">真正使用你原有的个人资金充值：增加供应商预付款资产，同时增加 Owner Advance；手续费也作为个人垫付费用。</p>
+      <p v-else-if="topup.fundedBy === 'owner-capital'" class="text-xs text-muted-foreground">你明确将个人资金永久投入 Sparkpay：借记 Supplier Prepaid，贷记 Owner Capital 权益，不形成公司欠款；手续费计入费用并冲减资本投入。</p>
       <p v-else class="text-xs text-muted-foreground">使用上面已登记的公司转款余额支付供应商充值和手续费：系统会记录正常 Prepayment，并核销 Owner Clearing，不会增加 Owner Advance。</p>
       <div class="grid gap-2 sm:grid-cols-2">
         <label class="grid gap-1 text-sm">日期<input v-model="topup.date" type="date" class="h-9 rounded-md border px-2" /></label>
@@ -45,7 +46,8 @@
         <label class="grid gap-1 text-sm">实际付款人
           <select v-model="topup.fundedBy" class="h-9 rounded-md border bg-background px-2">
             <option value="company">公司账户付款</option>
-            <option value="owner">老板个人资金垫付（增加 Owner Advance）</option>
+            <option value="owner">老板个人垫付（增加 Owner Advance，可报销）</option>
+            <option value="owner-capital">老板个人资金永久投入（Owner Capital，不形成公司欠款）</option>
             <option value="owner-clearing">公司资金已转入私人户口（使用 Owner Clearing）</option>
           </select>
         </label>
@@ -233,7 +235,7 @@ const clearingTransfer = reactive({
 type SupplierOption = { key: string; label: string };
 const supplierOptions = ref<SupplierOption[]>([]);
 
-const topup = reactive({ date: localDateToday(), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" | "owner-clearing", bankAccountId: "" });
+const topup = reactive({ date: localDateToday(), amount: 0, fee: 0, invoice: "", supplier: "moogold", channel: "", fundedBy: "company" as "company" | "owner" | "owner-clearing" | "owner-capital", bankAccountId: "" });
 const fee = reactive({ date: new Date().toISOString().slice(0, 10), amount: 0, note: "Monthly membership fee", supplier: "moogold" });
 const stmt = reactive({
   ym: new Date().toISOString().slice(0, 7),
@@ -386,9 +388,11 @@ async function saveTopup() {
       { successMessage:
         topup.fundedBy === "owner"
           ? "个人垫付充值已记账（预付款 + Owner Advance）"
-          : topup.fundedBy === "owner-clearing"
-            ? "已记录正常 Prepayment，并核销 Owner Clearing（没有新增 Owner Advance）"
-            : "公司充值已记入供应商预付款",
+          : topup.fundedBy === "owner-capital"
+            ? "老板资本投入充值已记账（预付款 + Owner Capital，不形成公司欠款）"
+            : topup.fundedBy === "owner-clearing"
+              ? "已记录正常 Prepayment，并核销 Owner Clearing（没有新增 Owner Advance）"
+              : "公司充值已记入供应商预付款",
       },
     );
     await loadAccountingAccounts();

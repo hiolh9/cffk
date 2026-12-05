@@ -22,6 +22,7 @@ import { createAccountingAccount, createOwnerClearingTransfer, ensureSystemAccou
 export const onListAcctAccounts = telefuncAction(async () => {
   const { database } = requireAdmin();
   await ensureSystemAccount(database, "SYS-OWNER-CLEARING");
+  await ensureSystemAccount(database, "SYS-OWNER-CAPITAL");
   await ensureSystemAccount(database, "SYS-SUPPLIER-PREPAID");
   const items = await listAccountingAccounts(database);
   return { items };
@@ -355,7 +356,7 @@ export const onCreatePersonalPurchase = telefuncAction(async (input: {
   receiptUrl?: string;
   notes?: string;
   isTaxDeductible: boolean;
-  paidBy?: "OWNER" | "OWNER_CLEARING" | "BUSINESS";
+  paidBy?: "OWNER" | "OWNER_CLEARING" | "OWNER_CAPITAL" | "BUSINESS";
   bankAccountId?: string;
 }) => {
   const { database, adminUserId } = await requireAdminSecure();
