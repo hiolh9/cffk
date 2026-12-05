@@ -473,6 +473,20 @@ export async function testTurnkeyBaseUsdcSigner(runtime: Record<string, unknown>
   return testTurnkeyEvmAssetSigner(runtime, "BASE", "USDC");
 }
 
+export type SideShiftWalletTransferFailureStatus = "REJECTED" | "FAILED" | "BROADCAST_UNKNOWN";
+
+/** A 4xx from the initial submit request proves rejection; all later/ambiguous phases fail closed. */
+export function classifySideShiftWalletTransferFailure(message: string, broadcastStarted: boolean): SideShiftWalletTransferFailureStatus {
+  if (
+    broadcastStarted
+    || message === "TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN"
+    || message === "TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN"
+    || message.startsWith("TURNKEY_EVM_API_")
+  ) return "BROADCAST_UNKNOWN";
+  if (message.startsWith("TURNKEY_EVM_SUBMIT_REJECTED_")) return "REJECTED";
+  return "FAILED";
+}
+
 /**
  * Send an allow-listed EVM stablecoin or native-coin transfer from the Paymegate
  * wallet to the exact unique SideShift fixed-shift deposit address.
@@ -691,13 +705,9 @@ export async function submitSideShiftEvmDeposit(
   } catch (cause) {
     if (cause instanceof Error && cause.message === "SIDESHIFT_BROADCAST_OUTCOME_UNKNOWN") throw cause;
     const message = cause instanceof Error ? cause.message : String(cause);
-    const outcomeUnknown = broadcastStarted
-      || message === "TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN"
-      || message === "TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN"
-      || message.startsWith("TURNKEY_EVM_API_");
-    const definitiveSubmitRejection = message.startsWith("TURNKEY_EVM_SUBMIT_REJECTED_");
+    const failureStatus = classifySideShiftWalletTransferFailure(message, broadcastStarted);
     await db.update(sideShiftSupplierReload).set({
-      walletTransferStatus: outcomeUnknown ? "BROADCAST_UNKNOWN" : definitiveSubmitRejection ? "REJECTED" : "FAILED",
+      walletTransferStatus: failureStatus,
       walletTransferErrorCode: message.slice(0, 240),
       updatedAt: new Date(),
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
