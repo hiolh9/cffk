@@ -505,6 +505,15 @@ test("Turnkey signed EIP-155 transaction must preserve the exact unsigned payloa
     unsigned, signedEip155TransactionForTest({ ...input, value: input.value + 1n }), input.chainId,
   ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
   assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, data: "0x1234" }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, gasLimit: input.gasLimit + 1n }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, v: input.chainId * 2n + 36n }), input.chainId,
+  ));
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
     unsigned, signedEip155TransactionForTest({ ...input, v: (input.chainId + 1n) * 2n + 35n }), input.chainId,
   ), /TURNKEY_EVM_SIGNED_TRANSACTION_INVALID/);
   assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
