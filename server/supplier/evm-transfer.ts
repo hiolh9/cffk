@@ -294,7 +294,7 @@ export function isTurnkeyEvmAssetAllowed(
 }
 
 
-/** Complete stablecoin signing universe currently known to the Paymegate EVM registry (including Ethereum PYUSD).
+/** Complete stablecoin signing universe currently known to the Paymegate EVM registry (including PYUSD on Ethereum, Arbitrum and Polygon).
  * This is configuration guidance only; these assets are NOT enabled by default.
  */
 export function getSupportedTurnkeyEvmAutomationAssets(): TurnkeyEvmAutomationAsset[] {
