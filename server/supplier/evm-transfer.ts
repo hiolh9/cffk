@@ -250,7 +250,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
   if (!raw) return DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS.map((item) => ({ ...item }));
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON"); }
-  if (!Array.isArray(parsed) || parsed.length > 15) {
+  if (!Array.isArray(parsed) || parsed.length > 17) {
     throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
   }
   const seen = new Set<string>();
