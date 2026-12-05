@@ -518,8 +518,14 @@ test("SideShift gas top-up creates a fixed same-network Base USDC to ETH shift",
     assert.equal(result.shift.id, "gas-shift-12345678");
     assert.equal(result.route.gasAssetSymbol, "ETH");
     assert.equal(result.route.sourceDecimals, 6);
-    assert.equal(calls.find((call) => call.path === "/api/v2/quotes")?.body.settleNetwork, "base");
-    assert.equal(calls.find((call) => call.path === "/api/v2/shifts/fixed")?.body.settleCoin, "ETH");
+    const quoteBody = calls.find((call) => call.path === "/api/v2/quotes")?.body;
+    assert.equal(quoteBody?.depositCoin, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
+    assert.equal(quoteBody?.settleCoin, "ETH");
+    assert.equal(quoteBody?.settleNetwork, "base");
+    const shiftBody = calls.find((call) => call.path === "/api/v2/shifts/fixed")?.body;
+    assert.deepEqual(Object.keys(shiftBody ?? {}).sort(), ["affiliateId", "quoteId", "refundAddress", "settleAddress"].sort());
+    assert.equal(shiftBody?.quoteId, "gas-quote-123");
+    assert.equal(shiftBody?.settleAddress, "0x708Ace035dC55e2558AfF6C99F49BA68FF235747");
   } finally {
     globalThis.fetch = originalFetch;
   }
