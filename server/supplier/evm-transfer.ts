@@ -487,7 +487,7 @@ export async function submitSideShiftEvmDeposit(
   const [reload] = await db.select().from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
-  if (reload.walletTransferHash || ["BROADCAST", "CONFIRMED", "BROADCAST_UNKNOWN", "SIGNING"].includes(reload.walletTransferStatus)) {
+  if (reload.walletTransferHash || ["BROADCAST", "CONFIRMED", "BROADCAST_UNKNOWN", "SIGNING", "REJECTED"].includes(reload.walletTransferStatus)) {
     throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   }
   const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
@@ -643,6 +643,7 @@ export async function submitSideShiftEvmDeposit(
   ).bind(now.getTime(), now.getTime(), reloadId).run();
   if ((claim.meta?.changes ?? 0) !== 1) throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
 
+  let broadcastStarted = false;
   try {
     const signed = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
     assertSignedEip155TransactionMatchesUnsigned(unsignedTransaction, signed, BigInt(chain.chainId));
@@ -668,6 +669,7 @@ export async function submitSideShiftEvmDeposit(
     }
     let txHash: string;
     try {
+      broadcastStarted = true;
       txHash = await rpc<string>(rpcUrl, "eth_sendRawTransaction", [signed]);
     } catch (cause) {
       await db.update(sideShiftSupplierReload).set({
@@ -689,9 +691,13 @@ export async function submitSideShiftEvmDeposit(
   } catch (cause) {
     if (cause instanceof Error && cause.message === "SIDESHIFT_BROADCAST_OUTCOME_UNKNOWN") throw cause;
     const message = cause instanceof Error ? cause.message : String(cause);
-    const outcomeUnknown = message === "TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN" || message.startsWith("TURNKEY_EVM_API_");
+    const outcomeUnknown = broadcastStarted
+      || message === "TURNKEY_EVM_SIGNING_OUTCOME_UNKNOWN"
+      || message === "TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN"
+      || message.startsWith("TURNKEY_EVM_API_");
+    const definitiveSubmitRejection = message.startsWith("TURNKEY_EVM_SUBMIT_REJECTED_");
     await db.update(sideShiftSupplierReload).set({
-      walletTransferStatus: outcomeUnknown ? "BROADCAST_UNKNOWN" : "FAILED",
+      walletTransferStatus: outcomeUnknown ? "BROADCAST_UNKNOWN" : definitiveSubmitRejection ? "REJECTED" : "FAILED",
       walletTransferErrorCode: message.slice(0, 240),
       updatedAt: new Date(),
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
