@@ -64,6 +64,8 @@ export type SideShiftDepositSource = {
   tokenContractAddress?: string | null;
   /** Exact spendable quantity from the digital-asset ledger. */
   maxDepositAmount?: string;
+  /** Canonical decimals from the internal chain/token allowlist. */
+  expectedDecimals?: number;
 };
 
 export type SideShiftRoute = {
@@ -638,6 +640,7 @@ export async function createSideShiftFixedGasTopup(
   const token = sourceCoin.tokenDetails?.[gasNetwork];
   if (!token || !EVM_ADDRESS.test(token.contractAddress)
     || token.contractAddress.toLowerCase() !== normalizedSource.contract
+    || (input.source.expectedDecimals !== undefined && token.decimals !== input.source.expectedDecimals)
     || !Number.isInteger(token.decimals) || token.decimals < 0 || token.decimals > 36) {
     throw new Error("SIDESHIFT_GAS_SOURCE_TOKEN_CONTRACT_UNSUPPORTED");
   }
