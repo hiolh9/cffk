@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 // @ts-expect-error Tests run with Bun, while this project intentionally omits Bun's global type package.
 import { test } from "bun:test";
 import {
+  assertSignedEip155TransactionMatchesUnsigned,
   encodeErc20TransferCalldata,
   encodeUnsignedEip155Transaction,
   getTurnkeyEvmConfig,
@@ -415,6 +416,132 @@ test("EIP-155 unsigned transaction builder keeps exact chain, nonce, gas, token 
   assert.match(unsigned, /^0x[0-9a-f]+$/);
   assert.ok(unsigned.length > 200);
   assert.ok(unsigned.endsWith("8221058080"), "EIP-155 signing payload ends with RLP(chainId), empty r and empty s");
+});
+
+const SECP256K1_ORDER_FOR_TEST = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+function hexBytesForRlpTest(value: string) {
+  const normalized = value.startsWith("0x") ? value.slice(2) : value;
+  if (!/^(?:[0-9a-f]{2})*$/i.test(normalized)) throw new Error("invalid test hex");
+  return new Uint8Array(normalized.match(/.{2}/g)?.map((byte) => Number.parseInt(byte, 16)) ?? []);
+}
+
+function concatForRlpTest(parts: Uint8Array[]) {
+  const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    result.set(part, offset);
+    offset += part.length;
+  }
+  return result;
+}
+
+function rlpPrefixForTest(length: number, offset: number) {
+  if (length < 56) return new Uint8Array([offset + length]);
+  let hex = length.toString(16);
+  if (hex.length % 2) hex = "0" + hex;
+  const lengthBytes = hexBytesForRlpTest(hex);
+  return new Uint8Array([offset + 55 + lengthBytes.length, ...lengthBytes]);
+}
+
+function rlpListForTest(fields: Uint8Array[]) {
+  const encodedFields = fields.map((field) => {
+    if (field.length === 1 && field[0]! < 0x80) return field;
+    return concatForRlpTest([rlpPrefixForTest(field.length, 0x80), field]);
+  });
+  const payload = concatForRlpTest(encodedFields);
+  return concatForRlpTest([rlpPrefixForTest(payload.length, 0xc0), payload]);
+}
+
+function bigintBytesForRlpTest(value: bigint) {
+  if (value === 0n) return new Uint8Array();
+  let hex = value.toString(16);
+  if (hex.length % 2) hex = "0" + hex;
+  return hexBytesForRlpTest(hex);
+}
+
+function signedEip155TransactionForTest(input: {
+  nonce: bigint;
+  gasPrice: bigint;
+  gasLimit: bigint;
+  to: string;
+  value: bigint;
+  data: string;
+  chainId: bigint;
+  v?: bigint;
+  r?: bigint;
+  s?: bigint;
+}) {
+  const fields = [
+    bigintBytesForRlpTest(input.nonce),
+    bigintBytesForRlpTest(input.gasPrice),
+    bigintBytesForRlpTest(input.gasLimit),
+    hexBytesForRlpTest(input.to),
+    bigintBytesForRlpTest(input.value),
+    hexBytesForRlpTest(input.data),
+    bigintBytesForRlpTest(input.v ?? (input.chainId * 2n + 35n)),
+    bigintBytesForRlpTest(input.r ?? 1n),
+    bigintBytesForRlpTest(input.s ?? 1n),
+  ];
+  return "0x" + [...rlpListForTest(fields)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+test("Turnkey signed EIP-155 transaction must preserve the exact unsigned payload and chain", () => {
+  const input = {
+    nonce: 7n,
+    gasPrice: 1_000_000_000n,
+    gasLimit: 31_500n,
+    to: recipient,
+    value: 1_000_000_000_000_000_000n,
+    data: "0x",
+    chainId: 56n,
+  };
+  const unsigned = encodeUnsignedEip155Transaction(input);
+  const signed = signedEip155TransactionForTest(input);
+  assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, signed, input.chainId));
+
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, to: wallet }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, value: input.value + 1n }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, data: "0x1234" }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, gasLimit: input.gasLimit + 1n }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH/);
+  assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, v: input.chainId * 2n + 36n }), input.chainId,
+  ));
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, v: (input.chainId + 1n) * 2n + 35n }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_INVALID/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, r: 0n }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_INVALID/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(
+    unsigned, signedEip155TransactionForTest({ ...input, s: SECP256K1_ORDER_FOR_TEST }), input.chainId,
+  ), /TURNKEY_EVM_SIGNED_TRANSACTION_INVALID/);
+  assert.throws(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, "0x1234", input.chainId));
+});
+
+test("signed transaction verifier accepts Turnkey's standard EIP-155 legacy response shape", () => {
+  const to = "0x3333333333333333333333333333333333333333";
+  const chainId = 1n;
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce: 1n,
+    gasPrice: 20_000_000_000n,
+    gasLimit: 21_000n,
+    to,
+    value: 0n,
+    data: "0x",
+    chainId,
+  });
+  const signed = "0xf864018504a817c80082520894" + to.slice(2) + "808025a0"
+    + "1".repeat(64) + "a0" + "2".repeat(64);
+  assert.doesNotThrow(() => assertSignedEip155TransactionMatchesUnsigned(unsigned, signed, chainId));
 });
 
 test("Turnkey signer refuses incomplete or mismatched EVM wallet configuration", () => {

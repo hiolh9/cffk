@@ -7,7 +7,7 @@ import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
-import { encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
+import { assertSignedEip155TransactionMatchesUnsigned, encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
   status?: unknown;
@@ -645,6 +645,7 @@ export async function submitSideShiftEvmDeposit(
 
   try {
     const signed = await signEvmTransactionWithTurnkey(turnkey, unsignedTransaction);
+    assertSignedEip155TransactionMatchesUnsigned(unsignedTransaction, signed, BigInt(chain.chainId));
     // Signing may take time. Re-check the dynamic SideShift order immediately before
     // broadcasting; if its quote expired or any provider field changed, discard the
     // signed bytes and fail closed rather than funding a stale or substituted shift.
@@ -659,7 +660,7 @@ export async function submitSideShiftEvmDeposit(
       depositNetwork: String(reload.depositNetwork),
       depositAssetDecimals: reload.depositAssetDecimals,
       settleAddress: reload.moogoldPaymentAddress,
-    refundAddress: configuredRefundAddress,
+      refundAddress: configuredRefundAddress,
       settleAmount: String(reload.settleAmount),
       expiresAt: reload.expiresAt,
     }, new Date())) {

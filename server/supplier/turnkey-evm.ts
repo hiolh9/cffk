@@ -307,6 +307,150 @@ export function encodeUnsignedEip155Transaction(input: {
   ]))}`;
 }
 
+type RlpValue = Uint8Array | RlpValue[];
+
+function readRlpLength(bytes: Uint8Array, offset: number, lengthOfLength: number) {
+  if (lengthOfLength < 1 || lengthOfLength > 4 || offset + lengthOfLength > bytes.length || bytes[offset] === 0) {
+    throw new Error("TURNKEY_EVM_RLP_INVALID");
+  }
+  let length = 0;
+  for (let index = 0; index < lengthOfLength; index += 1) {
+    length = length * 256 + bytes[offset + index]!;
+  }
+  if (!Number.isSafeInteger(length) || length < 56) throw new Error("TURNKEY_EVM_RLP_INVALID");
+  return length;
+}
+
+function decodeRlpAt(bytes: Uint8Array, offset: number, depth = 0): { value: RlpValue; nextOffset: number } {
+  if (offset >= bytes.length || depth > 2) throw new Error("TURNKEY_EVM_RLP_INVALID");
+  const prefix = bytes[offset]!;
+  if (prefix <= 0x7f) return { value: bytes.slice(offset, offset + 1), nextOffset: offset + 1 };
+
+  if (prefix <= 0xb7) {
+    const length = prefix - 0x80;
+    const start = offset + 1;
+    const end = start + length;
+    if (end > bytes.length || (length === 1 && bytes[start]! <= 0x7f)) {
+      throw new Error("TURNKEY_EVM_RLP_INVALID");
+    }
+    return { value: bytes.slice(start, end), nextOffset: end };
+  }
+
+  if (prefix <= 0xbf) {
+    const lengthOfLength = prefix - 0xb7;
+    const lengthOffset = offset + 1;
+    const length = readRlpLength(bytes, lengthOffset, lengthOfLength);
+    const start = lengthOffset + lengthOfLength;
+    const end = start + length;
+    if (end > bytes.length) throw new Error("TURNKEY_EVM_RLP_INVALID");
+    return { value: bytes.slice(start, end), nextOffset: end };
+  }
+
+  let start: number;
+  let end: number;
+  if (prefix <= 0xf7) {
+    const length = prefix - 0xc0;
+    start = offset + 1;
+    end = start + length;
+  } else {
+    const lengthOfLength = prefix - 0xf7;
+    const lengthOffset = offset + 1;
+    const length = readRlpLength(bytes, lengthOffset, lengthOfLength);
+    start = lengthOffset + lengthOfLength;
+    end = start + length;
+  }
+  if (end > bytes.length) throw new Error("TURNKEY_EVM_RLP_INVALID");
+  const values: RlpValue[] = [];
+  let cursor = start;
+  while (cursor < end) {
+    const child = decodeRlpAt(bytes, cursor, depth + 1);
+    if (child.nextOffset <= cursor || child.nextOffset > end) throw new Error("TURNKEY_EVM_RLP_INVALID");
+    values.push(child.value);
+    cursor = child.nextOffset;
+  }
+  if (cursor !== end) throw new Error("TURNKEY_EVM_RLP_INVALID");
+  return { value: values, nextOffset: end };
+}
+
+function decodeLegacyTransactionFields(value: string): Uint8Array[] {
+  const bytes = hexBytes(value);
+  if (bytes.length > 4096) throw new Error("TURNKEY_EVM_RLP_INVALID");
+  const decoded = decodeRlpAt(bytes, 0);
+  if (decoded.nextOffset !== bytes.length || !Array.isArray(decoded.value) || decoded.value.length !== 9) {
+    throw new Error("TURNKEY_EVM_RLP_INVALID");
+  }
+  if (decoded.value.some((field) => !(field instanceof Uint8Array))) {
+    throw new Error("TURNKEY_EVM_RLP_INVALID");
+  }
+  return decoded.value as Uint8Array[];
+}
+
+function rlpInteger(bytes: Uint8Array) {
+  if (bytes.length > 32 || (bytes.length > 0 && bytes[0] === 0)) {
+    throw new Error("TURNKEY_EVM_RLP_INTEGER_INVALID");
+  }
+  let value = 0n;
+  for (const byte of bytes) value = (value << 8n) | BigInt(byte);
+  return value;
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array) {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+/**
+ * Ensures Turnkey's signed legacy EIP-155 transaction preserves every unsigned
+ * transaction field, is signed for the expected chain, and has non-zero
+ * in-range low-s signature scalars. Turnkey's signWith setting remains the
+ * signer identity control; this parser does not independently recover a sender.
+ * It intentionally fails closed for typed transactions: Sparkpay constructs
+ * legacy EIP-155 transactions only.
+ */
+export function assertSignedEip155TransactionMatchesUnsigned(
+  unsignedTransaction: string,
+  signedTransaction: string,
+  expectedChainId: bigint,
+) {
+  let unsignedFields: Uint8Array[];
+  let signedFields: Uint8Array[];
+  try {
+    unsignedFields = decodeLegacyTransactionFields(unsignedTransaction);
+    signedFields = decodeLegacyTransactionFields(signedTransaction);
+  } catch {
+    throw new Error("TURNKEY_EVM_SIGNED_TRANSACTION_INVALID");
+  }
+
+  for (let index = 0; index < 6; index += 1) {
+    if (!sameBytes(unsignedFields[index]!, signedFields[index]!)) {
+      throw new Error("TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH");
+    }
+  }
+
+  try {
+    const unsignedChainId = rlpInteger(unsignedFields[6]!);
+    const emptyUnsignedSignature = unsignedFields[7]!.length === 0 && unsignedFields[8]!.length === 0;
+    const v = rlpInteger(signedFields[6]!);
+    const r = rlpInteger(signedFields[7]!);
+    const s = rlpInteger(signedFields[8]!);
+    if (
+      expectedChainId <= 0n
+      || unsignedChainId !== expectedChainId
+      || !emptyUnsignedSignature
+      || v < 35n
+      || (v - 35n) / 2n !== expectedChainId
+      || (v - 35n) % 2n > 1n
+      || r <= 0n || r >= SECP256K1_ORDER
+      || s <= 0n || s > SECP256K1_ORDER / 2n
+    ) {
+      throw new Error("TURNKEY_EVM_SIGNED_TRANSACTION_MISMATCH");
+    }
+  } catch {
+    throw new Error("TURNKEY_EVM_SIGNED_TRANSACTION_INVALID");
+  }
+}
+
 export function encodeErc20TransferCalldata(recipient: string, amount: bigint) {
   if (!/^0x[0-9a-f]{40}$/i.test(recipient) || amount <= 0n || amount >= 1n << 256n) {
     throw new Error("EVM_ERC20_TRANSFER_INPUT_INVALID");
