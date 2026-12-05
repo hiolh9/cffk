@@ -110,12 +110,14 @@ export async function scanSideShiftGasReserveDeficits(
       const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount?.accountId);
       if (!gasAccount || !gasLedger) throw new Error("SIDESHIFT_GAS_LEDGER_ACCOUNT_MISSING");
 
-      const [onChainBalance, nativeUsdPrice, topups] = await Promise.all([
+      const [onChainBalance, nativeUsdPrice, topups, gasAccountLock] = await Promise.all([
         getEvmNativeBalance(runtime, network, walletAddress),
         getNativeUsdPrice(chain.nativeAsset.marketPair),
         db.select().from(sideShiftGasTopup)
           .where(and(eq(sideShiftGasTopup.network, network), gte(sideShiftGasTopup.createdAt, new Date(now.getTime() - 30 * 86_400_000))))
           .orderBy(desc(sideShiftGasTopup.createdAt)).limit(100),
+        database.prepare("SELECT sourceAccountId FROM sideShiftSourceAccountLock WHERE sourceAccountId = ? LIMIT 1")
+          .bind(gasAccount.accountId).first(),
       ]);
       const active = topups.some((row) => (ACTIVE_TOPUP_STATUSES as readonly string[]).includes(row.status));
       const lastCompleted = topups.find((row) => row.status === "COMPLETED" && row.completedAt);
@@ -198,8 +200,11 @@ export async function scanSideShiftGasReserveDeficits(
         dailySpentMyr: dailySpentMinor / 100,
         dailyRemainingMyr,
         cooldownActive,
-        hasActiveTopup: active,
-        plan,
+        hasActiveTopup: active || Boolean(gasAccountLock),
+        gasAccountLocked: Boolean(gasAccountLock),
+        plan: gasAccountLock
+          ? { eligible: false as const, reason: "GAS_ACCOUNT_LOCKED_BY_OTHER_WORKFLOW", spendableQuantity: plan.spendableQuantity }
+          : plan,
         sourceCandidates,
         status: plan.eligible && sourceCandidates.length ? "DEFICIT_WITH_FUNDED_SOURCE" : plan.eligible ? "DEFICIT_NO_FUNDED_SOURCE" : "NO_TOPUP_REQUIRED",
       });
