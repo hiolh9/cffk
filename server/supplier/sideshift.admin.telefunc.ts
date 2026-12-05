@@ -299,9 +299,9 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async (input: { st
   if (configured.length > 21) appError("TURNKEY_PREFLIGHT_ASSET_LIMIT_EXCEEDED");
 
   const startIndex = input.startIndex ?? 0;
-  const limit = input.limit ?? 7;
+  const limit = input.limit ?? 1;
   if (!Number.isSafeInteger(startIndex) || startIndex < 0 || startIndex >= configured.length
-    || !Number.isSafeInteger(limit) || limit < 1 || limit > 7) appError("TURNKEY_PREFLIGHT_BATCH_RANGE_INVALID");
+    || !Number.isSafeInteger(limit) || limit !== 1) appError("TURNKEY_PREFLIGHT_BATCH_RANGE_INVALID");
   const batch = configured.slice(startIndex, startIndex + limit);
   const testedAt = new Date().toISOString();
   const results: Array<{
