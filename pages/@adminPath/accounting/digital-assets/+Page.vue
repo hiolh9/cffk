@@ -187,6 +187,11 @@
             启用自动补充
           </label>
         </div>
+        <div v-if="turnkeyRejectionHold" class="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 space-y-1 text-sm">
+          <p class="font-semibold text-amber-700">自动补款已暂停：Turnkey 明确拒绝了上一次签名请求</p>
+          <p class="text-xs text-muted-foreground">这笔请求没有广播交易。常见原因包括 Turnkey 签名额度耗尽或权限/策略拒绝。请先在 Turnkey Dashboard 修复额度或策略；确认后重新保存本策略，作为管理员恢复确认。旧 SideShift reload 已终止，不会被重签。恢复后仍遵守每日预算、单笔上限和冷却时间。</p>
+          <p v-if="turnkeyRejectionErrorCode" class="break-all font-mono text-xs text-destructive">{{ turnkeyRejectionErrorCode }}</p>
+        </div>
         <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div class="grid gap-1"><label class="text-xs font-medium">最低余额触发值 (MYR)</label><Input v-model.number="autoReloadPolicy.minimumBalanceMyr" type="number" min="0" step="0.01" /></div>
           <div class="grid gap-1"><label class="text-xs font-medium">目标余额 (MYR)</label><Input v-model.number="autoReloadPolicy.targetBalanceMyr" type="number" min="0" step="0.01" /></div>
@@ -278,7 +283,7 @@
                 <span v-if="!r.depositHash && !r.settleHash">—</span>
               </td>
               <td>
-                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED','BROADCAST_UNKNOWN'].includes(r.walletTransferStatus) && !r.walletTransferHash && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
+                <Button v-if="['MANUAL_REQUIRED','NOT_SENT','FAILED','REJECTED','BROADCAST_UNKNOWN'].includes(r.walletTransferStatus) && !r.walletTransferHash && r.depositAddress && r.depositAmount" size="sm" variant="outline" @click="attachSideShiftWalletTx(r.reloadId)">
                   附加 MetaMask 交易 Hash
                 </Button>
                 <template v-if="r.status === 'SETTLED_PENDING_CONFIRMATION' && r.walletTransferStatus === 'CONFIRMED'">
@@ -374,6 +379,8 @@ const turnkeySignerTestOk = ref(false);
 const turnkeyBatchTesting = ref(false);
 const turnkeyBatchResult = ref<Awaited<ReturnType<typeof onTestAllTurnkeyEvmAssetSigners>> | null>(null);
 const autoReloadPolicy = reactive({ enabled: false, minimumBalanceMyr: 0, targetBalanceMyr: 0, maxReloadMyr: 0, maxDailyReloadMyr: 0, cooldownMinutes: 1440, maximumUsdtMyrRate: 0 });
+const turnkeyRejectionHold = ref(false);
+const turnkeyRejectionErrorCode = ref("");
 type UnknownSupplierSubmission = { claimId: string; requestedMyrMinor: number; requestedUsdt: string; createdAt: string; errorCode: string | null };
 const unknownSupplierSubmissions = ref<UnknownSupplierSubmission[]>([]);
 const sideShiftBalancePreviews = ref<Record<string, { beforeMinor: number; afterMinor: number; creditedMinor: number; checkedAt: string }>>({});
@@ -466,6 +473,8 @@ async function loadSideShiftReloads() {
     autoReloadPolicy.maxDailyReloadMyr = Number(policy.maxDailyReloadMinor || 0) / 100;
     autoReloadPolicy.cooldownMinutes = Number(policy.cooldownMinutes || 1440);
     autoReloadPolicy.maximumUsdtMyrRate = Number(policy.maximumUsdtMyrRate || 0);
+    turnkeyRejectionHold.value = Boolean(policy.turnkeyRejectionHold);
+    turnkeyRejectionErrorCode.value = String(policy.turnkeyRejectionErrorCode || "");
     unknownSupplierSubmissions.value = (policy.pendingSupplierSubmissions || []) as UnknownSupplierSubmission[];
   } catch (e) {
     toast.error(userErrorMessage(e, "读取 SideShift 充值记录失败"));
@@ -640,6 +649,7 @@ function sideShiftTransferStatusLabel(status: string) {
     BROADCAST: "已广播，等待链上确认",
     CONFIRMED: "链上确认并已记 Gas",
     FAILED: "自动签名失败，可手动发送",
+    REJECTED: "Turnkey 明确拒绝签名（未广播）",
     REVERTED: "链上交易失败",
     BROADCAST_UNKNOWN: "广播结果不确定，禁止重复发送",
   };
@@ -652,7 +662,9 @@ async function attachSideShiftWalletTx(reloadId: string) {
   const txHash = window.prompt(
     row.walletTransferStatus === "BROADCAST_UNKNOWN"
       ? `不要再次发送资金。请先检查 MetaMask 活动记录或区块浏览器，找出这笔 ${row.depositAmount} ${row.depositCoin} 转账是否已经广播，再粘贴现有交易 Hash。系统会验证收款地址、合约和金额。`
-      : `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
+      : row.walletTransferStatus === "REJECTED"
+        ? `Turnkey 已明确拒绝这次签名请求，系统没有广播交易。只有在你已经手动从 MetaMask 发送了精确的 ${row.depositAmount} ${row.depositCoin} 后，才粘贴现有交易 Hash；不要重复发送。`
+        : `请先在 MetaMask 选择 ${row.depositNetwork} 网络，向 SideShift 显示的地址发送精确数量 ${row.depositAmount} ${row.depositCoin}，再粘贴钱包交易 Hash。系统会自行核实，不会只凭 Hash 入账。`,
   );
   if (!txHash) return;
   try {
