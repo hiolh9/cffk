@@ -41,6 +41,28 @@ export async function runScheduledMaintenance(database: D1Database, runtime: Rec
     attemptedTasks += 1;
     try {
       sideShiftGasReserveScan = await scanSideShiftGasReserveDeficits(database, runtime, now);
+      if (sideShiftGasReserveScan.checked > 0) {
+        console.info("scheduled-sideshift-gas-reserve-scan", {
+          checked: sideShiftGasReserveScan.checked,
+          deficits: sideShiftGasReserveScan.deficits,
+          eligible: sideShiftGasReserveScan.eligible,
+          skipped: sideShiftGasReserveScan.skipped,
+          errors: sideShiftGasReserveScan.errors,
+          networks: sideShiftGasReserveScan.networks.map((item) => {
+            const plan = item.plan as { eligible?: boolean; reason?: string } | undefined;
+            const candidates = Array.isArray(item.sourceCandidates)
+              ? item.sourceCandidates as Array<Record<string, unknown>>
+              : [];
+            return {
+              network: String(item.network ?? ""),
+              status: String(item.status ?? ""),
+              reason: item.reason ?? (plan && !plan.eligible ? plan.reason : null),
+              sourceAssets: candidates.map((candidate) => String(candidate.assetSymbol ?? "")),
+              createdTopupId: item.createdTopupId ?? null,
+            };
+          }),
+        });
+      }
       if (sideShiftGasReserveScan.errors > 0) failures.push(`SideShift Gas 储备扫描错误: ${sideShiftGasReserveScan.errors}`);
     } catch (cause) {
       failedTasks += 1;

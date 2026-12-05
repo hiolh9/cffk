@@ -18,7 +18,7 @@ export async function processPendingSideShiftGasTopups(
   const db = createDrizzleDb(database);
   const rows = await db.select().from(sideShiftGasTopup)
     .where(inArray(sideShiftGasTopup.status, [
-      "QUOTED", "SIGNING", "BROADCAST", "SOURCE_CONFIRMED", "SETTLING", "RECONCILING",
+      "PLANNED", "QUOTED", "SIGNING", "BROADCAST", "SOURCE_CONFIRMED", "SETTLING", "RECONCILING",
     ]))
     .orderBy(asc(sideShiftGasTopup.updatedAt))
     .limit(20);
@@ -31,9 +31,24 @@ export async function processPendingSideShiftGasTopups(
   let paused = 0;
   const autoSigningEnabled = runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED === true
     || String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").trim().toLowerCase() === "true";
+  const signerPreflightAcknowledged = String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "")
+    === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED";
 
   for (const row of rows) {
     try {
+      if (row.status === "PLANNED") {
+        if (row.updatedAt.getTime() < now.getTime() - 2 * 60_000) {
+          await transitionGasTopup(database, row.topupId, "PAUSED_MANUAL_REVIEW", {
+            failureCode: "GAS_TOPUP_INTENT_STALE_CHECK_SIDESHIFT_ACTIVITY",
+            operatorNote: "The planned intent did not bind a verified SideShift quote. Check SideShift for an orphaned shift before any retry; the scheduler will not create another shift.",
+          }, now);
+          paused += 1;
+        } else {
+          pending += 1;
+        }
+        continue;
+      }
+
       if (row.status === "SIGNING") {
         if (row.updatedAt.getTime() < now.getTime() - 2 * 60_000) {
           await transitionGasTopup(database, row.topupId, "PAUSED_MANUAL_REVIEW", {
@@ -54,7 +69,7 @@ export async function processPendingSideShiftGasTopups(
           pending += 1;
           continue;
         }
-        if (!autoSigningEnabled) continue;
+        if (!autoSigningEnabled || !signerPreflightAcknowledged) continue;
         await submitSideShiftGasTopupDeposit(database, runtime, row.topupId, now);
         submitted += 1;
         continue;
