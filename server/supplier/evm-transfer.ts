@@ -434,10 +434,10 @@ export async function testTurnkeyEvmAssetSigner(
   }
   const { rpcUrl } = await resolveRpc(runtime, chain.network);
   const fallbackUrls = getRpcFallbackUrls(runtime, chain.network, rpcUrl);
-  const [nonceHex, gasPriceHex] = await Promise.all([
-    rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"], fallbackUrls),
-    rpc<string>(rpcUrl, "eth_gasPrice", [], fallbackUrls),
-  ]);
+  // Keep preflight RPC traffic sequential: parallel calls can trigger burst
+  // limits on shared/public endpoints even when each method is individually cheap.
+  const nonceHex = await rpc<string>(rpcUrl, "eth_getTransactionCount", [payoutWallet, "pending"], fallbackUrls);
+  const gasPriceHex = await rpc<string>(rpcUrl, "eth_gasPrice", [], fallbackUrls);
   const nonce = parseHexQuantity(nonceHex);
   const gasPrice = parseHexQuantity(gasPriceHex);
   // A zero-value self-transfer has no economic effect; the signed bytes are discarded.
