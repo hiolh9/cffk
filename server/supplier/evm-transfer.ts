@@ -56,7 +56,7 @@ export function getConfiguredEvmGasReserveUnits(runtime: Record<string, unknown>
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
   if (!chain?.nativeAsset) throw new Error("SIDESHIFT_EVM_NETWORK_UNSUPPORTED");
   const value = (parsed as Record<string, unknown>)[normalizedNetwork];
-  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)(?:\\.\d{1,18})?$/.test(value)) {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d*)(?:\.\d{1,18})?$/.test(value)) {
     throw new Error("SIDESHIFT_EVM_GAS_RESERVE_MISSING_OR_INVALID");
   }
   const reserve = decimalUnits(value, 18);
