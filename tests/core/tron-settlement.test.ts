@@ -19,6 +19,23 @@ test("accepts only the exact confirmed USDT transfer to the dynamic MooGold addr
   assert.equal(result?.transactionId, tx);
 });
 
+test("rejects a TRON transfer older than the reload creation window even if returned by the API", () => {
+  const minTimestamp = new Date(row.block_timestamp + 10 * 60_000);
+  assert.equal(parseConfirmedTronUsdtTransfer([row], {
+    transactionId: tx,
+    destinationAddress: address,
+    expectedAmount: "12.345678",
+    minTimestamp,
+  }), null);
+  const withinTolerance = new Date(row.block_timestamp + 5 * 60_000);
+  assert.ok(parseConfirmedTronUsdtTransfer([row], {
+    transactionId: tx,
+    destinationAddress: address,
+    expectedAmount: "12.345678",
+    minTimestamp: withinTolerance,
+  }));
+});
+
 test("rejects wrong amount, recipient, token contract, duplicate transfer and malformed hashes", () => {
   assert.equal(parseConfirmedTronUsdtTransfer([row], { transactionId: tx, destinationAddress: address, expectedAmount: "12.345679" }), null);
   assert.equal(parseConfirmedTronUsdtTransfer([{ ...row, to: sender }], { transactionId: tx, destinationAddress: address, expectedAmount: "12.345678" }), null);
