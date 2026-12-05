@@ -230,7 +230,7 @@ async function binanceNativeUsdPrice(pair: string) {
 
 export type TurnkeyEvmAutomationAsset = {
   network: string;
-  assetSymbol: "USDC" | "USDT";
+  assetSymbol: "USDC" | "USDT" | "PYUSD";
   tokenContractAddress: string;
 };
 
@@ -250,7 +250,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
   if (!raw) return DEFAULT_TURNKEY_EVM_AUTOMATION_ASSETS.map((item) => ({ ...item }));
   let parsed: unknown;
   try { parsed = JSON.parse(raw); } catch { throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID_JSON"); }
-  if (!Array.isArray(parsed) || parsed.length > 14) {
+  if (!Array.isArray(parsed) || parsed.length > 15) {
     throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
   }
   const seen = new Set<string>();
@@ -262,7 +262,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
     const network = normalizeEvmNetworkName(value.network);
     const assetSymbol = String(value.assetSymbol ?? "").trim().toUpperCase();
     const tokenContractAddress = String(value.tokenContractAddress ?? "").trim().toLowerCase();
-    if (!/^0x[0-9a-f]{40}$/.test(tokenContractAddress) || !["USDC", "USDT"].includes(assetSymbol)) {
+    if (!/^0x[0-9a-f]{40}$/.test(tokenContractAddress) || !["USDC", "USDT", "PYUSD"].includes(assetSymbol)) {
       throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_INVALID");
     }
     const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
@@ -273,7 +273,7 @@ export function getTurnkeyEvmAutomationAssets(runtime: Record<string, unknown>):
     const key = `${network}:${assetSymbol}:${tokenContractAddress}`;
     if (seen.has(key)) throw new Error("SIDESHIFT_TURNKEY_EVM_ASSETS_DUPLICATE");
     seen.add(key);
-    return { network, assetSymbol: assetSymbol as "USDC" | "USDT", tokenContractAddress };
+    return { network, assetSymbol: assetSymbol as "USDC" | "USDT" | "PYUSD", tokenContractAddress };
   });
 }
 
@@ -294,7 +294,7 @@ export function isTurnkeyEvmAssetAllowed(
 }
 
 
-/** Complete stablecoin signing universe currently known to the Paymegate EVM registry.
+/** Complete stablecoin signing universe currently known to the Paymegate EVM registry (including Ethereum PYUSD).
  * This is configuration guidance only; these assets are NOT enabled by default.
  */
 export function getSupportedTurnkeyEvmAutomationAssets(): TurnkeyEvmAutomationAsset[] {
