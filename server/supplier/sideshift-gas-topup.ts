@@ -31,6 +31,8 @@ export async function processPendingSideShiftGasTopups(
   let paused = 0;
   const autoSigningEnabled = runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED === true
     || String(runtime.SIDESHIFT_AUTO_TRANSFER_ENABLED ?? "").trim().toLowerCase() === "true";
+  const signerPreflightAcknowledged = String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "")
+    === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED";
 
   for (const row of rows) {
     try {
@@ -67,7 +69,7 @@ export async function processPendingSideShiftGasTopups(
           pending += 1;
           continue;
         }
-        if (!autoSigningEnabled) continue;
+        if (!autoSigningEnabled || !signerPreflightAcknowledged) continue;
         await submitSideShiftGasTopupDeposit(database, runtime, row.topupId, now);
         submitted += 1;
         continue;
