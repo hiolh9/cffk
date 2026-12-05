@@ -5,9 +5,14 @@
         <div class="flex flex-wrap gap-2">
           <Button variant="outline" :disabled="loading" @click="load">{{ loading ? "读取中..." : "刷新" }}</Button>
           <Button variant="outline" :disabled="previewing || loading" @click="runPreview">{{ previewing ? "扫描中..." : "只读扫描" }}</Button>
+          <Button variant="outline" :disabled="provisioning || loading" @click="provisionAccounts">{{ provisioning ? "补齐中..." : "补齐 EVM 账本账户" }}</Button>
         </div>
       </template>
     </AdminPageHeader>
+
+    <div v-if="provisionResult" class="rounded-lg border p-3 text-sm">
+      已创建 {{ provisionResult.createdCount }} 个账户，复用 {{ provisionResult.skippedCount }} 个账户。所有新账户的期初数量均为零。
+    </div>
 
     <div class="rounded-lg border p-4">
       <h2 class="font-semibold">自动化安全开关</h2>
@@ -130,6 +135,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { runTelefunc } from "@/lib/telefunc-client";
+import { onProvisionTurnkeyEvmAutomationAccounts } from "@/server/accounting/digital-assets.admin.telefunc";
 import {
   onGetSideShiftGasReserveDashboard,
   onPreviewSideShiftGasReserveScan,
@@ -186,6 +192,8 @@ const automation = ref({
 const preview = ref<Preview | null>(null);
 const loading = ref(false);
 const previewing = ref(false);
+const provisioning = ref(false);
+const provisionResult = ref<{ createdCount: number; skippedCount: number } | null>(null);
 const savingNetwork = ref<string | null>(null);
 
 onMounted(load);
@@ -239,6 +247,20 @@ async function save(row: PolicyForm) {
     await load();
   } finally {
     savingNetwork.value = null;
+  }
+}
+
+async function provisionAccounts() {
+  provisioning.value = true;
+  try {
+    const result = await runTelefunc(() => onProvisionTurnkeyEvmAutomationAccounts(), {
+      successMessage: "Turnkey EVM 账本账户检查完成。",
+      errorMessage: "补齐 Turnkey EVM 账本账户失败。",
+    });
+    provisionResult.value = { createdCount: result.createdCount, skippedCount: result.skippedCount };
+    await load();
+  } finally {
+    provisioning.value = false;
   }
 }
 
