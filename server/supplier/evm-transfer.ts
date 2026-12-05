@@ -1298,9 +1298,10 @@ export async function reconcileSideShiftGasTopupSettlement(
     .where(eq(sideShiftGasTopup.topupId, topupId)).limit(1);
   if (!topup || !topup.shiftId || !topup.sourceTxHash) return { status: "NOT_READY" as const };
   if (topup.status === "COMPLETED") return { status: "COMPLETED" as const, ledgerEventId: topup.ledgerEventId };
-  if (topup.status === "SOURCE_CONFIRMED") {
+  const initialStatus = topup.status;
+  if (initialStatus === "SOURCE_CONFIRMED") {
     await transitionGasTopup(database, topupId, "SETTLING", {}, now);
-  } else if (topup.status !== "SETTLING" && topup.status !== "RECONCILING") {
+  } else if (initialStatus !== "SETTLING" && initialStatus !== "RECONCILING") {
     return { status: topup.status as string };
   }
 
@@ -1319,6 +1320,28 @@ export async function reconcileSideShiftGasTopupSettlement(
     return { status: "PAUSED_MANUAL_REVIEW" as const };
   }
   if (shiftStatus !== "settled") return { status: "PENDING" as const };
+  const expectedSourceAmount = decimalUnits(String(topup.depositAmount ?? ""), topup.sourceDecimals);
+  const actualSourceAmount = decimalUnits(String(shift.depositAmount ?? ""), topup.sourceDecimals);
+  const expectedGasAmount = decimalUnits(topup.expectedGasAmount, 18);
+  const actualGasAmount = decimalUnits(String(shift.settleAmount ?? ""), 18);
+  const configuredRefundAddress = getSideShiftConfig(runtime).refundAddress;
+  if (shift.id !== topup.shiftId || shift.type !== "fixed" || shift.quoteId !== topup.quoteId
+    || shift.depositCoin?.toUpperCase() !== topup.sourceAssetSymbol
+    || normalizeEvmNetworkName(shift.depositNetwork) !== network
+    || shift.depositAddress?.toLowerCase() !== topup.depositAddress?.toLowerCase()
+    || expectedSourceAmount === null || actualSourceAmount !== expectedSourceAmount
+    || shift.settleCoin?.toUpperCase() !== topup.gasAssetSymbol
+    || normalizeEvmNetworkName(shift.settleNetwork) !== network
+    || shift.settleAddress?.toLowerCase() !== topup.walletAddress.toLowerCase()
+    || expectedGasAmount === null || actualGasAmount !== expectedGasAmount
+    || shift.refundAddress?.toLowerCase() !== configuredRefundAddress.toLowerCase()
+    || (shift.depositHash && shift.depositHash.toLowerCase() !== topup.sourceTxHash.toLowerCase())) {
+    await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+      failureCode: "SIDESHIFT_SETTLEMENT_SHIFT_BINDING_MISMATCH",
+      operatorNote: "Settled SideShift order no longer matches the persisted quote, source deposit, destination wallet or exact native gas amount.",
+    }, now);
+    return { status: "PAUSED_MANUAL_REVIEW" as const };
+  }
   if (!shift.settleHash || !/^0x[0-9a-f]{64}$/i.test(shift.settleHash)) {
     await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
       failureCode: "SIDESHIFT_SETTLEMENT_HASH_MISSING",
@@ -1385,12 +1408,14 @@ export async function reconcileSideShiftGasTopupSettlement(
   const eventDate = typeof block?.timestamp === "string" && /^0x[0-9a-f]+$/i.test(block.timestamp)
     ? new Date(Number(BigInt(block.timestamp)) * 1000)
     : now;
-  await transitionGasTopup(database, topupId, "RECONCILING", {
-    settlementTxHash: settlementHash,
+  if (initialStatus !== "RECONCILING") {
+    await transitionGasTopup(database, topupId, "RECONCILING", {
+      settlementTxHash: settlementHash,
     destinationBalanceAfter: balanceAfterText,
     observedGasAmount: formatUnits(observed, 18),
-    operatorNote: "SideShift settlement receipt and destination native balance delta verified; posting the digital-asset exchange event.",
-  }, now);
+      operatorNote: "SideShift settlement receipt and destination native balance delta verified; posting the digital-asset exchange event.",
+    }, now);
+  }
 
   const externalRef = `SIDESHIFT-GAS-TOPUP-EXCHANGE:${topup.topupId}`;
   let [existingEvent] = await db.select({ eventId: acctDigitalAssetEvent.eventId })
