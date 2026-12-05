@@ -122,7 +122,7 @@ export async function createGasTopupIntent(
   }
   const db = createDrizzleDb(database);
   const topupId = crypto.randomUUID();
-  await db.insert(sideShiftGasTopup).values({
+  const [inserted] = await db.insert(sideShiftGasTopup).values({
     topupId,
     idempotencyKey: input.idempotencyKey,
     network: input.network,
@@ -140,7 +140,7 @@ export async function createGasTopupIntent(
     status: "PLANNED",
     createdAt: now,
     updatedAt: now,
-  }).onConflictDoNothing();
+  }).onConflictDoNothing().returning({ topupId: sideShiftGasTopup.topupId });
   const [row] = await db.select().from(sideShiftGasTopup)
     .where(eq(sideShiftGasTopup.idempotencyKey, input.idempotencyKey)).limit(1);
   if (!row) throw new Error("GAS_TOPUP_INTENT_PERSIST_FAILED");
@@ -155,7 +155,7 @@ export async function createGasTopupIntent(
     || row.maximumSourceCostMyrMinor !== input.maximumSourceCostMyrMinor) {
     throw new Error("GAS_TOPUP_IDEMPOTENCY_KEY_CONFLICT");
   }
-  return row;
+  return { row, created: Boolean(inserted) };
 }
 
 /** Binds a newly created fixed shift to the pre-existing intent using compare-and-set. */
