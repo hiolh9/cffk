@@ -564,3 +564,146 @@ export async function getSideShiftShift(runtime: SideShiftRuntime, shiftId: stri
 export function isSideShiftConfigured(runtime: SideShiftRuntime) {
   try { getSideShiftConfig(runtime); return true; } catch { return false; }
 }
+
+
+export type SideShiftGasRoute = {
+  sourceAssetSymbol: string;
+  sourceNetwork: string;
+  sourceTokenContractAddress: string;
+  sourceDecimals: number;
+  gasAssetSymbol: string;
+  gasNetwork: string;
+  gasDecimals: 18;
+};
+
+/**
+ * Creates a fixed SideShift conversion from an allowlisted ERC-20 stablecoin
+ * into the native gas asset on the SAME EVM network and wallet.
+ *
+ * This function only creates and validates the quote/shift. It never signs or
+ * broadcasts a deposit; callers must persist the binding before authorizing
+ * the Turnkey transfer.
+ */
+export async function createSideShiftFixedGasTopup(
+  runtime: SideShiftRuntime,
+  input: {
+    source: SideShiftDepositSource;
+    gasNetwork: string;
+    gasAssetSymbol: string;
+    gasAmount: string;
+    walletAddress: string;
+    userIp: string;
+    externalId: string;
+  },
+) {
+  const config = getSideShiftConfig(runtime);
+  if (!EVM_ADDRESS.test(input.walletAddress)) throw new Error("SIDESHIFT_GAS_WALLET_ADDRESS_INVALID");
+  if (!/^[A-Z0-9_-]{3,80}$/.test(input.externalId)) throw new Error("SIDESHIFT_GAS_EXTERNAL_ID_INVALID");
+
+  const normalizedSource = normalizeSideShiftSource(input.source);
+  const gasNetwork = NETWORK_ALIASES[input.gasNetwork.trim().toUpperCase()] ?? input.gasNetwork.trim().toLowerCase();
+  const expectedGasAsset = NATIVE_ASSET_BY_NETWORK[gasNetwork];
+  if (!expectedGasAsset || expectedGasAsset !== input.gasAssetSymbol.trim().toUpperCase()) {
+    throw new Error("SIDESHIFT_GAS_NATIVE_ASSET_NETWORK_MISMATCH");
+  }
+  if (normalizedSource.network !== gasNetwork) {
+    throw new Error("SIDESHIFT_GAS_SOURCE_MUST_USE_SAME_NETWORK");
+  }
+  if (!normalizedSource.contract || !["USDC", "USDT", "PYUSD"].includes(normalizedSource.asset)) {
+    throw new Error("SIDESHIFT_GAS_SOURCE_MUST_BE_ALLOWLISTED_STABLECOIN");
+  }
+  if (!/^(?:0|[1-9]\\d{0,17})(?:\\.\\d{1,18})?$/.test(input.gasAmount) || Number(input.gasAmount) <= 0) {
+    throw new Error("SIDESHIFT_GAS_SETTLE_AMOUNT_INVALID");
+  }
+
+  const permission = await checkSideShiftPermissions(runtime, input.userIp);
+  if (!permission.createShift) throw new Error("SIDESHIFT_USER_NOT_ALLOWED");
+  const coins = await listSideShiftCoins(runtime, input.userIp);
+  const sourceCoin = coins.find((coin) => coin.coin.toUpperCase() === normalizedSource.asset);
+  const gasCoin = coins.find((coin) => coin.coin.toUpperCase() === expectedGasAsset);
+  if (!sourceCoin || !sourceCoin.networks.some((network) => network.toLowerCase() === gasNetwork)) {
+    throw new Error("SIDESHIFT_GAS_SOURCE_ASSET_NETWORK_UNAVAILABLE");
+  }
+  if (!gasCoin || !gasCoin.networks.some((network) => network.toLowerCase() === gasNetwork)) {
+    throw new Error("SIDESHIFT_GAS_SETTLE_ASSET_NETWORK_UNAVAILABLE");
+  }
+  if (
+    containsNetwork(sourceCoin.depositVariableOnly, gasNetwork)
+    || containsNetwork(gasCoin.settleVariableOnly, gasNetwork)
+    || networkOffline(sourceCoin.depositOffline, gasNetwork)
+    || networkOffline(gasCoin.settleOffline, gasNetwork)
+  ) {
+    throw new Error("SIDESHIFT_GAS_FIXED_ROUTE_UNAVAILABLE");
+  }
+  const token = sourceCoin.tokenDetails?.[gasNetwork];
+  if (!token || !EVM_ADDRESS.test(token.contractAddress)
+    || token.contractAddress.toLowerCase() !== normalizedSource.contract
+    || !Number.isInteger(token.decimals) || token.decimals < 0 || token.decimals > 36) {
+    throw new Error("SIDESHIFT_GAS_SOURCE_TOKEN_CONTRACT_UNSUPPORTED");
+  }
+
+  const route: SideShiftGasRoute = {
+    sourceAssetSymbol: normalizedSource.asset,
+    sourceNetwork: gasNetwork,
+    sourceTokenContractAddress: token.contractAddress.toLowerCase(),
+    sourceDecimals: token.decimals,
+    gasAssetSymbol: expectedGasAsset,
+    gasNetwork,
+    gasDecimals: 18,
+  };
+  const quote = await request<SideShiftQuote>(runtime, "POST", "/api/v2/quotes", {
+    depositCoin: token.contractAddress,
+    depositNetwork: gasNetwork,
+    settleCoin: expectedGasAsset,
+    settleNetwork: gasNetwork,
+    settleAmount: input.gasAmount,
+    affiliateId: config.affiliateId,
+  }, { userIp: input.userIp });
+
+  const quoteDepositUnits = parseDecimalUnits(quote.depositAmount, route.sourceDecimals);
+  const quoteGasUnits = parseDecimalUnits(quote.settleAmount, route.gasDecimals);
+  const requestedGasUnits = parseDecimalUnits(input.gasAmount, route.gasDecimals);
+  const expiresAt = new Date(quote.expiresAt);
+  if (!quote.id || quoteDepositUnits === null || quoteDepositUnits <= 0n
+    || quoteGasUnits === null || quoteGasUnits <= 0n || quoteGasUnits !== requestedGasUnits
+    || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now() + 30_000
+    || (quote.depositNetwork && quote.depositNetwork.toLowerCase() !== gasNetwork)
+    || (quote.settleNetwork && quote.settleNetwork.toLowerCase() !== gasNetwork)) {
+    throw new Error("SIDESHIFT_GAS_QUOTE_INVALID");
+  }
+  if (input.source.maxDepositAmount !== undefined) {
+    const available = parseDecimalUnits(input.source.maxDepositAmount, route.sourceDecimals);
+    if (available === null || quoteDepositUnits > available) {
+      throw new Error("SIDESHIFT_GAS_SOURCE_BALANCE_INSUFFICIENT");
+    }
+  }
+
+  const shift = await request<SideShiftShift>(runtime, "POST", "/api/v2/shifts/fixed", {
+    settleAddress: input.walletAddress,
+    refundAddress: config.refundAddress,
+    affiliateId: config.affiliateId,
+    quoteId: quote.id,
+    externalId: input.externalId,
+    settleCoin: expectedGasAsset,
+    settleNetwork: gasNetwork,
+  }, { userIp: input.userIp });
+
+  const shiftExpiry = new Date(shift.expiresAt);
+  const shiftDepositUnits = parseDecimalUnits(shift.depositAmount, route.sourceDecimals);
+  const shiftGasUnits = parseDecimalUnits(String(shift.settleAmount ?? ""), route.gasDecimals);
+  if (!shift.id || shift.type !== "fixed" || shift.status !== "waiting"
+    || shift.quoteId !== quote.id || shift.externalId !== input.externalId
+    || !EVM_ADDRESS.test(shift.depositAddress)
+    || shift.depositCoin?.toUpperCase() !== route.sourceAssetSymbol
+    || shift.depositNetwork?.toLowerCase() !== gasNetwork
+    || shift.settleCoin?.toUpperCase() !== expectedGasAsset
+    || shift.settleNetwork?.toLowerCase() !== gasNetwork
+    || shift.settleAddress?.toLowerCase() !== input.walletAddress.toLowerCase()
+    || shift.refundAddress?.toLowerCase() !== config.refundAddress.toLowerCase()
+    || shiftDepositUnits === null || shiftDepositUnits !== quoteDepositUnits
+    || shiftGasUnits === null || shiftGasUnits !== quoteGasUnits
+    || !Number.isFinite(shiftExpiry.getTime()) || shiftExpiry.getTime() <= Date.now() + 30_000) {
+    throw new Error("SIDESHIFT_GAS_SHIFT_RESPONSE_MISMATCH");
+  }
+  return { quote, shift, route, sourceAccountId: input.source.accountId ?? null };
+}
