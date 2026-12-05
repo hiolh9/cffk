@@ -8,7 +8,7 @@ import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdP
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
 import { transitionGasTopup } from "./gas-topup-lifecycle";
-import { acquireSideShiftSourceAccountLock, releaseSideShiftSourceAccountLock } from "./sideshift-source-lock";
+import { acquireSideShiftSourceAccountLocks, releaseSideShiftSourceAccountLocks } from "./sideshift-source-lock";
 import { assertSignedEip155TransactionMatchesUnsigned, encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
@@ -672,6 +672,7 @@ export async function submitSideShiftEvmDeposit(
   const maximumGasWei = gasLimit * gasPrice;
   const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
   const native = chain.nativeAsset;
+  let gasFeeAccountId = assetAccount.accountId;
 
   if (nativeSource) {
     // The source native-coin account also pays its own gas; reserve both in the same balance.
@@ -691,6 +692,7 @@ export async function submitSideShiftEvmDeposit(
       item.walletAddress?.toLowerCase() === walletAddress.toLowerCase(),
     );
     if (!gasAccount) throw new Error("SIDESHIFT_GAS_ASSET_LEDGER_ACCOUNT_MISSING");
+    gasFeeAccountId = gasAccount.accountId;
     const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
     const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
     const configuredReserve = getConfiguredEvmGasReserveUnits(runtime, chain.network);
@@ -724,7 +726,7 @@ export async function submitSideShiftEvmDeposit(
   // The row is now durably claimed. Acquire the cross-workflow account lock
   // before invoking Turnkey; if the lock is busy, no signing request is made.
   try {
-    await acquireSideShiftSourceAccountLock(database, reload.depositAssetAccountId, "SUPPLIER_RELOAD", reloadId, now);
+    await acquireSideShiftSourceAccountLocks(database, [reload.depositAssetAccountId, gasFeeAccountId], "SUPPLIER_RELOAD", reloadId, now);
   } catch (cause) {
     await db.update(sideShiftSupplierReload).set({
       walletTransferStatus: "FAILED",
@@ -791,7 +793,7 @@ export async function submitSideShiftEvmDeposit(
     // A deterministic failure before any ambiguous signer/broadcast outcome
     // proves the source asset was not spent. Unknown outcomes retain the lock.
     if (failureStatus === "FAILED" || failureStatus === "REJECTED") {
-      await releaseSideShiftSourceAccountLock(database, reload.depositAssetAccountId!, "SUPPLIER_RELOAD", reloadId);
+      await releaseSideShiftSourceAccountLocks(database, "SUPPLIER_RELOAD", reloadId);
     }
     throw cause;
   }
@@ -1157,7 +1159,7 @@ export async function submitSideShiftGasTopupDeposit(
   });
   await transitionGasTopup(database, topupId, "SIGNING", {}, now);
   try {
-    await acquireSideShiftSourceAccountLock(database, topup.sourceAccountId, "GAS_TOPUP", topupId, now);
+    await acquireSideShiftSourceAccountLocks(database, [topup.sourceAccountId, topup.gasAccountId], "GAS_TOPUP", topupId, now);
   } catch (cause) {
     await transitionGasTopup(database, topupId, "FAILED", {
       failureCode: "SIDESHIFT_SOURCE_ACCOUNT_LOCKED",
@@ -1518,7 +1520,7 @@ export async function reconcileSideShiftGasTopupSettlement(
     ledgerEventId: existingEvent.eventId,
     operatorNote: "Source receipt, SideShift settlement receipt, destination balance delta, actual gas fee and digital-asset exchange ledger event reconciled.",
   }, now);
-  await releaseSideShiftSourceAccountLock(database, topup.sourceAccountId, "GAS_TOPUP", topupId);
+  await releaseSideShiftSourceAccountLocks(database, "GAS_TOPUP", topupId);
   return {
     status: "COMPLETED" as const,
     topupId,
