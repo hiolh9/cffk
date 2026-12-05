@@ -274,7 +274,7 @@ export const onTestTurnkeyEvmAssetSigner = telefuncAction(async (input: { networ
   await assertStepUp(database, adminUserId);
   const network = String(input?.network ?? "").trim().toUpperCase();
   const assetSymbol = String(input?.assetSymbol ?? "").trim().toUpperCase();
-  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
+  if (!/^[A-Z0-9_-]{2,24}$/.test(network) || !["USDC", "USDT", "PYUSD", "ETH", "BNB", "POL", "AVAX"].includes(assetSymbol)) appError("TURNKEY_PREFLIGHT_ASSET_INPUT_INVALID");
   const testedAt = new Date().toISOString();
   try {
     const result = await testTurnkeyEvmAssetSigner(context.env ?? {}, network, assetSymbol);
@@ -321,7 +321,7 @@ export const onTestAllTurnkeyEvmAssetSigners = telefuncAction(async (input: { st
   }
   if (configurationError) appError(configurationError);
   if (configured.length === 0) appError("TURNKEY_PREFLIGHT_NO_ASSETS_CONFIGURED");
-  if (configured.length > 21) appError("TURNKEY_PREFLIGHT_ASSET_LIMIT_EXCEEDED");
+  if (configured.length > 24) appError("TURNKEY_PREFLIGHT_ASSET_LIMIT_EXCEEDED");
 
   const startIndex = input.startIndex ?? 0;
   const limit = input.limit ?? 1;
