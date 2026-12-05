@@ -171,6 +171,7 @@ test("native EVM automation is separately allow-listed and BNB preflight reserve
       });
     }
     assert.equal(url, "https://api.turnkey.com/public/v1/submit/sign_transaction");
+    assert.equal(init?.redirect, "manual", "Turnkey credentials must never follow redirects");
     signRequest = JSON.parse(String(init?.body)) as Record<string, unknown>;
     return new Response(JSON.stringify({
       activity: {
