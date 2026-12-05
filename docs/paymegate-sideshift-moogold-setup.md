@@ -30,6 +30,42 @@ The EVM address is Sparkpay's Turnkey-controlled wallet. Paymegate is only the c
 
 Create one accounting sub-account for each asset on each network. The same EVM address can be used across the supported EVM chains, but Ethereum USDC, Ethereum PYUSD, Arbitrum PYUSD, Polygon PYUSD, Base USDC and Base ETH remain separate ledger accounts. PYUSD is registered on Ethereum Mainnet, Arbitrum One and Polygon PoS; use the separate official token contract for each network. The Base ETH account records the native gas asset; it is not a second wallet. For ERC-20 accounts, record the exact token contract; leave the contract blank only for native coins. Migration `0047_digital_asset_custodian.sql` adds the separate custodian field and backfills legacy account rows.
 
+### PYUSD digital-asset account SQL
+
+Run this once in the production D1 database after migration `0047_digital_asset_custodian.sql` has been applied. It creates three separate ledger accounts for the same Sparkpay EVM wallet—one per official PYUSD network. It deliberately creates them with zero opening value; verified Paymegate receipts and SideShift debits must populate the asset ledger. Do not insert a token balance manually.
+
+```sql
+INSERT OR IGNORE INTO acctAccount
+  (accountId, accountType, accountName, providerKey, custodianKey,
+   assetSymbol, network, walletAddress, tokenContractAddress,
+   currency, openingBalanceMyr, isSystem, isActive, notes, createdAt, updatedAt)
+VALUES
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-ETHEREUM', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Ethereum)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'ETHEREUM', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x6c3ea9036406852006290770bedfcaba0e23a0e8',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Ethereum Mainnet, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  ),
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-ARBITRUM', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Arbitrum)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'ARBITRUM', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x46850ad61c2b7d64d08c9c754f45254596696984',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Arbitrum One, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  ),
+  (
+    'DA-PAYMEGATE-TURNKEY-PYUSD-POLYGON', 'DIGITAL_ASSET',
+    'Paymegate / Turnkey — PYUSD (Polygon)', 'PAYMEGATE', 'TURNKEY',
+    'PYUSD', 'POLYGON', '0x708Ace035dC55e2558AfF6C99f49BA68FF235747',
+    '0x99af3eea856556646c98c8b9b2548fe815240750',
+    'MYR', 0, 0, 1, 'PYUSD ERC-20, Polygon PoS, 6 decimals',
+    unixepoch() * 1000, unixepoch() * 1000
+  );
+```
+
 ## 2. First-stage operation: manual wallet transfer
 
 1. Configure Paymegate Custom EVM payout and record the exact payout wallet address.
