@@ -540,6 +540,7 @@ export async function submitSideShiftEvmDeposit(
     || accountContract !== expectedContract
   ) throw new Error("SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH");
 
+  if (!reload.quoteId) throw new Error("SIDESHIFT_RELOAD_QUOTE_ID_MISSING");
   const liveShift = await getSideShiftShift(runtime, reload.shiftId);
   if (!matchesSideShiftReloadBinding(liveShift, {
     reloadId: reload.reloadId,
