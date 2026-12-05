@@ -1411,8 +1411,8 @@ export async function reconcileSideShiftGasTopupSettlement(
   if (initialStatus !== "RECONCILING") {
     await transitionGasTopup(database, topupId, "RECONCILING", {
       settlementTxHash: settlementHash,
-    destinationBalanceAfter: balanceAfterText,
-    observedGasAmount: formatUnits(observed, 18),
+      destinationBalanceAfter: balanceAfterText,
+      observedGasAmount: formatUnits(observed, 18),
       operatorNote: "SideShift settlement receipt and destination native balance delta verified; posting the digital-asset exchange event.",
     }, now);
   }
