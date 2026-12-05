@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftGasReservePolicy } from "@/database/drizzle/schema-sideshift";
+import { sideShiftGasReservePolicy, sideShiftGasTopup } from "@/database/drizzle/schema-sideshift";
 import { listDigitalAssetLedger } from "@/server/accounting/digital-assets";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
@@ -46,8 +46,36 @@ export async function prepareSideShiftGasTopup(
   if (!policy?.enabled || policy.gasAssetSymbol !== chain.nativeAsset.symbol) {
     throw new Error("GAS_TOPUP_POLICY_DISABLED_OR_MISMATCHED");
   }
-  if (!policy.updatedBy || !Number.isSafeInteger(policy.maxTopupMyrMinor) || policy.maxTopupMyrMinor <= 0) {
+  if (!policy.updatedBy || !Number.isSafeInteger(policy.maxTopupMyrMinor) || policy.maxTopupMyrMinor <= 0
+    || !Number.isSafeInteger(policy.maxDailyTopupMyrMinor) || policy.maxDailyTopupMyrMinor <= 0
+    || !Number.isInteger(policy.cooldownMinutes) || policy.cooldownMinutes < 0) {
     throw new Error("GAS_TOPUP_POLICY_BUDGET_INVALID");
+  }
+
+  const existingTopups = await db.select().from(sideShiftGasTopup)
+    .where(eq(sideShiftGasTopup.network, network));
+  const activeStatuses = new Set(["PLANNED", "QUOTED", "SIGNING", "BROADCAST", "SOURCE_CONFIRMED", "SETTLING", "RECONCILING", "PAUSED_MANUAL_REVIEW"]);
+  if (existingTopups.some((row) => activeStatuses.has(row.status))) {
+    throw new Error("GAS_TOPUP_ACTIVE_OR_MANUAL_REVIEW_EXISTS");
+  }
+  const latestTopup = existingTopups.reduce<typeof existingTopups[number] | null>(
+    (latest, row) => !latest || row.createdAt.getTime() < latest.createdAt.getTime() ? row : latest,
+    null,
+  );
+  if (latestTopup && now.getTime() - latestTopup.createdAt.getTime() < policy.cooldownMinutes * 60_000) {
+    throw new Error("GAS_TOPUP_COOLDOWN_ACTIVE");
+  }
+  const businessDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kuala_Lumpur", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(now);
+  const dayStart = new Date(businessDate + "T00:00:00+08:00");
+  const dailyCommitted = existingTopups
+    .filter((row) => row.createdAt.getTime() >= dayStart.getTime() && !["FAILED", "EXPIRED"].includes(row.status))
+    .reduce((sum, row) => sum + (row.quotedSourceCostMyrMinor ?? row.maximumSourceCostMyrMinor), 0);
+  const dailyRemaining = policy.maxDailyTopupMyrMinor - dailyCommitted;
+  const maximumSourceCostMyrMinor = Math.min(policy.maxTopupMyrMinor, dailyRemaining);
+  if (!Number.isSafeInteger(maximumSourceCostMyrMinor) || maximumSourceCostMyrMinor <= 0) {
+    throw new Error("GAS_TOPUP_DAILY_BUDGET_EXHAUSTED");
   }
 
   const [sourceAccount] = await db.select().from(acctAccount).where(and(
@@ -97,7 +125,7 @@ export async function prepareSideShiftGasTopup(
     sourceTokenContractAddress: supportedSource.contract,
     sourceAccountId: sourceAccount.accountId,
     expectedGasAmount: input.expectedGasAmount,
-    maximumSourceCostMyrMinor: policy.maxTopupMyrMinor,
+    maximumSourceCostMyrMinor,
   }, now);
 
   if (!intent.created) {
@@ -126,7 +154,7 @@ export async function prepareSideShiftGasTopup(
     const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
     const quotedCostMyrMinor = Math.ceil(Number(result.quote.depositAmount) * fx.rate * 100);
     if (!Number.isSafeInteger(quotedCostMyrMinor) || quotedCostMyrMinor <= 0
-      || quotedCostMyrMinor > policy.maxTopupMyrMinor) {
+      || quotedCostMyrMinor > maximumSourceCostMyrMinor) {
       throw new Error("GAS_TOPUP_SOURCE_COST_LIMIT_EXCEEDED");
     }
     const row = await attachGasTopupQuote(database, intent.row.topupId, {
