@@ -75,6 +75,12 @@ export const adminPages = {
     pageTitle: "供应商账号",
     description: "管理上游账号、余额与连接状态（含 MooGold）。",
   },
+  gasReserve: {
+    title: "EVM Gas 储备",
+    path: "/suppliers/gas-reserve",
+    pageTitle: "EVM Gas 储备自动化",
+    description: "配置七条 EVM 网络的原生 Gas 最低储备、补充预算、费用上限并查看自动化状态。",
+  },
   supplierProducts: {
     title: "供应商商品",
     path: "/suppliers/products",
@@ -255,6 +261,7 @@ export const adminNavigation = {
   cards: adminPages.cards,
   discounts: adminPages.discounts,
   supplierAccounts: adminPages.supplierAccounts,
+  gasReserve: adminPages.gasReserve,
   supplierProducts: adminPages.supplierProducts,
   supplierOrders: adminPages.supplierOrders,
   orders: adminPages.orders,
@@ -293,7 +300,7 @@ export const adminNavigation = {
   },
   suppliers: {
     title: "供应商",
-    items: [adminPages.supplierAccounts, adminPages.supplierProducts, adminPages.supplierOrders],
+    items: [adminPages.supplierAccounts, adminPages.gasReserve, adminPages.supplierProducts, adminPages.supplierOrders],
   },
   push: {
     title: "推送管理",
