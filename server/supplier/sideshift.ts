@@ -266,7 +266,7 @@ export function matchesSideShiftReloadBinding(
   // SideShift's GET schema omits settleAmount for some waiting fixed shifts.
   // The amount was validated and persisted from the create response; if GET
   // does include it, it must still match exactly.
-  const settleAmountConsistent = shift.settleAmount === undefined || shift.settleAmount === null
+  const settleAmountConsistent = shift.settleAmount === undefined
     ? true
     : actualSettle === expectedSettle;
 
