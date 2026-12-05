@@ -1040,6 +1040,9 @@ export async function submitSideShiftGasTopupDeposit(
   }
   const turnkey = getTurnkeyEvmConfig(runtime, walletAddress);
   if (!isAcknowledged(runtime) || !turnkey) throw new Error("SIDESHIFT_AUTO_TRANSFER_NOT_CONFIGURED");
+  if (String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "") !== "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED") {
+    throw new Error("GAS_TOPUP_SIGNER_PREFLIGHT_ACK_REQUIRED");
+  }
 
   const network = normalizeEvmNetworkName(topup.network);
   const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
