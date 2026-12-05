@@ -26,6 +26,7 @@ export type SideShiftShift = {
   settleCoin: string;
   settleNetwork: string;
   settleAddress: string;
+  refundAddress?: string;
   settleAmount?: string;
   quoteId: string;
   expiresAt: string;
@@ -242,6 +243,7 @@ export type SideShiftReloadBinding = {
   depositNetwork: string;
   depositAssetDecimals: number | null;
   settleAddress: string;
+  refundAddress: string;
   settleAmount: string;
   expiresAt: Date | null;
 };
@@ -283,6 +285,7 @@ export function matchesSideShiftReloadBinding(
     && shift.settleCoin?.toUpperCase() === "USDT"
     && shift.settleNetwork?.toLowerCase() === "tron"
     && shift.settleAddress === expected.settleAddress
+    && shift.refundAddress?.toLowerCase() === expected.refundAddress.toLowerCase()
     && expectedDeposit !== null
     && expectedDeposit > 0n
     && actualDeposit === expectedDeposit
@@ -541,6 +544,7 @@ export async function createSideShiftFixedReload(
     || shift.settleCoin?.toUpperCase() !== "USDT"
     || shift.settleNetwork?.toLowerCase() !== "tron"
     || shift.settleAddress !== input.settleAddress
+    || shift.refundAddress?.toLowerCase() !== config.refundAddress.toLowerCase()
     || shiftDepositUnits === null || shiftDepositUnits !== quoteDepositUnits
     || shiftSettleUnits === null || shiftSettleUnits !== quoteSettleUnits
     || quoteSettleUnits !== parseDecimalUnits(input.settleAmount, 6)
