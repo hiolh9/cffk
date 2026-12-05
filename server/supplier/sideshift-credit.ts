@@ -26,6 +26,7 @@ export function getMooGoldReloadBalanceDeltaDisposition(expectedMyr: number, act
 
 export function isSideShiftCreditManualReviewError(errorCode: string) {
   return errorCode.includes("MANUAL_REVIEW")
+    || errorCode === "SIDESHIFT_MOOGOLD_BALANCE_DELTA_OUTSIDE_EXPECTED_RANGE"
     || errorCode === "SIDESHIFT_ACCOUNTING_EVENT_CONFLICT"
     || errorCode === "SIDESHIFT_SOURCE_ASSET_ACCOUNT_MISMATCH"
     || errorCode === "SIDESHIFT_RELOAD_NOT_FOUND"
