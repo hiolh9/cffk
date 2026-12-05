@@ -1336,6 +1336,35 @@ export async function reconcileSideShiftGasTopupSource(
 }
 
 
+/**
+ * Reads an allow-listed ERC-20 balanceOf(wallet) from the configured EVM RPC.
+ * Contract identity and decimals are checked against the Paymegate chain registry.
+ */
+export async function getEvmErc20Balance(
+  runtime: Record<string, unknown>,
+  network: string,
+  assetSymbol: string,
+  tokenContractAddress: string,
+  walletAddress: string,
+) {
+  if (!isEvmAddress(walletAddress) || !isEvmAddress(tokenContractAddress)) {
+    throw new Error("SIDESHIFT_EVM_TOKEN_BALANCE_INPUT_INVALID");
+  }
+  const normalizedNetwork = normalizeEvmNetworkName(network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === normalizedNetwork);
+  const token = chain?.stablecoins.find((item) =>
+    item.symbol === String(assetSymbol).trim().toUpperCase()
+    && item.contract.toLowerCase() === tokenContractAddress.toLowerCase(),
+  );
+  if (!chain || !token) throw new Error("SIDESHIFT_EVM_TOKEN_BALANCE_ASSET_NOT_ALLOWLISTED");
+  const resolved = await resolveRpc(runtime, normalizedNetwork);
+  const data = `0x70a08231${walletAddress.slice(2).toLowerCase().padStart(64, "0")}`;
+  const raw = parseHexQuantity(await rpc<string>(resolved.rpcUrl, "eth_call", [
+    { to: token.contract, data }, "latest",
+  ]));
+  return formatUnits(raw, token.decimals);
+}
+
 export async function getEvmNativeBalance(
   runtime: Record<string, unknown>,
   network: string,
