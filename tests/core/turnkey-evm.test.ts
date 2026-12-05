@@ -616,6 +616,60 @@ test("Turnkey API key stamps and signs using an isolated ECDSA API key, then ret
 });
 
 
+
+test("Turnkey classifies an explicit HTTP 429 submit rejection separately from unknown signing outcome", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const compressed = ((publicKey[64]! & 1) === 1 ? "03" : "02")
+    + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const config = getTurnkeyEvmConfig({
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: base64UrlToHex(privateJwk.d!),
+    TURNKEY_ORGANIZATION_ID: "org-quota-test",
+    TURNKEY_SIGN_WITH: wallet,
+  }, wallet)!;
+
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    code: 8,
+    message: "Resource exhausted: Signing is disabled because your organization is over its allotted quota.",
+  }), { status: 429, headers: { "content-type": "application/json" } });
+  try {
+    await assert.rejects(
+      signEvmTransactionWithTurnkey(config, "ec808080808080018080"),
+      /TURNKEY_EVM_SUBMIT_REJECTED_TURNKEY_EVM_API_429/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Turnkey classifies a transport failure during initial submit as unknown signing outcome", async () => {
+  const originalFetch = globalThis.fetch;
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  const publicKey = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const privateJwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+  const compressed = ((publicKey[64]! & 1) === 1 ? "03" : "02")
+    + [...publicKey.slice(1, 33)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const config = getTurnkeyEvmConfig({
+    TURNKEY_API_PUBLIC_KEY: compressed,
+    TURNKEY_API_PRIVATE_KEY: base64UrlToHex(privateJwk.d!),
+    TURNKEY_ORGANIZATION_ID: "org-transport-test",
+    TURNKEY_SIGN_WITH: wallet,
+  }, wallet)!;
+
+  globalThis.fetch = async () => { throw new Error("connection reset"); };
+  try {
+    await assert.rejects(
+      signEvmTransactionWithTurnkey(config, "ec808080808080018080"),
+      /TURNKEY_EVM_SUBMIT_OUTCOME_UNKNOWN/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Turnkey Base USDC preflight requests a zero self-transfer signature and never broadcasts", async () => {
   const originalFetch = globalThis.fetch;
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
