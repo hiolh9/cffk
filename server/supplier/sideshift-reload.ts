@@ -7,8 +7,18 @@ import { reconcileSideShiftMooGoldBalanceDelta, reconcileSideShiftMooGoldOnchain
 
 const POLLABLE = ["WAITING_DEPOSIT", "PENDING", "PROCESSING", "REVIEW", "SETTLING", "REFUNDING", "SETTLED_PENDING_CONFIRMATION"] as const;
 
-export function canRetryUnattemptedSideShiftFunding(input: { status: string; walletTransferStatus: string; walletTransferHash: string | null; expiresAt: Date | null }, now = new Date()) {
-  return input.status === "WAITING_DEPOSIT" && input.walletTransferStatus === "MANUAL_REQUIRED" && !input.walletTransferHash && input.expiresAt !== null
+export function canRetryUnattemptedSideShiftFunding(input: {
+  status: string;
+  walletTransferStatus: string;
+  walletTransferHash: string | null;
+  walletTransferAttemptedAt: Date | null;
+  expiresAt: Date | null;
+}, now = new Date()) {
+  return input.status === "WAITING_DEPOSIT"
+    && input.walletTransferStatus === "MANUAL_REQUIRED"
+    && !input.walletTransferHash
+    && input.walletTransferAttemptedAt === null
+    && input.expiresAt !== null
     && input.expiresAt.getTime() > now.getTime() + 30_000;
 }
 
@@ -127,7 +137,13 @@ export async function processPendingSideShiftReloads(
         // Once the restricted signer is enabled, safely retry only this never-attempted
         // state. submitSideShiftEvmDeposit atomically claims MANUAL_REQUIRED and refuses
         // any row with a transaction hash or a prior signing/broadcast attempt.
-        if (canRetryUnattemptedSideShiftFunding({ status, walletTransferStatus: row.walletTransferStatus, walletTransferHash: row.walletTransferHash, expiresAt: row.expiresAt }, now)) {
+        if (canRetryUnattemptedSideShiftFunding({
+          status,
+          walletTransferStatus: row.walletTransferStatus,
+          walletTransferHash: row.walletTransferHash,
+          walletTransferAttemptedAt: row.walletTransferAttemptedAt,
+          expiresAt: row.expiresAt,
+        }, now)) {
           const payoutWallet = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
           const readiness = await canAutoFundSideShift(runtime, payoutWallet);
           if (readiness.enabled) {
