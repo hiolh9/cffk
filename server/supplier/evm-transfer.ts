@@ -3,7 +3,7 @@ import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accoun
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftGasTopup, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftGasReservePolicy, sideShiftGasTopup, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
@@ -668,8 +668,10 @@ export async function submitSideShiftEvmDeposit(
     }
   }
 
-  const maxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
-  if (!Number.isFinite(maxGasMyr) || maxGasMyr <= 0) throw new Error("SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED");
+  const globalGasFeeCap = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  const networkGasFeeCap = Number(gasPolicy.maximumGasFeeMyr ?? 0);
+  const maxGasMyr = Math.min(globalGasFeeCap, networkGasFeeCap);
+  if (!Number.isFinite(maxGasMyr) || maxGasMyr <= 0) throw new Error("GAS_TOPUP_GAS_FEE_POLICY_CAP_REQUIRED");
   const nativeUsd = await binanceNativeUsdPrice(native.marketPair);
   const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
   const maximumGasMyrEstimate = Number(maximumGasWei) / 1e18 * nativeUsd * fx.rate;
@@ -999,6 +1001,11 @@ export async function submitSideShiftGasTopupDeposit(
     throw new Error("GAS_TOPUP_ASSET_METADATA_MISMATCH");
   }
 
+  const [gasPolicy] = await db.select().from(sideShiftGasReservePolicy)
+    .where(eq(sideShiftGasReservePolicy.network, network)).limit(1);
+  if (!gasPolicy?.enabled || gasPolicy.gasAssetSymbol !== chain.nativeAsset.symbol) {
+    throw new Error("GAS_TOPUP_POLICY_DISABLED_OR_MISMATCHED");
+  }
   const configuredRefundAddress = getSideShiftConfig(runtime).refundAddress;
   const assertLiveShift = async () => {
     const shift = await getSideShiftShift(runtime, topup.shiftId!);
