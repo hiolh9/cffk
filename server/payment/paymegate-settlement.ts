@@ -29,7 +29,7 @@ export type EvmChainDefinition = {
   chainId: string;
   rpcUrls: string[];
   minimumConfirmations: number;
-  stablecoins: Array<{ symbol: "USDC" | "USDT"; contract: string; decimals: number }>;
+  stablecoins: Array<{ symbol: "USDC" | "USDT" | "PYUSD"; contract: string; decimals: number }>;
   nativeAsset: { symbol: "ETH" | "BNB" | "POL" | "AVAX"; marketPair: string } | null;
 };
 
@@ -40,6 +40,7 @@ export const PAYMEGATE_EVM_CHAINS: EvmChainDefinition[] = [
     stablecoins: [
       { symbol: "USDC", contract: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", decimals: 6 },
       { symbol: "USDT", contract: "0xdac17f958d2ee523a2206206994597c13d831ec7", decimals: 6 },
+      { symbol: "PYUSD", contract: "0x6c3ea9036406852006290770bedfcaba0e23a0e8", decimals: 6 },
     ],
     nativeAsset: { symbol: "ETH", marketPair: "ETHUSDT" },
   },
@@ -144,7 +145,7 @@ function recipientTopic(walletAddress: string) {
   return `0x${"0".repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
 }
 
-/** Parses only allow-listed USDC/USDT contracts and exact recipient Transfer logs. */
+/** Parses only allow-listed USDC/USDT/PYUSD contracts and exact recipient Transfer logs. */
 export function parseEvmStablecoinTransferReceipt(
   receipt: RpcReceipt,
   walletAddress: string,
