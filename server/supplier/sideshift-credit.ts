@@ -9,6 +9,7 @@ import { createSupplierAdapterFromAccount } from "./providers/factory";
 import { MoogoldAdapter } from "./providers/moogold";
 import { getSideShiftShift } from "./sideshift";
 import { verifyMooGoldTronUsdtSettlement } from "./tron-settlement";
+import { releaseSideShiftSourceAccountLocks } from "./sideshift-source-lock";
 
 /** Reject balance movements that cannot reasonably be attributed to this fixed-quote reload. */
 export function isMooGoldReloadBalanceDeltaAcceptable(expectedMyr: number, actualMyr: number) {
@@ -260,6 +261,9 @@ export async function reconcileSideShiftMooGoldBalanceDelta(
     }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
     await db.update(sideShiftAutoReloadClaim).set({ status: "COMPLETED", updatedAt: now })
       .where(eq(sideShiftAutoReloadClaim.reloadId, reloadId));
+    // Release only after MooGold's actual MYR balance delta and the Supplier
+    // Prepayment ledger event have both been reconciled successfully.
+    await releaseSideShiftSourceAccountLocks(database, "SUPPLIER_RELOAD", reloadId);
     return { status: "COMPLETED" as const, eventId: event.eventId, journalEntryId: event.journalEntryId, creditedMyr: actualMyr };
   } catch (cause) {
     const failureCode = cause instanceof Error ? cause.message.slice(0, 240) : "SIDESHIFT_MOOGOLD_BALANCE_RECONCILIATION_FAILED";
