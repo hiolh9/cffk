@@ -263,6 +263,12 @@ export function matchesSideShiftReloadBinding(
     : parseDecimalUnits(shift.depositAmount, depositDecimals);
   const expectedSettle = parseDecimalUnits(expected.settleAmount, 6);
   const actualSettle = parseDecimalUnits(String(shift.settleAmount ?? ""), 6);
+  // SideShift's GET schema omits settleAmount for some waiting fixed shifts.
+  // The amount was validated and persisted from the create response; if GET
+  // does include it, it must still match exactly.
+  const settleAmountConsistent = shift.settleAmount === undefined || shift.settleAmount === null
+    ? true
+    : actualSettle === expectedSettle;
 
   return Boolean(
     shift.id === expected.shiftId
@@ -282,7 +288,7 @@ export function matchesSideShiftReloadBinding(
     && actualDeposit === expectedDeposit
     && expectedSettle !== null
     && expectedSettle > 0n
-    && actualSettle === expectedSettle
+    && settleAmountConsistent
     && Number.isFinite(liveExpiry)
     && Number.isFinite(expectedExpiry)
     && liveExpiry === expectedExpiry
