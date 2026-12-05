@@ -600,7 +600,7 @@ export async function createSideShiftFixedGasTopup(
 ) {
   const config = getSideShiftConfig(runtime);
   if (!EVM_ADDRESS.test(input.walletAddress)) throw new Error("SIDESHIFT_GAS_WALLET_ADDRESS_INVALID");
-  if (!/^[A-Z0-9_-]{3,80}$/.test(input.externalId)) throw new Error("SIDESHIFT_GAS_EXTERNAL_ID_INVALID");
+  if (!/^[A-Za-z0-9_-]{3,80}$/.test(input.externalId)) throw new Error("SIDESHIFT_GAS_EXTERNAL_ID_INVALID");
 
   const normalizedSource = normalizeSideShiftSource(input.source);
   const gasNetwork = NETWORK_ALIASES[input.gasNetwork.trim().toUpperCase()] ?? input.gasNetwork.trim().toLowerCase();
