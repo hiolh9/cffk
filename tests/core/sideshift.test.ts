@@ -47,6 +47,7 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
       type: "fixed",
       quoteId: "quote-123",
       externalId: "SSR-test-1",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDC",
       depositNetwork: "base",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -146,6 +147,7 @@ test("SideShift ranks stablecoin and native coin routes by estimated USD value, 
       type: "fixed",
       quoteId: "quote-usdc",
       externalId: "SSR-cross-asset-rank",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDC",
       depositNetwork: "base",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -365,6 +367,7 @@ test("SideShift automatically chooses the cheapest funded fixed EVM route", asyn
       status: "waiting",
       quoteId: "quote-ethereum-best",
       externalId: "SSR-auto-select-1",
+      refundAddress: runtime.SIDESHIFT_REFUND_ADDRESS,
       depositCoin: "USDT",
       depositNetwork: "ethereum",
       depositAddress: "0x2222222222222222222222222222222222222222",
@@ -428,6 +431,7 @@ test("SideShift live shift is bound to the exact reload, quote, dynamic recipien
     depositNetwork: "base",
     depositAssetDecimals: 6,
     settleAddress: "T1111111111111111111111111111111111",
+    refundAddress: "0x1111111111111111111111111111111111111111",
     settleAmount: "10.00",
     expiresAt: expiry,
   };
@@ -443,6 +447,7 @@ test("SideShift live shift is bound to the exact reload, quote, dynamic recipien
     settleCoin: "USDT",
     settleNetwork: "tron",
     settleAddress: expected.settleAddress,
+    refundAddress: expected.refundAddress,
     settleAmount: "10.000000",
     quoteId: expected.quoteId,
     expiresAt: expiry.toISOString(),
@@ -454,6 +459,7 @@ test("SideShift live shift is bound to the exact reload, quote, dynamic recipien
   assert.equal(matchesSideShiftReloadBinding({ ...live, id: "shift-other-1234" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, quoteId: "quote-other" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, externalId: "SSR-other" }, expected, now), false);
+  assert.equal(matchesSideShiftReloadBinding({ ...live, refundAddress: "0x3333333333333333333333333333333333333333" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, depositAddress: "0x3333333333333333333333333333333333333333" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, depositAmount: "12.340001" }, expected, now), false);
   assert.equal(matchesSideShiftReloadBinding({ ...live, settleAmount: "10.01" }, expected, now), false);
