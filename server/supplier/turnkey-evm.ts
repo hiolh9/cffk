@@ -161,8 +161,31 @@ async function turnkeyRequest<T>(
     });
     const text = await response.text();
     let result: unknown;
-    try { result = JSON.parse(text); } catch { throw new Error("TURNKEY_EVM_INVALID_RESPONSE"); }
-    if (!response.ok) throw new Error(`TURNKEY_EVM_API_${response.status}`);
+    try {
+      result = JSON.parse(text);
+    } catch {
+      if (!response.ok) throw new Error(`TURNKEY_EVM_API_${response.status}_NON_JSON_RESPONSE`);
+      throw new Error("TURNKEY_EVM_INVALID_RESPONSE");
+    }
+    if (!response.ok) {
+      const record = result && typeof result === "object" ? result as Record<string, unknown> : {};
+      const nested = record.error && typeof record.error === "object"
+        ? record.error as Record<string, unknown>
+        : {};
+      const rawCode = record.code ?? record.errorCode ?? nested.code ?? nested.errorCode;
+      const rawMessage = record.message ?? nested.message ?? (typeof record.error === "string" ? record.error : "");
+      const safe = (value: unknown, max: number) => String(value ?? "")
+        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, "[url]")
+        .replace(/\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b/g, "[ip]")
+        .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
+        .replace(/[\\r\\n\\t]+/g, " ")
+        .replace(/[^a-zA-Z0-9 _.:/()\\-]/g, "")
+        .slice(0, max);
+      const code = safe(rawCode, 80);
+      const message = safe(rawMessage, 160);
+      const detail = [code, message].filter(Boolean).join("_");
+      throw new Error(`TURNKEY_EVM_API_${response.status}${detail ? `_${detail}` : ""}`);
+    }
     return result as T;
   } finally {
     clearTimeout(timeout);
