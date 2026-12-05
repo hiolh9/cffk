@@ -3,10 +3,11 @@ import { createDigitalAssetEvent, listDigitalAssetLedger } from "@/server/accoun
 import { acctDigitalAssetEvent } from "@/database/drizzle/schema-digital-assets";
 import { createDrizzleDb } from "@/database/drizzle";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
-import { sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
+import { sideShiftGasTopup, sideShiftSupplierReload } from "@/database/drizzle/schema-sideshift";
 import { BASE_USDC_CONTRACT, hasSufficientEvmConfirmations, historicalNativeUsdPrice, PAYMEGATE_EVM_CHAINS } from "@/server/payment/paymegate-settlement";
 import { resolveTransactionFxRate } from "@/server/accounting/fx";
 import { getSideShiftConfig, getSideShiftShift, matchesSideShiftReloadBinding } from "./sideshift";
+import { transitionGasTopup } from "./gas-topup-lifecycle";
 import { assertSignedEip155TransactionMatchesUnsigned, encodeErc20TransferCalldata, encodeUnsignedEip155Transaction, getTurnkeyEvmConfig, signEvmTransactionWithTurnkey } from "./turnkey-evm";
 
 type RpcReceipt = {
@@ -953,4 +954,169 @@ export async function reconcileSideShiftEvmWalletTransfer(
     updatedAt: now,
   }).where(eq(sideShiftSupplierReload.reloadId, reloadId));
   return { status: "CONFIRMED" as const, feeQuantity, feeAsset: native.symbol };
+}
+
+
+/**
+ * Signs and broadcasts the ERC-20 source deposit for a previously persisted
+ * native-gas SideShift. Unknown signer or broadcast outcomes are paused and
+ * must be reconciled manually; this function never retries them.
+ */
+export async function submitSideShiftGasTopupDeposit(
+  database: D1Database,
+  runtime: Record<string, unknown>,
+  topupId: string,
+  now = new Date(),
+) {
+  const db = createDrizzleDb(database);
+  const [topup] = await db.select().from(sideShiftGasTopup)
+    .where(eq(sideShiftGasTopup.topupId, topupId)).limit(1);
+  if (!topup || topup.status !== "QUOTED" || !topup.shiftId || !topup.quoteId
+    || !topup.depositAddress || !topup.depositAmount || !topup.quoteExpiresAt) {
+    throw new Error("GAS_TOPUP_NOT_READY_FOR_SIGNING");
+  }
+  if (topup.quoteExpiresAt.getTime() <= now.getTime() + 30_000) {
+    await transitionGasTopup(database, topupId, "EXPIRED", { failureCode: "GAS_TOPUP_QUOTE_EXPIRED" }, now);
+    throw new Error("GAS_TOPUP_QUOTE_EXPIRED");
+  }
+  const walletAddress = String(runtime.PAYMEGATE_EVM_PAYOUT_ADDRESS ?? runtime.SIDESHIFT_REFUND_ADDRESS ?? "").trim();
+  if (!isEvmAddress(walletAddress) || walletAddress.toLowerCase() !== topup.walletAddress.toLowerCase()) {
+    throw new Error("GAS_TOPUP_WALLET_MISMATCH");
+  }
+  const turnkey = getTurnkeyEvmConfig(runtime, walletAddress);
+  if (!isAcknowledged(runtime) || !turnkey) throw new Error("SIDESHIFT_AUTO_TRANSFER_NOT_CONFIGURED");
+
+  const network = normalizeEvmNetworkName(topup.network);
+  const chain = PAYMEGATE_EVM_CHAINS.find((item) => item.network === network);
+  const token = chain?.stablecoins.find((item) =>
+    item.symbol === topup.sourceAssetSymbol
+    && item.contract.toLowerCase() === topup.sourceTokenContractAddress.toLowerCase(),
+  );
+  if (!chain?.nativeAsset || !token || !isTurnkeyEvmAssetAllowed(runtime, network, token.symbol, token.contract)) {
+    throw new Error("GAS_TOPUP_SOURCE_ASSET_NOT_ALLOWLISTED");
+  }
+  if (topup.gasAssetSymbol !== chain.nativeAsset.symbol || topup.sourceDecimals !== token.decimals) {
+    throw new Error("GAS_TOPUP_ASSET_METADATA_MISMATCH");
+  }
+
+  const configuredRefundAddress = getSideShiftConfig(runtime).refundAddress;
+  const assertLiveShift = async () => {
+    const shift = await getSideShiftShift(runtime, topup.shiftId!);
+    const depositAmount = decimalUnits(String(topup.depositAmount), token.decimals);
+    const settleAmount = decimalUnits(String(topup.expectedGasAmount), 18);
+    const shiftDepositAmount = decimalUnits(String(shift.depositAmount), token.decimals);
+    const shiftSettleAmount = decimalUnits(String(shift.settleAmount ?? ""), 18);
+    if (shift.id !== topup.shiftId || shift.type !== "fixed" || shift.status !== "waiting"
+      || shift.quoteId !== topup.quoteId
+      || shift.depositCoin?.toUpperCase() !== token.symbol
+      || normalizeEvmNetworkName(shift.depositNetwork) !== network
+      || shift.depositAddress?.toLowerCase() !== topup.depositAddress!.toLowerCase()
+      || shiftDepositAmount === null || shiftDepositAmount !== depositAmount
+      || shift.settleCoin?.toUpperCase() !== chain.nativeAsset!.symbol
+      || normalizeEvmNetworkName(shift.settleNetwork) !== network
+      || shift.settleAddress?.toLowerCase() !== walletAddress.toLowerCase()
+      || shift.refundAddress?.toLowerCase() !== configuredRefundAddress.toLowerCase()
+      || shiftSettleAmount === null || shiftSettleAmount !== settleAmount
+      || new Date(shift.expiresAt).getTime() <= Date.now() + 30_000) {
+      throw new Error("GAS_TOPUP_LIVE_SHIFT_BINDING_MISMATCH");
+    }
+    return shift;
+  };
+  await assertLiveShift();
+
+  const [sourceAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, topup.sourceAccountId),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!sourceAccount || sourceAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()
+    || sourceAccount.assetSymbol?.toUpperCase() !== token.symbol
+    || sourceAccount.network.toUpperCase() !== network
+    || sourceAccount.tokenContractAddress?.toLowerCase() !== token.contract.toLowerCase()) {
+    throw new Error("GAS_TOPUP_SOURCE_ACCOUNT_MISMATCH");
+  }
+  const [gasAccount] = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountId, topup.gasAccountId),
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
+    eq(acctAccount.isActive, true),
+  )).limit(1);
+  if (!gasAccount || gasAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()
+    || gasAccount.assetSymbol?.toUpperCase() !== chain.nativeAsset.symbol
+    || gasAccount.network.toUpperCase() !== network) {
+    throw new Error("GAS_TOPUP_GAS_ACCOUNT_MISMATCH");
+  }
+
+  const ledger = await listDigitalAssetLedger(database);
+  const sourceLedger = ledger.accounts.find((item) => item.accountId === sourceAccount.accountId);
+  const gasLedger = ledger.accounts.find((item) => item.accountId === gasAccount.accountId);
+  const amount = decimalUnits(String(topup.depositAmount), token.decimals);
+  const sourceAvailable = decimalUnits(sourceLedger?.balanceQuantity ?? "0", token.decimals);
+  if (amount === null || amount <= 0n || sourceAvailable === null || sourceAvailable < amount) {
+    throw new Error("GAS_TOPUP_SOURCE_LEDGER_BALANCE_INSUFFICIENT");
+  }
+
+  const { rpcUrl } = await resolveRpc(runtime, network);
+  const nonce = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getTransactionCount", [walletAddress, "pending"]));
+  const gasPrice = parseHexQuantity(await rpc<string>(rpcUrl, "eth_gasPrice", []));
+  const calldata = encodeErc20TransferCalldata(topup.depositAddress, amount);
+  const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
+    from: walletAddress, to: token.contract, value: "0x0", data: calldata,
+  }]));
+  if (estimate <= 0n || estimate > 200_000n || gasPrice <= 0n) {
+    throw new Error("GAS_TOPUP_GAS_ESTIMATE_INVALID");
+  }
+  const gasLimit = (estimate * 125n + 99n) / 100n;
+  const maximumGasWei = gasLimit * gasPrice;
+  const nativeBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getBalance", [walletAddress, "pending"]));
+  const gasLedgerUnits = decimalUnits(gasLedger?.balanceQuantity ?? "0", 18);
+  const reserve = getConfiguredEvmGasReserveUnits(runtime, network);
+  if (gasLedgerUnits === null || gasLedgerUnits < maximumGasWei + reserve
+    || nativeBalance < maximumGasWei + reserve) {
+    throw new Error("SIDESHIFT_GAS_BALANCE_OR_LEDGER_INSUFFICIENT");
+  }
+  const maxGasMyr = Number(runtime.SIDESHIFT_AUTO_MAX_GAS_FEE_MYR ?? 0);
+  if (!Number.isFinite(maxGasMyr) || maxGasMyr <= 0) throw new Error("SIDESHIFT_AUTO_MAX_GAS_FEE_MYR_REQUIRED");
+  const nativeUsd = await binanceNativeUsdPrice(chain.nativeAsset.marketPair);
+  const fx = await resolveTransactionFxRate(database, "USD", now.getTime());
+  const estimatedGasMyr = Number(maximumGasWei) / 1e18 * nativeUsd * fx.rate;
+  if (!Number.isFinite(estimatedGasMyr) || estimatedGasMyr > maxGasMyr) {
+    throw new Error("SIDESHIFT_GAS_FEE_LIMIT_EXCEEDED");
+  }
+
+  const unsigned = encodeUnsignedEip155Transaction({
+    nonce, gasPrice, gasLimit, to: token.contract, value: 0n, data: calldata,
+    chainId: BigInt(chain.chainId),
+  });
+  await transitionGasTopup(database, topupId, "SIGNING", {}, now);
+  let broadcastStarted = false;
+  try {
+    const signed = await signEvmTransactionWithTurnkey(turnkey, unsigned);
+    assertSignedEip155TransactionMatchesUnsigned(unsigned, signed, BigInt(chain.chainId));
+    await assertLiveShift();
+    broadcastStarted = true;
+    const txHash = await rpc<string>(rpcUrl, "eth_sendRawTransaction", [signed]);
+    if (!isHex(txHash, 32)) throw new Error("GAS_TOPUP_BROADCAST_HASH_INVALID");
+    await transitionGasTopup(database, topupId, "BROADCAST", {
+      sourceTxHash: txHash,
+      sourceTxNonce: nonce.toString(),
+    }, new Date());
+    return { status: "BROADCAST" as const, topupId, txHash, network, sourceAsset: token.symbol, amount: topup.depositAmount };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "GAS_TOPUP_SIGN_OR_BROADCAST_UNKNOWN";
+    try {
+      await transitionGasTopup(database, topupId, "PAUSED_MANUAL_REVIEW", {
+        failureCode: message.slice(0, 200),
+        operatorNote: broadcastStarted
+          ? "Broadcast response may be ambiguous. Check chain transaction and Turnkey activity before any retry."
+          : "Signing or pre-broadcast outcome is uncertain. Check Turnkey activity before any retry.",
+      }, new Date());
+    } catch {
+      // Preserve original error; a non-terminal SIGNING row still blocks future refills.
+    }
+    throw error;
+  }
 }
