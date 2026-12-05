@@ -664,11 +664,13 @@ export async function createSideShiftFixedGasTopup(
   const quoteGasUnits = parseDecimalUnits(quote.settleAmount, route.gasDecimals);
   const requestedGasUnits = parseDecimalUnits(input.gasAmount, route.gasDecimals);
   const expiresAt = new Date(quote.expiresAt);
-  if (!quote.id || quoteDepositUnits === null || quoteDepositUnits <= 0n
+  if (!quote.id || quote.depositCoin?.toUpperCase() !== normalizedSource.asset
+    || quote.settleCoin?.toUpperCase() !== expectedGasAsset
+    || quote.depositNetwork?.toLowerCase() !== gasNetwork
+    || quote.settleNetwork?.toLowerCase() !== gasNetwork
+    || quoteDepositUnits === null || quoteDepositUnits <= 0n
     || quoteGasUnits === null || quoteGasUnits <= 0n || quoteGasUnits !== requestedGasUnits
-    || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now() + 30_000
-    || (quote.depositNetwork && quote.depositNetwork.toLowerCase() !== gasNetwork)
-    || (quote.settleNetwork && quote.settleNetwork.toLowerCase() !== gasNetwork)) {
+    || !Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now() + 30_000) {
     throw new Error("SIDESHIFT_GAS_QUOTE_INVALID");
   }
   if (input.source.maxDepositAmount !== undefined) {
