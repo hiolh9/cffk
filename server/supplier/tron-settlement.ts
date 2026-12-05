@@ -80,7 +80,7 @@ export async function verifyMooGoldTronUsdtSettlement(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   try {
-    const response = await fetch(url, { headers, redirect: "error", signal: controller.signal });
+    const response = await fetch(url, { headers, redirect: "follow", signal: controller.signal });
     if (response.status === 429) throw new Error("SIDESHIFT_TRONGRID_RATE_LIMITED");
     if (!response.ok) throw new Error(`SIDESHIFT_TRONGRID_HTTP_${response.status}`);
     const payload = await response.json() as { success?: unknown; data?: unknown };

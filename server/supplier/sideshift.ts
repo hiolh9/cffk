@@ -190,7 +190,7 @@ async function request<T>(
       method,
       headers,
       ...(body ? { body } : {}),
-      redirect: "error",
+      redirect: "follow",
       signal: controller.signal,
     });
     text = await response.text();
@@ -330,7 +330,7 @@ async function sourceAssetUsdPrice(
       try {
         const response = await fetch(url, {
           headers: { accept: "application/json" },
-          redirect: "error",
+          redirect: "follow",
           signal: controller.signal,
         });
         if (!response.ok) throw new Error("SIDESHIFT_SOURCE_ASSET_PRICE_UNAVAILABLE");
