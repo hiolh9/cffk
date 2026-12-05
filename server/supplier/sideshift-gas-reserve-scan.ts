@@ -11,6 +11,10 @@ import {
   getTurnkeyEvmAutomationAssets,
 } from "./evm-transfer";
 import { planGasReserveTopup } from "./gas-reserve-policy";
+import { createGasTopupIntent, attachGasTopupQuote, transitionGasTopup } from "./gas-topup-lifecycle";
+import { createSideShiftFixedGasTopup } from "./sideshift";
+import { canAutoFundSideShift } from "./evm-transfer";
+import { isPublicIpAddress } from "./sideshift-auto-reload-policy";
 
 const ACTIVE_TOPUP_STATUSES = [
   "PLANNED", "QUOTED", "SIGNING", "BROADCAST", "SOURCE_CONFIRMED",
@@ -53,9 +57,10 @@ async function getNativeUsdPrice(marketPair: string) {
 }
 
 /**
- * Read-only five-minute scanner. It never creates a SideShift quote/shift and
- * never signs. A later task creator must re-read every balance immediately
- * before persisting a funded quote.
+ * Five-minute gas reserve scanner. It is read-only by default. Creating a
+ * funded quote requires three independent opt-ins: global transfer enabled,
+ * gas auto-create enabled, and explicit acknowledgement that all relevant
+ * Turnkey signer preflights passed. This module never signs or broadcasts.
  */
 export async function scanSideShiftGasReserveDeficits(
   database: D1Database,
@@ -74,6 +79,14 @@ export async function scanSideShiftGasReserveDeficits(
     throw new Error("SIDESHIFT_GAS_SCAN_WALLET_INVALID");
   }
   const assets = getTurnkeyEvmAutomationAssets(runtime);
+  const userIp = String(runtime.SIDESHIFT_AUTOMATION_USER_IP ?? "").trim();
+  const autoCreateRequested = runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED === true
+    || String(runtime.SIDESHIFT_GAS_AUTO_CREATE_ENABLED ?? "").trim().toLowerCase() === "true";
+  const signerPreflightAcknowledged = String(runtime.SIDESHIFT_GAS_SIGNER_PREFLIGHT_ACK ?? "")
+    === "TURNKEY_ALL_NETWORK_SIGNER_PREFLIGHT_PASSED";
+  const signerReadiness = autoCreateRequested && signerPreflightAcknowledged && isPublicIpAddress(userIp)
+    ? await canAutoFundSideShift(runtime, walletAddress)
+    : { enabled: false, reason: "GAS_AUTO_CREATE_OR_SIGNER_PREFLIGHT_NOT_ACKNOWLEDGED" };
   const [ledger, accounts] = await Promise.all([
     listDigitalAssetLedger(database),
     db.select().from(acctAccount).where(and(
@@ -120,9 +133,10 @@ export async function scanSideShiftGasReserveDeficits(
           .bind(gasAccount.accountId).first(),
       ]);
       const active = topups.some((row) => (ACTIVE_TOPUP_STATUSES as readonly string[]).includes(row.status));
-      const lastCompleted = topups.find((row) => row.status === "COMPLETED" && row.completedAt);
-      const cooldownActive = Boolean(lastCompleted
-        && lastCompleted.completedAt!.getTime() + policy.cooldownMinutes * 60_000 > now.getTime());
+      const lastTerminal = topups.find((row) => ["COMPLETED", "FAILED", "EXPIRED"].includes(row.status));
+      const lastTerminalAt = lastTerminal?.completedAt ?? lastTerminal?.updatedAt;
+      const cooldownActive = Boolean(lastTerminalAt
+        && lastTerminalAt.getTime() + policy.cooldownMinutes * 60_000 > now.getTime());
       const dailySpentMinor = topups
         .filter((row) => row.createdAt.getTime() >= dailyStart.getTime()
           && !["FAILED", "EXPIRED"].includes(row.status))
@@ -188,6 +202,68 @@ export async function scanSideShiftGasReserveDeficits(
         const priority = (symbol: unknown) => symbol === "USDC" ? 0 : symbol === "USDT" ? 1 : 2;
         return priority(a.assetSymbol) - priority(b.assetSymbol);
       });
+      let createdTopupId: string | null = null;
+      if (plan.eligible && sourceCandidates.length && autoCreateRequested
+        && signerPreflightAcknowledged && signerReadiness.enabled && isPublicIpAddress(userIp)) {
+        const selected = sourceCandidates[0]!;
+        const topupIntent = await createGasTopupIntent(database, {
+          idempotencyKey: `GAS:${network}:${Math.floor(now.getTime() / 300_000)}`,
+          network,
+          gasAssetSymbol: chain.nativeAsset.symbol,
+          gasAccountId: gasAccount.accountId,
+          walletAddress,
+          sourceAssetSymbol: String(selected.assetSymbol),
+          sourceTokenContractAddress: String(selected.tokenContractAddress),
+          sourceAccountId: String(selected.accountId),
+          expectedGasAmount: plan.topupQuantity,
+          maximumSourceCostMyrMinor: policy.maxTopupMyrMinor,
+        }, now);
+        if (topupIntent.created) {
+          try {
+            const fixed = await createSideShiftFixedGasTopup(runtime, {
+              source: {
+                accountId: String(selected.accountId),
+                assetSymbol: String(selected.assetSymbol),
+                network,
+                tokenContractAddress: String(selected.tokenContractAddress),
+                maxDepositAmount: String(selected.availableBalance),
+                expectedDecimals: Number(selected.decimals),
+              },
+              gasNetwork: network,
+              gasAssetSymbol: chain.nativeAsset.symbol,
+              gasAmount: plan.topupQuantity,
+              walletAddress,
+              userIp,
+              externalId: `GAS${topupIntent.row.topupId.replace(/-/g, "")}`,
+            });
+            const quotedSourceCostMyrMinor = Math.ceil(Number(fixed.quote.depositAmount) * fx.rate * 100 * 1.02);
+            if (!Number.isSafeInteger(quotedSourceCostMyrMinor) || quotedSourceCostMyrMinor <= 0) {
+              throw new Error("GAS_TOPUP_QUOTED_SOURCE_COST_INVALID");
+            }
+            await attachGasTopupQuote(database, topupIntent.row.topupId, {
+              quoteId: fixed.quote.id,
+              quoteExpiresAt: new Date(fixed.quote.expiresAt),
+              shiftId: fixed.shift.id,
+              depositAddress: fixed.shift.depositAddress,
+              depositAmount: fixed.quote.depositAmount,
+              sourceDecimals: fixed.route.sourceDecimals,
+              quotedSourceCostMyrMinor,
+              destinationBalanceBefore: onChainBalance,
+            }, now);
+            createdTopupId = topupIntent.row.topupId;
+          } catch (cause) {
+            const [latest] = await db.select().from(sideShiftGasTopup)
+              .where(eq(sideShiftGasTopup.topupId, topupIntent.row.topupId)).limit(1);
+            if (latest && ["PLANNED", "QUOTED"].includes(latest.status)) {
+              await transitionGasTopup(database, latest.topupId, "PAUSED_MANUAL_REVIEW", {
+                failureCode: "GAS_TOPUP_QUOTE_CREATION_REQUIRES_REVIEW",
+                operatorNote: "Quote/shift creation or persistence did not complete cleanly. Do not retry automatically; inspect SideShift using the persisted top-up ID before releasing this network lock.",
+              }, now);
+            }
+            throw cause;
+          }
+        }
+      }
       if (plan.eligible && sourceCandidates.length) eligible += 1;
       else if (plan.eligible) skipped += 1;
       networks.push({
@@ -204,7 +280,9 @@ export async function scanSideShiftGasReserveDeficits(
         gasAccountLocked: Boolean(gasAccountLock),
         plan,
         sourceCandidates,
-        status: plan.eligible && sourceCandidates.length ? "DEFICIT_WITH_FUNDED_SOURCE" : plan.eligible ? "DEFICIT_NO_FUNDED_SOURCE" : "NO_TOPUP_REQUIRED",
+        createdTopupId,
+        autoCreateEnabled: autoCreateRequested && signerPreflightAcknowledged && signerReadiness.enabled,
+        status: createdTopupId ? "TOPUP_QUOTED" : plan.eligible && sourceCandidates.length ? "DEFICIT_WITH_FUNDED_SOURCE" : plan.eligible ? "DEFICIT_NO_FUNDED_SOURCE" : "NO_TOPUP_REQUIRED",
       });
     } catch (cause) {
       errors += 1;
