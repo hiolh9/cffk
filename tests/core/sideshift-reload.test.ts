@@ -11,12 +11,14 @@ test("SideShift retries only an unattempted MANUAL_REQUIRED transfer while the f
     status: "WAITING_DEPOSIT",
     walletTransferStatus: "MANUAL_REQUIRED",
     walletTransferHash: null,
+    walletTransferAttemptedAt: null,
     expiresAt: new Date(now.getTime() + 60_000),
   }, now), true);
   assert.equal(canRetryUnattemptedSideShiftFunding({
     status: "WAITING_DEPOSIT",
     walletTransferStatus: "MANUAL_REQUIRED",
     walletTransferHash: null,
+    walletTransferAttemptedAt: null,
     expiresAt: null,
   }, now), false);
 });
@@ -26,6 +28,7 @@ test("SideShift never auto-retries a transfer that may already have been signed,
     status: "WAITING_DEPOSIT",
     walletTransferStatus: "MANUAL_REQUIRED",
     walletTransferHash: null,
+    walletTransferAttemptedAt: null,
     expiresAt: new Date(now.getTime() + 60_000),
   };
   assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, walletTransferStatus: "BROADCAST_UNKNOWN" }, now), false);
@@ -36,6 +39,23 @@ test("SideShift never auto-retries a transfer that may already have been signed,
   assert.equal(canRetryUnattemptedSideShiftFunding({ ...base, expiresAt: new Date(now.getTime() - 1) }, now), false);
 });
 
+
+
+test("SideShift never auto-retries MANUAL_REQUIRED after a Turnkey signing attempt", () => {
+  const attempted = {
+    status: "WAITING_DEPOSIT",
+    walletTransferStatus: "MANUAL_REQUIRED",
+    walletTransferHash: null,
+    walletTransferAttemptedAt: new Date(now.getTime() - 60_000),
+    expiresAt: new Date(now.getTime() + 60_000),
+  };
+  assert.equal(canRetryUnattemptedSideShiftFunding(attempted, now), false);
+  assert.equal(canRetryUnattemptedSideShiftFunding({
+    ...attempted,
+    walletTransferStatus: "REJECTED",
+    walletTransferAttemptedAt: null,
+  }, now), false);
+});
 
 test("MooGold automatic credit reconciliation accepts only a positive delta within a conservative quote tolerance", () => {
   assert.equal(isMooGoldReloadBalanceDeltaAcceptable(400, 398), true);
