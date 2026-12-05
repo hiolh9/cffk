@@ -26,13 +26,13 @@ export function errorCode(cause: unknown) {
     // Provider errors may append a human-readable (mixed-case) explanation to
     // a stable machine code, e.g. TURNKEY_EVM_API_403_7_You dont have...
     // Preserve only known integration prefixes and strip unsafe characters.
-    const providerError = cause.message.match(/^(TURNKEY_EVM_API_\\d{3}|SIDESHIFT_EVM_RPC_[A-Z0-9_:-]+|TURNKEY_PREFLIGHT_[A-Z0-9_:-]+|TURNKEY_EVM_[A-Z0-9_:-]+|PAYMEGATE_EVM_[A-Z0-9_:-]+)/);
+    const providerError = cause.message.match(/^(TURNKEY_EVM_API_\d{3}|SIDESHIFT_EVM_RPC_[A-Z0-9_:-]+|TURNKEY_PREFLIGHT_[A-Z0-9_:-]+|TURNKEY_EVM_[A-Z0-9_:-]+|PAYMEGATE_EVM_[A-Z0-9_:-]+)/);
     if (providerError) {
       return cause.message
-        .replace(/https?:\\/\\/[^\\s"'<>]+/gi, "[url]")
+        .replace(/https?:\/\/[^\s"'<>]+/gi, "[url]")
         .replace(/0x[0-9a-f]{40,}/gi, "[hex]")
-        .replace(/[\\r\\n\\t]+/g, " ")
-        .replace(/[^a-zA-Z0-9 _.:/()\\-]/g, "")
+        .replace(/[\r\n\t]+/g, " ")
+        .replace(/[^a-zA-Z0-9 _.:/()\-]/g, "")
         .slice(0, 180);
     }
   }
