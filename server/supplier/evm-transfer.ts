@@ -514,6 +514,35 @@ export function classifySideShiftWalletTransferFailure(message: string, broadcas
   return "FAILED";
 }
 
+
+/** Prevents supplier reloads and gas conversions from spending the same stablecoin lot concurrently. */
+export async function assertNoConflictingSideShiftSourceTransfers(
+  database: D1Database,
+  sourceAccountId: string,
+  currentGasTopupId?: string,
+) {
+  const db = createDrizzleDb(database);
+  const reloads = await db.select({
+    reloadId: sideShiftSupplierReload.reloadId,
+    status: sideShiftSupplierReload.status,
+  }).from(sideShiftSupplierReload)
+    .where(eq(sideShiftSupplierReload.depositAssetAccountId, sourceAccountId));
+  const terminalReloadStatuses = new Set(["COMPLETED", "FAILED", "REFUNDED", "EXPIRED", "CANCELLED", "REJECTED"]);
+  if (reloads.some((row) => !terminalReloadStatuses.has(String(row.status).toUpperCase()))) {
+    throw new Error("SIDESHIFT_SOURCE_ACCOUNT_HAS_ACTIVE_SUPPLIER_RELOAD");
+  }
+  const gasTopups = await db.select({
+    topupId: sideShiftGasTopup.topupId,
+    status: sideShiftGasTopup.status,
+  }).from(sideShiftGasTopup)
+    .where(eq(sideShiftGasTopup.sourceAccountId, sourceAccountId));
+  const terminalGasStatuses = new Set(["COMPLETED", "FAILED", "EXPIRED"]);
+  if (gasTopups.some((row) => row.topupId !== currentGasTopupId
+    && !terminalGasStatuses.has(String(row.status).toUpperCase()))) {
+    throw new Error("SIDESHIFT_SOURCE_ACCOUNT_HAS_ACTIVE_GAS_TOPUP");
+  }
+}
+
 /**
  * Send an allow-listed EVM stablecoin or native-coin transfer from the Paymegate
  * wallet to the exact unique SideShift fixed-shift deposit address.
@@ -528,6 +557,7 @@ export async function submitSideShiftEvmDeposit(
   const [reload] = await db.select().from(sideShiftSupplierReload)
     .where(eq(sideShiftSupplierReload.reloadId, reloadId)).limit(1);
   if (!reload || !reload.shiftId || !reload.depositAssetAccountId) throw new Error("SIDESHIFT_RELOAD_NOT_FOUND");
+  await assertNoConflictingSideShiftSourceTransfers(database, reload.depositAssetAccountId);
   if (reload.walletTransferHash || ["BROADCAST", "CONFIRMED", "BROADCAST_UNKNOWN", "SIGNING", "REJECTED"].includes(reload.walletTransferStatus)) {
     throw new Error("SIDESHIFT_WALLET_TRANSFER_ALREADY_ATTEMPTED");
   }
@@ -977,6 +1007,7 @@ export async function submitSideShiftGasTopupDeposit(
     || !topup.depositAddress || !topup.depositAmount || !topup.quoteExpiresAt) {
     throw new Error("GAS_TOPUP_NOT_READY_FOR_SIGNING");
   }
+  await assertNoConflictingSideShiftSourceTransfers(database, topup.sourceAccountId, topupId);
   if (topup.quoteExpiresAt.getTime() <= now.getTime() + 30_000) {
     await transitionGasTopup(database, topupId, "EXPIRED", { failureCode: "GAS_TOPUP_QUOTE_EXPIRED" }, now);
     throw new Error("GAS_TOPUP_QUOTE_EXPIRED");
