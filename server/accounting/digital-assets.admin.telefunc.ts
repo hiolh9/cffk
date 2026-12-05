@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { telefuncAction } from "@/server/telefunc-action";
 import { acctAccount } from "@/database/drizzle/schema-settlement";
 import { getTurnkeyEvmAutomationAssets, getTurnkeyEvmNativeAutomationAssets } from "@/server/supplier/evm-transfer";
@@ -166,13 +167,11 @@ export const onProvisionTurnkeyEvmAutomationAccounts = telefuncAction(async () =
 
   const stableAssets = getTurnkeyEvmAutomationAssets(runtime);
   const nativeAssets = getTurnkeyEvmNativeAutomationAssets(runtime);
-  const [existingAccounts] = await Promise.all([
-    db.select().from(acctAccount).where(and(
-      eq(acctAccount.accountType, "DIGITAL_ASSET"),
-      eq(acctAccount.providerKey, "PAYMEGATE"),
-      eq(acctAccount.custodianKey, "TURNKEY"),
-    )),
-  ]);
+  const existingAccounts = await db.select().from(acctAccount).where(and(
+    eq(acctAccount.accountType, "DIGITAL_ASSET"),
+    eq(acctAccount.providerKey, "PAYMEGATE"),
+    eq(acctAccount.custodianKey, "TURNKEY"),
+  ));
   const created: Array<{ accountId: string; network: string; assetSymbol: string }> = [];
   const skipped: Array<{ accountId: string; network: string; assetSymbol: string }> = [];
   const now = new Date();
