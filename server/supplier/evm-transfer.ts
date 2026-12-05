@@ -1017,7 +1017,9 @@ export async function submitSideShiftGasTopupDeposit(
       || shift.settleAddress?.toLowerCase() !== walletAddress.toLowerCase()
       || shift.refundAddress?.toLowerCase() !== configuredRefundAddress.toLowerCase()
       || shiftSettleAmount === null || shiftSettleAmount !== settleAmount
-      || new Date(shift.expiresAt).getTime() <= Date.now() + 30_000) {
+      || !Number.isFinite(new Date(shift.expiresAt).getTime())
+      || new Date(shift.expiresAt).getTime() <= Date.now() + 30_000
+      || new Date(shift.expiresAt).getTime() > topup.quoteExpiresAt!.getTime() + 30_000) {
       throw new Error("GAS_TOPUP_LIVE_SHIFT_BINDING_MISMATCH");
     }
     return shift;
@@ -1046,7 +1048,8 @@ export async function submitSideShiftGasTopupDeposit(
   )).limit(1);
   if (!gasAccount || gasAccount.walletAddress?.toLowerCase() !== walletAddress.toLowerCase()
     || gasAccount.assetSymbol?.toUpperCase() !== chain.nativeAsset.symbol
-    || gasAccount.network.toUpperCase() !== network) {
+    || gasAccount.network.toUpperCase() !== network
+    || gasAccount.tokenContractAddress) {
     throw new Error("GAS_TOPUP_GAS_ACCOUNT_MISMATCH");
   }
 
@@ -1062,6 +1065,9 @@ export async function submitSideShiftGasTopupDeposit(
   const { rpcUrl } = await resolveRpc(runtime, network);
   const nonce = parseHexQuantity(await rpc<string>(rpcUrl, "eth_getTransactionCount", [walletAddress, "pending"]));
   const gasPrice = parseHexQuantity(await rpc<string>(rpcUrl, "eth_gasPrice", []));
+  const tokenBalanceData = `0x70a08231${walletAddress.slice(2).toLowerCase().padStart(64, "0")}`;
+  const tokenBalance = parseHexQuantity(await rpc<string>(rpcUrl, "eth_call", [{ to: token.contract, data: tokenBalanceData }, "latest"]));
+  if (tokenBalance < amount) throw new Error("GAS_TOPUP_ONCHAIN_SOURCE_BALANCE_INSUFFICIENT");
   const calldata = encodeErc20TransferCalldata(topup.depositAddress, amount);
   const estimate = parseHexQuantity(await rpc<string>(rpcUrl, "eth_estimateGas", [{
     from: walletAddress, to: token.contract, value: "0x0", data: calldata,
