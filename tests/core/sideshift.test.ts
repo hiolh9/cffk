@@ -81,6 +81,8 @@ test("SideShift fixed reload validates live Base USDC / TRON USDT networks and u
     ]);
     assert.equal(calls[0]!.request.headers.get("x-user-ip"), "203.0.113.10");
     assert.equal(calls[2]!.request.headers.get("x-sideshift-secret"), "legacy-test-secret");
+    assert.equal(calls[2]!.request.redirect, "manual", "SideShift account credentials must never follow redirects");
+    assert.equal(calls[3]!.request.redirect, "manual");
     assert.deepEqual(await calls[2]!.request.clone().json(), {
       depositCoin: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
       depositNetwork: "base",
